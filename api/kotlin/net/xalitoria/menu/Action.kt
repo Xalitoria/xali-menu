@@ -15,7 +15,7 @@ package net.xalitoria.menu
  * XaliMenuApi.get().registerAction(plugin, "myplugin:reward") { settings -> Reward(settings.int("points", 1)) }
  * ```
  */
-interface Action {
+fun interface Action {
     /**
      * Does this step. It is called on the region thread of [MenuContext.player] (Folia); anything that has to happen
      * elsewhere, or later, goes through the context ([MenuContext.runLater], [MenuContext.console]).

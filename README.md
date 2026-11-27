@@ -772,17 +772,17 @@ and calls `register`, then reads the menus. What the extension adds is named `id
 other's names, and is taken away when the extension goes.
 
 ```kotlin
-class TownyExtension : MenuExtension() {
+object TownyExtension : MenuExtension() {
     override val identifier = "towny"
     override val author = "me"
     override val version = "1.0.0"
     override val requiredPlugins = listOf("Towny")
 
     override fun register(context: ExtensionContext) {
-        context.registerCondition("resident") { settings -> InTown(settings.string("town")) }   // { type = "towny:resident", town = "x" }
-        context.registerAction("spawn") { settings -> TownSpawn(settings.requireString("town")) }
-        val entered = context.registerActivator("enter") { settings -> TownFilter(settings.string("town")) }   // open-with = [{ type = "towny:enter" }]
-        context.registerListener(TownListener(entered))   // calls entered.fire(player, mapOf("town" to name)) from Towny's events
+        context.registerCondition("resident") { s -> Condition { ctx -> Towny.inTown(ctx.player, s.string("town")) } } // { type = "towny:resident", town = "x" }
+        context.registerAction("spawn") { s -> Action { ctx -> Towny.spawn(ctx.player, s.requireString("town")) } }
+        val entered = context.registerActivator("enter") { settings -> TownFilter(settings.string("town")) }            // open-with = [{ type = "towny:enter" }]
+        context.registerListener(TownListener(entered)) // calls entered.fire(player, mapOf("town" to name)) from Towny's events
     }
 }
 ```
@@ -827,13 +827,14 @@ How an extension is found and loaded:
 - Classes come from XaliMenu first (the API, Kotlin, Bukkit), then the jar, then the plugins that are enabled. An extension reaches
   the classes of the plugin it is for by name, so it is compiled against that plugin with `compileOnly` and needs no entry in a
   `plugin.yml`. Do not put the XaliMenu API, the Kotlin runtime or the other plugin into the jar.
-- The class that extends `MenuExtension` must have a public constructor without parameters and must not use the other plugin's classes
+- The class that extends `MenuExtension` may be a normal class with a public no-arg constructor or a Kotlin `object`, and must not use the other plugin's classes
   in its fields, signatures or constructor, since it has to load when that plugin is absent. Put the code that uses them in other
   classes, which are only loaded when `register` calls them. A class of a plugin that is not installed shows as `failed: it uses ...,
   which is not there`.
 - The API an extension touches is made of JDK, Bukkit and Adventure types and its own, as the addon API is, so an extension may be written
-  in Java. The same rules hold for what it registers: actions run on the player's region thread, and conditions and catalogs are asked on
-  every refresh and must be cheap.
+  in Java or Kotlin (compiled into a `.jar` with `-no-stdlib` / `compileOnly`, sharing XaliMenu's Kotlin runtime; `Action`, `Condition`,
+  `Catalog`, `ItemProperty` and `Completer` are all `fun interface`s). The same rules hold for what it registers: actions run on the
+  player's region thread, and conditions and catalogs are asked on every refresh and must be cheap.
 
 `/xmenu extensions` shows each extension's state: `registered`, `waiting for <plugins>`, `skipped` or `failed: <why>`. `/xmenu extensions
 reload` unregisters all of them, reads the jars again and reads the menus again; `/xmenu reload` leaves the extensions alone. The class
@@ -843,7 +844,8 @@ loader of an extension that went is closed five minutes later, so a menu that wa
 > An extension is code that runs with the same rights as a plugin. XaliMenu loads only the jars that are in the folder and downloads
 > none. Put only jars there that you trust.
 
-`live/extension/DemoExtension.java` is a small extension in Java, for PlaceholderAPI; `XM_EXTENSION=1` builds it into the live server.
+`live/extension/DemoExtension.java` is a small extension in Java for PlaceholderAPI (`XM_EXTENSION=1`), and
+`live/extension/EssentialsKitsExtension.kt` is a complete single-file Kotlin extension for EssentialsX kits (`XM_KITS=<EssentialsX jar>`).
 
 [XaliFriends](../friends/README.md) and [XaliRedeem](../redeem/README.md) use the addon API: they register their own actions
 (`xalifriends:accept`, `xaliredeem:redeem`) and, for XaliRedeem, a catalog, and write their menus into `plugins/XaliMenu/menus`.

@@ -365,4 +365,17 @@ class ExtensionLoading {
         folder.resolve("note.txt").writeText("x")
         assertEquals(emptyList(), extensions.entries)
     }
+
+    @Test
+    fun aKotlinObjectExtensionLoadsAndUsesSamTypes() {
+        jar("ktobj", "fixture/ext/kotlinobj")
+        assertEquals(1, extensions.load())
+        val entry = assertNotNull(extensions.find("ktobj"))
+        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals(setOf("ktobj:wave", "ktobj:ok", "ktobj:items"), registry.externalNames)
+        assertTrue("ktobj registered" in Seen.log)
+        extensions.unload()
+        assertTrue("ktobj unregistered" in Seen.log)
+        assertEquals(emptySet(), registry.externalNames)
+    }
 }

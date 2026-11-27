@@ -227,7 +227,7 @@ class Extensions(private val host: Host, private val registry: TypeRegistry) {
         /** The entry for the instance; one that cannot be made is an entry that failed, so it is listed. */
         fun build(jar: Path, loader: ExtensionClassLoader): Entry {
             val instance = try {
-                type.getDeclaredConstructor().newInstance()
+                instantiate(type)
             } catch (e: Exception) {
                 return failed(jar, loader, "${type.name} could not be created: ${cause(e)}")
             } catch (e: LinkageError) {
@@ -247,6 +247,15 @@ class Extensions(private val host: Host, private val registry: TypeRegistry) {
 
         private fun failed(jar: Path, loader: ExtensionClassLoader, reason: String): Entry =
             Entry(jar, null, type.name, loader).also { it.state = State.Failed(reason) }
+
+        /** Uses Kotlin's `INSTANCE` field for `object` extensions, or else the public no-arg constructor. */
+        private fun instantiate(type: Class<out MenuExtension>): MenuExtension {
+            val field = runCatching { type.getDeclaredField("INSTANCE") }.getOrNull()
+            if (field != null && Modifier.isPublic(field.modifiers) && Modifier.isStatic(field.modifiers) && type.isAssignableFrom(field.type)) {
+                (field.get(null) as? MenuExtension)?.let { return it }
+            }
+            return type.getDeclaredConstructor().newInstance()
+        }
     }
 
     /** Moves [entry] to the state its requirements allow, registering it when they are met. */

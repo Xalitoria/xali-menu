@@ -20,7 +20,7 @@ package net.xalitoria.menu
  * so that the editor can offer them. The keys of the catalog's own settings can be described the same way, with a second map, so
  * that the editor shows a field for each: `registerCatalog(plugin, "myplugin:homes", values, mapOf("world" to "world_nether")) { Homes() }`.
  */
-interface Catalog {
+fun interface Catalog {
     /**
      * The elements now, in the order they are to be listed unless the menu sorts them. It is called on the region thread
      * of [MenuContext.player], on every refresh of the menu, so it must be cheap and must not change anything. The

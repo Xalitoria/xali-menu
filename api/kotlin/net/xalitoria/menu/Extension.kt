@@ -12,18 +12,18 @@ import java.util.logging.Logger
  * and the plugins in [requiredPlugins] are among them. An extension jar is code that runs with the server's rights, as
  * a plugin does; only add jars you trust.
  *
- * Write one class that extends this and give the jar nothing else to declare:
+ * Write one class or Kotlin `object` that extends this and give the jar nothing else to declare:
  *
  * ```kotlin
- * class TownyExtension : MenuExtension() {
+ * object TownyExtension : MenuExtension() {
  *     override val identifier = "towny"
  *     override val author = "me"
  *     override val version = "1.0.0"
  *     override val requiredPlugins = listOf("Towny")
  *
  *     override fun register(context: ExtensionContext) {
- *         context.registerCondition("resident") { settings -> InTown(settings.string("town")) }     // { type = "towny:resident" }
- *         context.registerAction("spawn") { settings -> TownSpawn(settings.requireString("town")) }   // { type = "towny:spawn", town = "x" }
+ *         context.registerCondition("resident") { s -> Condition { ctx -> Towny.inTown(ctx.player, s.string("town")) } }
+ *         context.registerAction("spawn") { s -> Action { ctx -> Towny.spawn(ctx.player, s.requireString("town")) } }
  *     }
  * }
  * ```
@@ -40,7 +40,7 @@ import java.util.logging.Logger
  * }
  * ```
  *
- * The class needs a public constructor with no parameters and must not mention the classes of the required plugins in its
+ * The class needs a public constructor with no parameters (or may be a Kotlin `object`) and must not mention the classes of the required plugins in its
  * fields, its signatures or its constructor: put the code that uses them in other classes, which are only loaded when [register]
  * calls them. Compile against the API of XaliMenu and the other plugins as `compileOnly`, and do not put either, nor the Kotlin
  * runtime, into the jar: XaliMenu's own copies are the ones the extension uses. Another plugin's classes are found by name

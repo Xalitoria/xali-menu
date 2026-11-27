@@ -5,7 +5,7 @@ package net.xalitoria.menu
  * `{ type = permission, node = "xalimenu.vip" }`. Add your own with [XaliMenuApi.registerCondition], the same way as an
  * [Action].
  */
-interface Condition {
+fun interface Condition {
     /**
      * Whether this holds for [MenuContext.player]. It is asked on the player's region thread, and again on every
      * refresh of a menu for the conditions that decide which item to show, so it must be cheap and must not change
