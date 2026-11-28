@@ -10,7 +10,6 @@ import net.xalitoria.menu.ActivatorType
 import net.xalitoria.menu.Completer
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.ConditionType
-import net.xalitoria.menu.ItemProperty
 import net.xalitoria.menu.ItemPropertyType
 import net.xalitoria.menu.ItemSource
 import net.xalitoria.menu.MenuContext

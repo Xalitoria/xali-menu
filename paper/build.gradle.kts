@@ -1,6 +1,4 @@
 import mc.xalitoria.gradle.sibling
-import mc.xalitoria.gradle.Load
-import mc.xalitoria.gradle.RelativeLoad
 import mc.xalitoria.gradle.repo.mavenNexo
 
 plugins {

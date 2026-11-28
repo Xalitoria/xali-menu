@@ -14,7 +14,6 @@ import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.DurationAsString
-import org.bukkit.Registry
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.math.BigDecimal

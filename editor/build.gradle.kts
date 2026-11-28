@@ -26,7 +26,7 @@ tasks.configureEach {
 val menuDirectory = projectDir.parentFile
 
 // Writes web/schema.json. Run it after a change to the menu model, a built-in action or condition, or a comment of the model.
-val schema by tasks.registering(JavaExec::class) {
+tasks.register<JavaExec>("schema") {
     group = "editor"
     description = "Writes web/schema.json from the classes and comments of the plugin."
     classpath = sourceSets.main.get().runtimeClasspath
