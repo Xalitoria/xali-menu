@@ -845,7 +845,7 @@ loader of an extension that went is closed five minutes later, so a menu that wa
 > none. Put only jars there that you trust.
 
 `live/extension/DemoExtension.java` is a small extension in Java for PlaceholderAPI (`XM_EXTENSION=1`), and
-`live/extension/EssentialsKitsExtension.kt` is a complete single-file Kotlin extension for EssentialsX kits (`XM_KITS=<EssentialsX jar>`).
+[`menu-ext`](../menu-ext/README.md) holds extensions for other plugins as a Gradle module, starting with EssentialsX (warps, homes, kits and a kit list, preview and editor), in Java and Kotlin.
 
 [XaliFriends](../friends/README.md) and [XaliRedeem](../redeem/README.md) use the addon API: they register their own actions
 (`xalifriends:accept`, `xaliredeem:redeem`) and, for XaliRedeem, a catalog, and write their menus into `plugins/XaliMenu/menus`.

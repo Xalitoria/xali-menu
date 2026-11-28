@@ -163,7 +163,7 @@ before it looks, so most of this group is *covered*; it is here because it is th
   listing editor, kit editor, collect window): a player cancels after proceeding, the cancel path returns the held item, then the close event
   returns it again. The fix was to settle each snapshot exactly once. *Evidence:* snippet (DonutOrders PR #6, "Fix delivery item duplication on
   cancel after proceed"). *Status:* n/a for XaliMenu itself (it holds nothing); **applies to any extension or addon that stores items in a
-  menu** (`live/extension/EssentialsKitsExtension.kt` is the nearest case) and to XaliAuctions' draft listing.
+  menu** (`menu-ext/essentials`'s `EssentialsKitsExtension.kt` is the nearest case) and to XaliAuctions' draft listing.
 - **B4. The cursor on open and close.** Opening a window returns the cursor's item to the inventory. A reward given and then an `open` that
   returns the item leaves the player with both. *Evidence:* knowledge; the same reasoning is in `runtime/Deposits.kt` (`reserving`,
   `afterSettling`). *Status:* covered for deposits (taken first, an `open` is deferred until the deposit settles). Not relevant to ordinary

@@ -76,62 +76,37 @@ if [ -n "${XM_ADDON:-}" ]; then
   (cd "$classes" && "$JAVA_HOME/bin/jar" cf "$server/plugins/XmDemo.jar" .)
   rm -rf "$classes"
 fi
-# Compiles a Java or Kotlin extension source file into a jar without shading XaliMenu, Bukkit or kotlin-stdlib.
+# Compiles a Java extension source file into a jar without shading XaliMenu or Bukkit.
 compile_extension() {
   local src_file="$1" out_jar="$2" extra_cp="${3:-}"
-  local libs cp classes compiler
+  local libs cp classes
   libs=$(for name in paper-api adventure-api adventure-key examination-api jspecify annotations bungeecord-chat guava; do
     find "$HOME/.gradle/caches/modules-2" -name "$name-[0-9]*.jar" ! -name '*sources*' | sort | tail -1
   done | paste -sd:)
   cp="$libs:$plugin${extra_cp:+:$extra_cp}"
   mkdir -p "$(dirname "$out_jar")"
-  case "$src_file" in
-    *.java)
-      classes=$(mktemp -d)
-      "$JAVA_HOME/bin/javac" -d "$classes" -cp "$cp" "$src_file"
-      (cd "$classes" && "$JAVA_HOME/bin/jar" cf "$out_jar" .)
-      rm -rf "$classes"
-      ;;
-    *.kt)
-      # The Kotlin compiler of the workspace, from the Gradle cache: the embeddable jar and what it needs, all of the same version.
-      local gradle_cache="$HOME/.gradle/caches/modules-2" kv stdlib compiler_cp
-      compiler=$(find "$gradle_cache" -name "kotlin-compiler-embeddable-2.*.jar" ! -name '*sources*' | sort -V | tail -1)
-      [ -n "$compiler" ] || { echo "no kotlin-compiler-embeddable jar in $gradle_cache (build the workspace once)" >&2; exit 1; }
-      kv=$(basename "$compiler" .jar); kv=${kv#kotlin-compiler-embeddable-}
-      stdlib=$(find "$gradle_cache" -name "kotlin-stdlib-$kv.jar" | head -1)
-      [ -n "$stdlib" ] || { echo "no kotlin-stdlib-$kv.jar in $gradle_cache" >&2; exit 1; }
-      compiler_cp=$compiler:$stdlib
-      for dep in kotlin-script-runtime-$kv kotlin-reflect-$kv kotlin-daemon-embeddable-$kv; do
-        compiler_cp="$compiler_cp:$(find "$gradle_cache" -name "$dep.jar" | head -1)"
-      done
-      compiler_cp="$compiler_cp:$(find "$gradle_cache" -path '*org.jetbrains/annotations/*' -name 'annotations-*.jar' ! -name '*sources*' | sort -V | tail -1)"
-      compiler_cp="$compiler_cp:$(find "$gradle_cache" -name 'trove4j-*.jar' ! -name '*sources*' | sort -V | tail -1):$(find "$gradle_cache" -name 'kotlinx-coroutines-core-jvm-*.jar' ! -name '*sources*' | sort -V | tail -1)"
-      "$JAVA_HOME/bin/java" -cp "$compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-        -no-stdlib -no-reflect -jvm-target 21 -cp "$cp:$stdlib" -d "$out_jar" "$src_file"
-      ;;
-    *)
-      echo "unsupported extension source: $src_file" >&2; exit 1
-      ;;
-  esac
+  classes=$(mktemp -d)
+  "$JAVA_HOME/bin/javac" -d "$classes" -cp "$cp" "$src_file"
+  (cd "$classes" && "$JAVA_HOME/bin/jar" cf "$out_jar" .)
+  rm -rf "$classes"
 }
 # XM_EXTENSION=1 also builds extension/DemoExtension.java into plugins/XaliMenu/extensions/demo.jar: an extension for PlaceholderAPI, not a plugin (bot/extension.js uses it).
 if [ -n "${XM_EXTENSION:-}" ]; then
   compile_extension "$here/extension/DemoExtension.java" "$server/plugins/XaliMenu/extensions/demo.jar" "$(ls "$server"/plugins/PlaceholderAPI-*.jar | head -1)"
 fi
-# XM_ESSENTIALS=<EssentialsX jar> installs that jar and builds extension/EssentialsExtension.java into plugins/XaliMenu/extensions/essentials.jar
-# (bot/essentials.js uses it). Use a Folia build of EssentialsX on the Folia server.
+# XM_ESSENTIALS=<EssentialsX jar> installs that jar, the newest jar of the menu-ext/essentials module (build it first with
+# `scripts/xali build menu-ext --jar`) in plugins/XaliMenu/extensions, and that module's menus and bots (bot/essentials.js and
+# bot/kits.js use them). Use a Folia build of EssentialsX on the Folia server.
 if [ -n "${XM_ESSENTIALS:-}" ]; then
   [ -f "$XM_ESSENTIALS" ] || { echo "no such jar: $XM_ESSENTIALS" >&2; exit 1; }
+  ess_module="$ws/menu-ext/essentials"
+  ess_jar=$(ls "$ws"/build/libs/menu-ext/xali-menu-ext-essentials-*.jar 2>/dev/null | sort -V | tail -1)
+  [ -n "$ess_jar" ] || { echo "no menu-ext/essentials jar: run scripts/xali build menu-ext --jar" >&2; exit 1; }
   cp "$XM_ESSENTIALS" "$server/plugins/"
-  compile_extension "$here/extension/EssentialsExtension.java" "$server/plugins/XaliMenu/extensions/essentials.jar" "$XM_ESSENTIALS"
-fi
-# XM_KITS=<EssentialsX jar> installs that jar and builds extension/EssentialsKitsExtension.kt into plugins/XaliMenu/extensions/kits.jar
-# (bot/kits.js uses it; powers /kits, /kitpreview / /showkit / /kitshow / /preview, and /kiteditor / /editkit / /kitedit).
-if [ -n "${XM_KITS:-}" ]; then
-  [ -f "$XM_KITS" ] || { echo "no such jar: $XM_KITS" >&2; exit 1; }
-  cp "$XM_KITS" "$server/plugins/"
-  rm -f "$server/plugins/XaliMenu/extensions/kitpreview.jar" "$server/plugins/XaliMenu/extensions/kiteditor.jar"
-  compile_extension "$here/extension/EssentialsKitsExtension.kt" "$server/plugins/XaliMenu/extensions/kits.jar" "$XM_KITS"
+  rm -f "$server/plugins/XaliMenu/extensions/"{essentials,kits,kitpreview,kiteditor}.jar
+  cp "$ess_jar" "$server/plugins/XaliMenu/extensions/essentials.jar"
+  cp "$ess_module"/menus/*.conf "$server/plugins/XaliMenu/menus/"
+  cp "$ess_module"/live/bot/* "$dir/bot/"
 fi
 # XM_EDITOR=1 turns the web editor's endpoint on (port XM_EDITOR_PORT, default 8123; XM_EDITOR_PACK is the pack zip to show).
 # XM_PACK_URL=<url> sets editor.pack-url, the address the pack is hosted at.
