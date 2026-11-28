@@ -4,6 +4,7 @@ import net.xalitoria.menu.model.Within
 import net.xalitoria.menu.model.WithinRange
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.xalitoria.util.bukkit.isVisibleTo
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.action.Inventory
@@ -174,13 +175,15 @@ object PlayerConditions {
     /** The player called [player] (a name; may be a placeholder) is online. */
     @Serializable @SerialName("online")
     data class Online(val player: String) : Condition {
-        override fun test(ctx: MenuContext): Boolean = ctx.player.server.getPlayerExact(ctx.parse(player).trim()) != null
+        override fun test(ctx: MenuContext): Boolean =
+            ctx.player.server.getPlayerExact(ctx.parse(player).trim())?.isVisibleTo(ctx.player) == true
     }
 
     /** The number of players online is between [min] and [max]. */
     @Serializable @SerialName("online-count")
     data class OnlineCount(val min: String? = null, val max: String? = null) : Condition {
-        override fun test(ctx: MenuContext): Boolean = within(ctx, ctx.player.server.onlinePlayers.size.toDouble(), min, max)
+        override fun test(ctx: MenuContext): Boolean =
+            within(ctx, ctx.player.server.onlinePlayers.count { it.isVisibleTo(ctx.player) }.toDouble(), min, max)
     }
 
     /** The viewer is in the permission group [name], as the permission plugin behind Vault knows it. */

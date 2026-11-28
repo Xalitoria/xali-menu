@@ -4,6 +4,7 @@ import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
+import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.*
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
@@ -53,7 +54,7 @@ object OpenCommands {
         val words = typed.split(' ')
         val offered = MenuArgs.suggestions(definition.args, definition.complete, words) { kind ->
             when (kind) {
-                "@players" -> plugin.server.onlinePlayers.map { it.name }
+                "@players" -> plugin.server.visiblePlayerNames(sender)
                 "@worlds" -> plugin.server.worlds.map { it.name }
                 else -> plugin.registry.completer(kind.removePrefix("@"))?.let { runCatching { it.suggest(sender) }.getOrNull() }.orEmpty()
             }

@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import com.xalitoria.util.bukkit.suggestMatching
+import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.*
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
@@ -15,6 +16,7 @@ import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import net.xalitoria.menu.Scope
 import net.xalitoria.menu.Variable
 import org.bukkit.command.CommandSender
+import org.bukkit.entity.Player
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -46,7 +48,7 @@ object VariableCommand {
         .executes { ctx -> help(ctx.source.sender) }
         .then(Commands
             .argument("player", StringArgumentType.word())
-            .suggests { _, builder -> builder.suggestMatching(plugin.server.onlinePlayers.map { it.name }) }
+            .suggests { ctx, builder -> builder.suggestMatching(plugin.server.visiblePlayerNames(ctx.source.sender)) }
             .executes { ctx -> help(ctx.source.sender) }
             .also { node ->
                 operations { ctx ->

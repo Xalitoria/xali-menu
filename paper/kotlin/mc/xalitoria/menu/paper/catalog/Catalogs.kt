@@ -4,6 +4,7 @@ import net.xalitoria.menu.model.Within
 import net.xalitoria.menu.model.WithinRange
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.xalitoria.util.bukkit.isVisibleTo
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
@@ -38,7 +39,7 @@ object Catalogs {
     @Serializable @SerialName("players")
     data class Players(val includeSelf: Boolean = true) : Catalog {
         override fun elements(ctx: MenuContext): List<Map<String, String>> = Bukkit.getOnlinePlayers()
-            .filter { includeSelf || it.uniqueId != ctx.player.uniqueId }
+            .filter { (includeSelf || it.uniqueId != ctx.player.uniqueId) && it.isVisibleTo(ctx.player) }
             .sortedBy { it.name.lowercase() }
             .map { mapOf("name" to it.name, "uuid" to it.uniqueId.toString()) }
     }
@@ -152,7 +153,7 @@ object Catalogs {
             val allowed = types.map { it.trim().lowercase().removePrefix("minecraft:") }.filter { it.isNotEmpty() }.toSet()
             return viewer.getNearbyEntities(radius, radius, radius)
                 .asSequence()
-                .filter { includePlayers || it !is Player }
+                .filter { if (it is Player) includePlayers && it.isVisibleTo(viewer) else true }
                 .filter { entity -> allowed.isEmpty() || entity.type.key.key in allowed }
                 .filter { entity -> !namedOnly || entity.customName() != null }
                 .mapNotNull { entity ->
