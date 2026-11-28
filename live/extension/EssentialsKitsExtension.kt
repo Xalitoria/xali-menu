@@ -255,14 +255,20 @@ private object KitsSupport {
     private fun isNonItemLine(line: String, currency: String): Boolean =
         line.isEmpty() || line.startsWith("/") || line.startsWith("$") || line.startsWith(currency)
 
-    private fun rawLines(ess: IEssentials, match: String): MutableList<String> =
-        runCatching { Kit(match, ess).items?.toMutableList() ?: mutableListOf() }.getOrElse { mutableListOf() }
+    /** The kit's raw `items` lines; an empty kit is an empty list, but a kit that cannot be read is `null`, so no write replaces it with nothing. */
+    private fun rawLines(ess: IEssentials, match: String): MutableList<String>? =
+        runCatching { Kit(match, ess).items?.toMutableList() ?: mutableListOf() }.getOrNull()
+
+    private fun unreadable(ctx: MenuContext, kit: String) {
+        ctx.player.sendMessage(ctx.component("&cKit &e$kit &ccannot be read, so it was left unchanged."))
+        ctx.abort()
+    }
 
     /** Parses the real items of [kitName], keeping each item's original index in the kit's raw `items` list. */
     private fun parseEntries(ess: IEssentials, kitName: String): List<ParsedItem> {
         val match = ess.kits.matchKit(kitName) ?: return emptyList()
         val lines = rawLines(ess, match)
-        if (lines.isEmpty()) return emptyList()
+        if (lines.isNullOrEmpty()) return emptyList()
 
         val currency = currencyOf(ess)
         val allowUnsafe = ess.settings.allowUnsafeEnchantments()
@@ -521,6 +527,10 @@ private object KitsSupport {
                 return
             }
             val lines = rawLines(ess, found)
+            if (lines == null) {
+                unreadable(ctx, found)
+                return
+            }
             lines.add(serializeItem(ess, held.clone(), -1))
             ess.kits.addKit(found, lines, delayOf(ess, found))
             found
@@ -552,7 +562,12 @@ private object KitsSupport {
             }
             // Keep existing command and currency lines so editing items does not wipe kit commands or money rewards.
             val currency = currencyOf(ess)
-            for (raw in rawLines(ess, found)) {
+            val existing = rawLines(ess, found)
+            if (existing == null) {
+                unreadable(ctx, found)
+                return
+            }
+            for (raw in existing) {
                 val trimmed = raw.trim()
                 if (trimmed.isNotEmpty() && isNonItemLine(trimmed, currency)) added.add(raw)
             }
@@ -573,6 +588,10 @@ private object KitsSupport {
             if (index !in entries.indices) return
             val rawIndex = entries[index].rawIndex
             val lines = rawLines(ess, found)
+            if (lines == null) {
+                unreadable(ctx, found)
+                return
+            }
             if (rawIndex !in lines.indices) return
             lines.removeAt(rawIndex)
             ess.kits.addKit(found, lines, delayOf(ess, found))
@@ -617,7 +636,12 @@ private object KitsSupport {
                 ctx.abort()
                 return
             }
-            ess.kits.addKit(found, rawLines(ess, found), seconds)
+            val lines = rawLines(ess, found)
+            if (lines == null) {
+                unreadable(ctx, found)
+                return
+            }
+            ess.kits.addKit(found, lines, seconds)
             found
         }
         ctx.player.sendMessage(ctx.component("&aSet delay of kit &e$match &ato &f${formatDelay(seconds)}&a."))

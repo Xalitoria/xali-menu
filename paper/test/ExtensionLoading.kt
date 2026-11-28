@@ -378,4 +378,13 @@ class ExtensionLoading {
         assertTrue("ktobj unregistered" in Seen.log)
         assertEquals(emptySet(), registry.externalNames)
     }
+
+    @Test
+    fun anObjectWhoseInitializerThrowsAnErrorIsAFailedEntry() {
+        jar("ktfail", "fixture/ext/kotlinfail")
+        assertEquals(0, extensions.load())
+        val entry = extensions.entries.single()
+        assertTrue(entry.state is Extensions.State.Failed, "the error is contained, not thrown out of load()")
+        assertTrue("could not be created" in (entry.state as Extensions.State.Failed).reason)
+    }
 }

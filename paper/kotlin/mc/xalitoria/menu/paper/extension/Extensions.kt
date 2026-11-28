@@ -232,6 +232,10 @@ class Extensions(private val host: Host, private val registry: TypeRegistry) {
                 return failed(jar, loader, "${type.name} could not be created: ${cause(e)}")
             } catch (e: LinkageError) {
                 return failed(jar, loader, "${type.name} could not be created: ${linkage(e)}")
+            } catch (e: Error) {
+                // An `object` whose initializer calls TODO() or throws an Error: only a broken VM is fatal.
+                if (e is VirtualMachineError) throw e
+                return failed(jar, loader, "${type.name} could not be created: ${e.javaClass.simpleName}: ${e.message}")
             }
             val identifier = try {
                 instance.identifier
@@ -239,6 +243,9 @@ class Extensions(private val host: Host, private val registry: TypeRegistry) {
                 return failed(jar, loader, "${type.name} has no identifier: ${cause(e)}")
             } catch (e: LinkageError) {
                 return failed(jar, loader, "${type.name} has no identifier: ${linkage(e)}")
+            } catch (e: Error) {
+                if (e is VirtualMachineError) throw e
+                return failed(jar, loader, "${type.name} has no identifier: ${e.javaClass.simpleName}: ${e.message}")
             }
             val entry = Entry(jar, instance, identifier, loader)
             if (!IDENTIFIER.matches(identifier)) entry.state = State.Failed("'$identifier' is not an identifier; use lower case letters, digits and _ - .")
