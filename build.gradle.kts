@@ -25,7 +25,7 @@ paper {
     main = "mc.xalitoria.menu.paper.XaliMenu"
     prefix = "XaliMenu"
     author = "audizian"
-    website = "https://xalitoria.com"
+    website = "https://github.com/Xalitoria/xali-menu"
     apiVersion = "26.2"
     load = Load.POSTWORLD
     foliaSupported = true
