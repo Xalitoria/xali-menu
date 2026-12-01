@@ -387,4 +387,17 @@ class ExtensionLoading {
         assertTrue(entry.state is Extensions.State.Failed, "the error is contained, not thrown out of load()")
         assertTrue("could not be created" in (entry.state as Extensions.State.Failed).reason)
     }
+
+    @Test
+    fun anExtensionsMenusAreRegisteredInItsNamespaceAndGoWithIt() {
+        jar("menusext", "fixture/ext/menusext")
+        assertEquals(1, extensions.load())
+        val registered = registry.menuRegistrations.all
+        assertEquals(2, registered.size)
+        assertEquals(setOf("menusext"), registered.map { it.requested }.toSet())
+        assertEquals(setOf(true, false), registered.map { it.isFolder }.toSet())
+        assertTrue(registered.all { it.path.startsWith(folder.resolve("menusext")) }, "the files are in the extension's own folder")
+        extensions.unload()
+        assertEquals(emptyList(), registry.menuRegistrations.all)
+    }
 }

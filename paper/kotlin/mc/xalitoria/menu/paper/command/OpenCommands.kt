@@ -28,6 +28,8 @@ object OpenCommands {
         private set
 
     fun register(registrar: Commands) {
+        // Plugins may have registered folders of menus since the labels were first read.
+        plugin.menus.scan()
         val labels = plugin.menus.registered()
         claim(labels.keys)
         for ((key, value) in labels) {

@@ -1,6 +1,7 @@
 package mc.xalitoria.menu.paper.api
 
 import mc.xalitoria.menu.paper.XaliMenu
+import mc.xalitoria.menu.paper.runtime.MenuNames
 import net.xalitoria.menu.ActionType
 import net.xalitoria.menu.ActivatorSource
 import net.xalitoria.menu.ActivatorType
@@ -13,6 +14,7 @@ import net.xalitoria.menu.Variables
 import net.xalitoria.menu.XaliMenuApi
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
+import java.io.File
 
 /** What other plugins get from [XaliMenuApi.get]. */
 class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
@@ -23,6 +25,36 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
     override fun open(player: Player, menu: String, args: List<String>) = plugin.menus.open(player, menu, args)
 
     override fun open(player: Player, menu: String) = open(player, menu, emptyList())
+
+    override fun registerMenuFolder(owner: Plugin, folder: File): String = registerMenuFolder(owner, owner.name, folder)
+
+    override fun registerMenuFolder(owner: Plugin, namespace: String, folder: File): String {
+        plugin.registry.menuRegistrations.addFolder(owner, namespace, folder.toPath())
+        return registered(owner, namespace)
+    }
+
+    override fun registerMenuFile(owner: Plugin, file: File): String = registerMenuFile(owner, owner.name, file)
+
+    override fun registerMenuFile(owner: Plugin, namespace: String, file: File): String {
+        plugin.registry.menuRegistrations.addFile(owner, namespace, file.toPath())
+        return registered(owner, namespace)
+    }
+
+    /** The namespace in effect, after reading the menus again when they have been read already: a plugin that registers late must not have to wait for a reload. */
+    private fun registered(owner: Plugin, namespace: String): String {
+        if (plugin.menus.isLoaded) plugin.menus.load()
+        return plugin.menus.sources.namespaceOf(owner, namespace) ?: namespace.lowercase()
+    }
+
+    override fun menuId(owner: Plugin, name: String): String? {
+        val ids = plugin.menus.names
+        val namespaces = plugin.registry.menuRegistrations.all.filter { it.owner === owner }.map { it.requested }.distinct()
+        return namespaces.firstNotNullOfOrNull { requested ->
+            val namespace = plugin.menus.sources.namespaceOf(owner, requested) ?: return@firstNotNullOfOrNull null
+            val directory = name.substringBeforeLast('/', "")
+            ids.firstOrNull { it == MenuNames.id(listOf(namespace, directory).filter { part -> part.isNotEmpty() }.joinToString("/"), name.substringAfterLast('/')) }
+        }
+    }
 
     override fun registerAction(owner: Plugin, name: String, type: ActionType) = plugin.registry.addAction(owner, name, type)
 

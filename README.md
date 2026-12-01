@@ -11,7 +11,7 @@ sources through an [addon API](#addons), and anyone can add them for a plugin th
 
 - [Installation](#installation): [Requirements](#requirements), [Modules](#modules),
   [Building and installing](#building-and-installing), [Removal](#removal)
-- [Configuration](#configuration): [Files](#files), [Menu files](#menu-files), [How a menu behaves](#how-a-menu-behaves),
+- [Configuration](#configuration): [Files](#files), [Menu files](#menu-files), [Namespaces](#namespaces), [How a menu behaves](#how-a-menu-behaves),
   [Item properties](#item-properties), [Actions](#actions), [Conditions](#conditions), [Paged menus](#paged-menus),
   [Animations](#animations), [Bedrock and multi-device support](#bedrock-and-multi-device-support),
   [Opening a menu by what a player does](#opening-a-menu-by-what-a-player-does), [Variables](#variables)
@@ -79,7 +79,7 @@ tables `<prefix>variable` and `<prefix>revision` stay. Plugins that registered a
 |---|---|
 | `plugins/XaliMenu/config.yml` | `debug`, `language`, `click-cooldown`, `database`, `variables`, `editor` and `bedrock`. |
 | `plugins/XaliMenu/language/<language>.yml` | Every message, written with the defaults on the first start. |
-| `plugins/XaliMenu/menus/<name>.conf` | One menu per file. `example.conf` is written on the first start. |
+| `plugins/XaliMenu/menus/<name>.conf` | One menu per file. `example.conf` is written on the first start. Folders in it are [namespaces](#namespaces): `menus/shop/food.conf` is the menu `shop:food`. |
 | `plugins/XaliMenu/extensions/<name>.jar` | One [extension](#extensions) per jar. The folder is made on the first start; jars are read at the start and by `/xmenu extensions reload`. |
 
 Both configuration files are YAML, like XaliChat's. `/xmenu reload` reads configuration, language and menus again.
@@ -190,6 +190,26 @@ refuse before what gives. `{item}` and `{amount}` are
 in scope in `then`; `reject` runs for an item that doesn't fit. Actions that wait (`delay`) are not waited for. An `open` in `then` opens its menu once the deposit has been settled (the item taken, or not), since opening a menu gives the cursor's item back to the inventory. Only `open` is put off; a command that opens or closes a window by itself no longer matters, since the item is already taken. While a menu has a slot like this,
 the player can pick up and put down items in their own inventory, which moves nothing of the menu; everything else is still cancelled. A shift-click goes to the
 first slot, in slot order, that the item fits, and does nothing if there is none.
+
+### Namespaces
+
+A menu in the root of `plugins/XaliMenu/menus` is called by its file name (`shop`). A folder is a **namespace**: every menu in it is
+`namespace:name`, and in a folder below it `namespace/folder:name`, so `menus/shop/food.conf` is `shop:food` and
+`menus/shop/deeper/more.conf` is `shop/deeper:more`. Folders and files that start with `.` are skipped, and so is everything but `.conf`.
+A plugin that registers a folder of its own menus (see [Addons](#addons)) gets a namespace too, its name in lower case, so
+`plugins/XaliCrates/menus/history.conf` is `xalicrates:history`. Use the id anywhere a menu is named: `open` actions, `/xmenu open`,
+a Bedrock redirect and the API.
+
+- A name without a namespace finds the menu when only one has it: `history` opens `xalicrates:history` if no other menu is called
+  `history`. Two namespaces with a `tools` menu make `tools` name neither, and a menu in the root always wins its own name.
+- **Two places can want the same namespace**: a folder of `menus/` named like a plugin, or two plugins. Then every one of them is called by
+  the path of its folder, relative to `plugins` (`XaliMenu/menus/xalicrates:mine` and `XaliCrates/menus:history`), so that neither takes the
+  other's menus. The log says so. A plugin should ask the API for the id (`menuId`) and not write it down.
+- Two files that end up with one id keep the first, and the log says which was left out.
+- Tab completion offers the ids, and typing `xalicrates` offers the menus of that namespace. The commands in a menu's file work as
+  they do in the root, and are caught as they are typed when the namespace was registered after the server started.
+- The web editor and `/xmenu edit`, `share` and `push` work on the menus in the root of the folder. Edit a menu in a folder, or one a
+  plugin keeps, as a file, and run `/xmenu reload <id>`.
 
 ### How a menu behaves
 
@@ -601,7 +621,7 @@ All of these need `xalimenu.admin`. The command is `/xalimenu`, also `/xmenu` an
 
 | Command | Description |
 |---|---|
-| `/xmenu list` | List the menus. |
+| `/xmenu list` | List the menus, by their [ids](#namespaces). |
 | `/xmenu open <menu> [player] [args...]` | Open a menu for oneself or another player, optionally passing menu arguments. |
 | `/xmenu reload [menu]` | Read the configuration, language and menus again; with a name, only that menu's file (the others stay as they are, and a file that cannot be read leaves the menu as it was). |
 | `/xmenu info <menu>` | What a menu is: title, size, commands, args, items, matrix, pages, animation, bedrock mode, activators. |
@@ -711,6 +731,21 @@ class MyPlugin : JavaPlugin() {
 api.registerAction(this, "myplugin:reward", settings -> new Reward(settings.getInt("points", 1)));
 ```
 
+A plugin that keeps menus of its own writes them in its own folder (and can replace them when it is updated, which XaliMenu's folder
+cannot, since a file there may have been changed by the server's owner) and has XaliMenu read them as a [namespace](#namespaces):
+
+```kotlin
+val namespace = api.registerMenuFolder(this, File(dataFolder, "menus"))   // xalicrates:history, xalicrates/admin:keys
+api.registerMenuFile(this, "shop", File(dataFolder, "gui.conf"))           // shop:gui, a name other than the plugin's
+api.open(player, api.menuId(this, "history"))                              // the id in effect: another place may have wanted the namespace
+```
+
+Call them in `onEnable`. The files are read with the other menus when every plugin has enabled, so a file the plugin writes in `onEnable`
+is read, and again by `/xmenu reload`; they go when the plugin is disabled. A namespace is lower case letters, digits and `_ - .`, and
+defaults to the plugin's name. The call returns the namespace in effect, which is the folder's path when another place wanted the same
+one: `menuId(owner, name)` gives the id of a menu whatever it came to (`folder/name` for one below the folder), or null while the menu
+is not loaded. A menu that is registered after the server has started is read at once.
+
 Names are lower case, `plugin:name`. `Settings` reads the keys by kind (`string`, `int`, `long`, `double`, `boolean`,
 `strings`, `section` and `sections`, each with a fallback overload). `requireString` throws when the key is missing, and
 the menu is then reported as broken with that message. Values read from `Settings` are the raw text of the menu file:
@@ -814,7 +849,8 @@ The `ExtensionContext` has `registerAction`, `registerCondition`, `registerCatal
 elements and settings are), `registerActivator` (which returns the source that is fired), `registerItemSource`,
 `registerItemProperty` (with the overload that tells the editor its settings) and `registerCompleter` (referenced in `complete`
 as `@<identifier>:<name>`), which are those of the
-[addon API](#addons) without the owner and with the name written without the identifier. `registerListener` registers a Bukkit listener
+[addon API](#addons) without the owner and with the name written without the identifier. `registerMenuFolder` and `registerMenuFile`
+have XaliMenu read menus from the extension's own files, in the namespace of its identifier (`dataFolder` is the place for them). `registerListener` registers a Bukkit listener
 for the extension that is unregistered when it goes, `plugin` is XaliMenu, for the schedulers, `logger` is a logger named after the
 extension and `dataFolder` is `plugins/XaliMenu/extensions/<identifier>`, which is not made until the extension makes it. An item source
 keeps its own `prefix` (`mmoitems`), since that is what a menu writes, and cannot take one that is in use.

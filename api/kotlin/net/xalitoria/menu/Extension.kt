@@ -145,6 +145,16 @@ interface ExtensionContext {
     fun registerCompleter(name: String, completer: Completer)
 
     /**
+     * Has XaliMenu read every `.conf` file in [folder] (and the folders below it) as a menu of the extension, so an extension
+     * keeps its menus in its own folder (see [dataFolder]). They are `<identifier>:<name>`, as [XaliMenuApi.registerMenuFolder]
+     * describes. Returns the namespace in effect.
+     */
+    fun registerMenuFolder(folder: File): String
+
+    /** Has XaliMenu read the menu file [file] as a menu of the extension, as [registerMenuFolder] does. Returns the namespace in effect. */
+    fun registerMenuFile(file: File): String
+
+    /**
      * Registers [listener] for the extension. It is registered with [plugin] and unregistered when the extension goes. Event
      * classes of the required plugins are found as the extension's other classes are.
      */

@@ -38,7 +38,7 @@ Set these before `setup.sh` (and `server.sh`):
 | `XM_PLUGINS="Name ..."` | none | Copy plugins of the dev server by the start of their jar name. |
 | `XM_RELAY=<url>` | none | The relay of `/xmenu share`. |
 | `XM_EDITOR=1` | off | Turn the web editor's endpoint on. `XM_EDITOR_PORT`, `XM_EDITOR_PACK` (a pack zip) and `XM_GLYPHS` (a Nexo glyphs folder) tune it; `/xmenu edit` then prints a link, and `curl` with its token tries the endpoint. |
-| `XM_ADDON=1` | off | Build and install `addon/XmDemo.java`, the demo plugin that adds an activator and `/xmsave`. |
+| `XM_ADDON=1` | off | Build and install `addon/XmDemo.java`, the demo plugin that adds an activator and `/xmsave`, and registers a folder of its own menus (`xmdemo:greeting`). |
 | `XM_EXTENSION=1` | off | Build `extension/DemoExtension.java`, an extension for PlaceholderAPI, into `plugins/XaliMenu/extensions/demo.jar`. |
 | `XM_ESSENTIALS=<jar>` | none | Install that EssentialsX jar (a Folia build on the Folia server), the jar of [`menu-ext/essentials`](../../menu-ext/README.md) (build it first with `scripts/xali build menu-ext --jar`) as `plugins/XaliMenu/extensions/essentials.jar`, and that module's menus and bots. |
 
@@ -61,6 +61,7 @@ before `server.sh start`, and write a bot in `bot/`.
 | `bot/props.js` | `i` (`/xi`) | The item properties: it gives one item of every kind; then read the saved player data with `python3 bot/nbt.py <server>/world/players/data/<uuid>.dat` (Folia has no `/data` for entities). |
 | `bot/complete.js` | `a` (`/xa`) | Tab completion of a menu's `args` from its `complete` map: players, fixed words, the rest of the line. |
 | `bot/addon.js` | `e` (`/xe`) | An activator added by another plugin, `addon/XmDemo.java` (built with `XM_ADDON=1` at setup): `/xmwave` fires it with values; matching, a gate, `cancel`, and the keys it refuses. |
+| `bot/namespaces.js` | `menus/shop/` and `XmDemo`'s own menus | [Namespaces](../README.md#namespaces) (`XM_ADDON=1` at setup, `op Tester`): tab completion of ids, `shop:food` and `shop/deeper:more` from folders of `menus/`, `xmdemo:greeting` and `xmdemo/deep:inner` from the plugin's folder, a bare name that only one namespace has, another case, a namespace that is not there, and `/xmenu list`. |
 | `bot/extension.js` | `x` (`/xx`) | The extension `extension/DemoExtension.java` (`XM_EXTENSION=1` at setup): a listener of the extension fires its `demo:join` activator, which opens the menu when the bot joins; the `demo:papi` condition, which reaches a class of PlaceholderAPI from the extension's jar, decides which item is shown; the `demo:say` action runs on a click. Then `server.sh cmd xmenu extensions`, `info demo` and `reload` show the extension's state in `server.log`, and a menu that names `demo:` types fails to read once the jar is removed and reloaded. |
 | `bot/essentials.js`, `bot/kits.js` | `es`, `esw`, `esh`, `esk`, `kits`, `kitpreview`, `kiteditor` | The [EssentialsX extensions](../../menu-ext/README.md#essentials), whose bots and menus are in `menu-ext/essentials/live` and `menu-ext/essentials/menus` and are copied here by `XM_ESSENTIALS=<jar>` at setup (`op Tester` for the admin run; `node bot/kits.js nonop` tests the permission gates). |
 | `bot/layout.js` | `l` (`/xl`) | A menu `matrix` (`cells` + `map`): the item in every slot of the window. |

@@ -14,7 +14,7 @@ port=${XM_PORT:-25599}
 [ -x "${JAVA_HOME:-}/bin/java" ] || export JAVA_HOME=/opt/openjdk-bin-25
 
 echo "== building the plugin and the libraries it loads at start"
-(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:jar :color:jar :util:generatePomFileForMavenJavaPublication :color:generatePomFileForMavenJavaPublication)
+(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:jar :util:color:jar :util:generatePomFileForMavenJavaPublication :util:color:generatePomFileForMavenJavaPublication)
 # The newest jar: older versions may still be there from earlier builds.
 plugin=$(ls -t "$ws"/build/libs/menu/xali-menu-*-paper.jar | head -1)
 util_version=$(unzip -p "$plugin" loader.json | grep -o 'com.xalitoria:util:[0-9.]*' | cut -d: -f3)
@@ -121,7 +121,7 @@ if [ -n "${XM_EDITOR:-}${XM_RELAY:-}" ]; then
   } > "$server/plugins/XaliMenu/config.yml"
 fi
 if [ -n "${XM_GLYPHS:-}" ]; then mkdir -p "$server/plugins/Nexo" && cp -r "$XM_GLYPHS" "$server/plugins/Nexo/glyphs"; fi
-cp "$here"/menus/*.conf "$server/plugins/XaliMenu/menus/"
+cp -r "$here"/menus/. "$server/plugins/XaliMenu/menus/"
 
 # The plugin asks for util $util_version, which is only published once released; give the server the one just built.
 lib="$server/libraries/com/xalitoria"
@@ -137,14 +137,15 @@ print(re.search(r'<artifactId>color</artifactId>\s*<version>([^<]+)</version>', 
 PY
 )
   fi
-  # The jars of the modules are collected in build/libs/<module> of the workspace, not in the module's own build folder.
-  jar="$ws/build/libs/$module/xali-$module-$version.jar"
+  # color is a part of the util repository: its project, and its jar in the workspace's build/libs/util, are below util's.
+  if [ "$module" = util ]; then project="util"; jar="$ws/build/libs/util/xali-util-$version.jar"; else project="util/$module"; jar="$ws/build/libs/util/xali-util-$module-$version.jar"; fi
+  # The jars of the modules are collected in build/libs/<repository> of the workspace, not in the module's own build folder.
   [ -f "$jar" ] || { echo "no $jar: the workspace did not build $module $version" >&2; exit 1; }
   target="$lib/$module/$version"
   mkdir -p "$target"
   cp "$jar" "$target/$module-$version.jar"
   # Only the artifact's own <version> (the first one) is renamed; the dependencies keep theirs.
-  python3 - "$ws/$module/build/publications/mavenJava/pom-default.xml" "$target/$module-$version.pom" "$version" <<'PY'
+  python3 - "$ws/$project/build/publications/mavenJava/pom-default.xml" "$target/$module-$version.pom" "$version" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 open(sys.argv[2], 'w').write(re.sub(r'<version>[^<]*</version>', '<version>%s</version>' % sys.argv[3], text, count=1))

@@ -33,7 +33,12 @@ import kotlin.io.path.name
  *
  * The server is behind [Host], so that the rules run without one.
  */
-class Extensions(private val host: Host, private val registry: TypeRegistry) {
+class Extensions(
+    private val host: Host,
+    private val registry: TypeRegistry,
+    /** The namespace in effect for an owner's menus that asked for one: the menus know it, which this does not. */
+    private val namespaceOf: (Any, String) -> String? = { _, _ -> null },
+) {
     /** What the extensions need from the server. */
     interface Host {
         /** XaliMenu, which owns the tasks and listeners of every extension. */
@@ -366,6 +371,16 @@ class Extensions(private val host: Host, private val registry: TypeRegistry) {
 
         override fun registerCompleter(name: String, completer: Completer) =
             registry.addCompleter(entry.owner, named(name), completer)
+
+        override fun registerMenuFolder(folder: File): String {
+            registry.menuRegistrations.addFolder(entry.owner, id, folder.toPath())
+            return namespaceOf(entry.owner, id) ?: id
+        }
+
+        override fun registerMenuFile(file: File): String {
+            registry.menuRegistrations.addFile(entry.owner, id, file.toPath())
+            return namespaceOf(entry.owner, id) ?: id
+        }
 
         override fun registerListener(listener: Listener) {
             host.listen(listener)

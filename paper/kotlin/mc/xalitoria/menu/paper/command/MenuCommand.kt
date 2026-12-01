@@ -106,7 +106,7 @@ object MenuCommand {
         .then(Commands
             .literal("open")
             .then(Commands
-                .argument("menu", StringArgumentType.word())
+                .argument("menu", MenuIdArgument)
                 .suggests { _, builder -> builder.suggestMatching(plugin.menus.names) }
                 .executes { ctx -> open(ctx, StringArgumentType.getString(ctx, "menu"), target = null, args = emptyList()) }
                 .then(Commands
@@ -245,7 +245,7 @@ object MenuCommand {
     }
 
     private fun menuArgument() = Commands
-        .argument("menu", StringArgumentType.word())
+        .argument("menu", MenuIdArgument)
         .suggests { _, builder -> builder.suggestMatching(plugin.menus.names) }
 
     private fun reloadOne(ctx: CommandContext<CommandSourceStack>, name: String): Int {

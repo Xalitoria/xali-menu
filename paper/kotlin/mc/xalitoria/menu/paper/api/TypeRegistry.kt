@@ -58,6 +58,9 @@ class TypeRegistry {
     private val completers = ConcurrentHashMap<String, ExternalCompleter>()
     private val itemSources = ConcurrentHashMap<String, Source>()
 
+    /** The folders and files plugins and extensions asked to have read as menus; they go with their owner like everything else here. */
+    val menuRegistrations = mc.xalitoria.menu.paper.runtime.MenuRegistrations()
+
     @Volatile
     var module: SerializersModule = build()
         private set
@@ -179,8 +182,9 @@ class TypeRegistry {
             itemSources.values.removeIf { it.owner == owner } or
             catalogValues.values.removeIf { it.owner == owner } or
             propertyValues.values.removeIf { it.owner == owner }
+        val menus = menuRegistrations.removeAll(owner)
         if (removed) module = build()
-        return removed
+        return removed || menus
     }
 
     /** What [owner] added, each as its kind and name (`action towny:claim`), in the order of the kinds: for `/xmenu extensions info`. */

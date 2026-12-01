@@ -30,8 +30,6 @@ import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryType
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.io.path.isDirectory
-import kotlin.io.path.nameWithoutExtension
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -100,7 +98,20 @@ class MenuManager(private val plugin: XaliMenu) {
 
     val menus: Collection<LoadedMenu> get() = loaded.values
 
-    fun menu(name: String): LoadedMenu? = loaded[name] ?: loaded.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    /**
+     * The menu that [name] names: its id (`shop:food`, or just `food` in the root of `menus/`), or a bare name that only one
+     * namespace has. See [MenuNames.resolve].
+     */
+    fun menu(name: String): LoadedMenu? = MenuNames.resolve(loaded.keys, name)?.let { loaded[it] }
+
+    /** Where the menus are read from: the menus folder, and what plugins registered. */
+    val sources = MenuSources({ plugin.dataPath.resolve("menus") }, { plugin.dataPath.parent }, plugin.registry.menuRegistrations)
+
+    /** The file each menu id comes from, as of the last [scan]. */
+    @Volatile
+    private var sourceOf: Map<String, MenuSource> = emptyMap()
+
+    fun source(name: String): MenuSource? = MenuNames.resolve(sourceOf.keys, name)?.let { sourceOf[it] }
 
     fun view(player: Player): MenuView? = views[player.uniqueId]
 
@@ -121,26 +132,26 @@ class MenuManager(private val plugin: XaliMenu) {
             }
         }
 
-    private fun files() = plugin.dataPath.resolve("menus").takeIf { it.isDirectory() }?.toFile()
-        ?.listFiles { f -> f.extension == "conf" }?.sortedBy { it.name }.orEmpty()
-
     /**
      * Reads only the commands of every menu file. Commands must be registered when the server starts, before the
      * plugins that add actions and conditions have all enabled, which a full read needs.
      */
     fun scan() {
         val found = mutableMapOf<String, Labels>()
-        for (file in files()) {
+        val all = sources.all()
+        sourceOf = all.associateBy { it.id }
+        for (source in all) {
             try {
-                val config = ConfigFactory.parseFile(file, MenuFormat.SAFE_PARSE)
-                found[file.toPath().nameWithoutExtension] = Labels(
+                val config = ConfigFactory.parseFile(source.file.toFile(), MenuFormat.SAFE_PARSE)
+                found[source.id] = Labels(
                     if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
                     !config.hasPath("register") || config.getBoolean("register"),
                 )
             } catch (e: Exception) {
-                plugin.logger fail "Menu '${file.nameWithoutExtension}' could not be read: ${e.message}"
+                plugin.logger fail "Menu '${source.id}' could not be read: ${e.message}".verbatim()
             }
         }
+        sources.problems.forEach { plugin.logger warn it.verbatim() }
         labelsOf = found
     }
 
@@ -150,11 +161,11 @@ class MenuManager(private val plugin: XaliMenu) {
         val format = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
         val found = mutableMapOf<String, LoadedMenu>()
         val failed = mutableMapOf<String, String>()
-        for (file in files()) {
-            val name = file.toPath().nameWithoutExtension
+        for (source in sourceOf.values) {
+            val name = source.id
             try {
-                val read = format.readChecked(file.toPath())
-                found[name] = LoadedMenu(name, read.menu, showsVariables(file.toPath()), read.warnings.map { it.toString() })
+                val read = format.readChecked(source.file)
+                found[name] = LoadedMenu(name, read.menu, showsVariables(source.file), read.warnings.map { it.toString() })
             } catch (e: Exception) {
                 failed[name] = e.message ?: e::class.simpleName.orEmpty()
                 plugin.logger fail "Menu '$name' could not be read: ${e.message}".verbatim()
@@ -184,11 +195,12 @@ class MenuManager(private val plugin: XaliMenu) {
      * that cannot be read leaves the menu as it was. Commands are registered at startup, so a changed `commands` needs a restart.
      */
     fun reload(name: String): Reread {
-        val file = files().firstOrNull { it.nameWithoutExtension.equals(name, ignoreCase = true) } ?: return Reread.NoFile
-        val key = file.nameWithoutExtension
+        val all = sources.all()
+        val source = MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } } ?: return Reread.NoFile
+        val key = source.id
         val entry = try {
-            val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).readChecked(file.toPath())
-            LoadedMenu(key, read.menu, showsVariables(file.toPath()), read.warnings.map { it.toString() })
+            val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).readChecked(source.file)
+            LoadedMenu(key, read.menu, showsVariables(source.file), read.warnings.map { it.toString() })
         } catch (e: Exception) {
             failures += key to (e.message ?: e::class.simpleName.orEmpty())
             return Reread.Failed(e.message ?: e::class.simpleName.orEmpty())

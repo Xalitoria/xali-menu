@@ -150,7 +150,7 @@ class XaliMenu : JavaPlugin() {
 
         economyHook = Economy(this)
         registry = TypeRegistry()
-        extensions = Extensions(PluginHost(this), registry)
+        extensions = Extensions(PluginHost(this), registry) { owner, namespace -> menus.sources.namespaceOf(owner, namespace) }
         Actions.register(registry)
         Conditions.register(registry)
         Catalogs.register(registry)

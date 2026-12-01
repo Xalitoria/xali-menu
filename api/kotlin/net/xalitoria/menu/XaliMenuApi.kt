@@ -3,6 +3,7 @@ package net.xalitoria.menu
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
+import java.io.File
 
 /**
  * The way into XaliMenu for other plugins, found in the services manager. List XaliMenu as a dependency of your plugin
@@ -17,13 +18,48 @@ import org.bukkit.plugin.Plugin
 interface XaliMenuApi {
     val variables: Variables
 
-    /** The names of the menus that are loaded. */
+    /**
+     * The ids of the menus that are loaded. A menu in the root of `plugins/XaliMenu/menus` is its file's name (`shop`); every other
+     * menu is `namespace:name`, where the namespace is the folder it is in (`menus/shop/food.conf` is `shop:food`) or the one its
+     * plugin registered (`xalicrates:history`). See [registerMenuFolder].
+     */
     val menus: Set<String>
 
-    /** Opens [menu] for [player] on the next tick of their region. Nothing happens if there is no such menu. */
+    /**
+     * Opens [menu] for [player] on the next tick of their region. [menu] is an id from [menus], or a name that only one namespace has
+     * (`history`, when `xalicrates:history` is the only menu of that name). Nothing happens if there is no such menu.
+     */
     fun open(player: Player, menu: String, args: List<String>)
 
     fun open(player: Player, menu: String)
+
+    /**
+     * Has XaliMenu read every `.conf` file in [folder], and in the folders below it, as menus of [owner], so a plugin keeps its menus
+     * in its own folder (and can replace them when it is updated) and not among the server's. The namespace is the plugin's name in
+     * lower case, so its menus are `<plugin>:<name>` (and `<plugin>/<folder>:<name>` for those in a folder); the commands in their
+     * files work as they do in any other. Returns the namespace in effect.
+     *
+     * Call it in `onEnable`. The files are read with the other menus, once every plugin has enabled, and again on `/xmenu reload`,
+     * so a file the plugin writes before then is read. They go when the plugin is disabled. When another place wants the same
+     * namespace (a folder of the menus folder, or another plugin) every one of them is called by the path of its folder instead, such
+     * as `XaliCrates/menus:history`, so ask [menuId] for the id rather than writing it down.
+     */
+    fun registerMenuFolder(owner: Plugin, folder: File): String
+
+    /** The same as [registerMenuFolder], under [namespace]: lower case letters, digits and `_ - .`. */
+    fun registerMenuFolder(owner: Plugin, namespace: String, folder: File): String
+
+    /** Has XaliMenu read the one menu file [file] as a menu of [owner], under the plugin's name as [registerMenuFolder] does. Returns the namespace in effect. */
+    fun registerMenuFile(owner: Plugin, file: File): String
+
+    /** The same as [registerMenuFile], under [namespace]. */
+    fun registerMenuFile(owner: Plugin, namespace: String, file: File): String
+
+    /**
+     * The id the menu [name] of [owner] has now, to give to [open], or null while it is not loaded. [name] is the file's name without
+     * `.conf`, and `folder/name` for one in a folder; the namespace is the one [owner] registered (its name by default).
+     */
+    fun menuId(owner: Plugin, name: String): String?
 
     /**
      * Adds an action type. [name] is what `type` says in menu files; it has the form `plugin:action` in lower case
