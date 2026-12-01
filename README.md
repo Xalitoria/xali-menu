@@ -737,7 +737,13 @@ cannot, since a file there may have been changed by the server's owner) and has 
 ```kotlin
 val namespace = api.registerMenuFolder(this, File(dataFolder, "menus"))   // xalicrates:history, xalicrates/admin:keys
 api.registerMenuFile(this, "shop", File(dataFolder, "gui.conf"))           // shop:gui, a name other than the plugin's
-api.open(player, api.menuId(this, "history"))                              // the id in effect: another place may have wanted the namespace
+```
+
+Menus are read once every plugin has enabled, so ask for an id later (when a player asks for the menu, say), and handle a menu that is not there:
+
+```kotlin
+val id = api.menuId(this, "history")   // the id in effect: another place may have wanted the namespace; null while the menu is not loaded
+if (id != null) api.open(player, id)
 ```
 
 Call them in `onEnable`. The files are read with the other menus when every plugin has enabled, so a file the plugin writes in `onEnable`

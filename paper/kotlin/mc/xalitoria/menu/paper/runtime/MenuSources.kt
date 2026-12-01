@@ -1,8 +1,13 @@
 package mc.xalitoria.menu.paper.runtime
 
 import java.io.IOException
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.EnumSet
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
@@ -110,17 +115,31 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
         return (if (target.startsWith(base)) base.relativize(target) else target).toString().replace('\\', '/')
     }
 
+    /**
+     * The `.conf` files under [root] with the folder each is in, relative to [root] and written with `/`. A folder that cannot be read
+     * (permissions, or gone while walking) is left out and the rest is still read; so are folders that start with `.`.
+     */
     private fun walk(root: Path): List<Pair<String, Path>> {
         if (!root.isDirectory()) return emptyList()
-        val files: List<Path> = try {
-            Files.walk(root, MAX_DEPTH).use { it.toList() }
+        val files = ArrayList<Path>()
+        val visitor = object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attributes: BasicFileAttributes): FileVisitResult =
+                if (dir != root && dir.fileName.toString().startsWith(".")) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+            override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (attributes.isRegularFile && file.extension == "conf" && !file.fileName.toString().startsWith(".")) files.add(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, exception: IOException): FileVisitResult = FileVisitResult.CONTINUE
+        }
+        try {
+            Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption::class.java), MAX_DEPTH, visitor)
         } catch (e: IOException) {
             return emptyList()
         }
         return files
-            .filter { Files.isRegularFile(it) && it.extension == "conf" }
             .map { file -> root.relativize(file) to file }
-            .filter { pair -> pair.first.none { part -> part.toString().startsWith(".") } }
             .sortedBy { pair -> pair.second.toString() }
             .map { pair -> (pair.first.parent?.joinToString("/") { it.toString() } ?: "") to pair.second }
     }

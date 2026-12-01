@@ -188,4 +188,20 @@ class MenuNamespaces {
     fun aRootMenuWinsAnExactNameOverNamespacedOnes() {
         assertEquals("tools", MenuNames.resolve(listOf("tools", "shop:tools"), "tools"))
     }
+
+    @Test
+    fun aFolderThatCannotBeReadLeavesTheRestAlone() {
+        menu(menus.resolve("hub.conf"))
+        menu(menus.resolve("locked/inside.conf"))
+        menu(menus.resolve("open/fine.conf"))
+        val locked = menus.resolve("locked")
+        val permissions = Files.getPosixFilePermissions(locked)
+        try {
+            Files.setPosixFilePermissions(locked, emptySet())
+            val found = ids().toSet()
+            assertTrue("hub" in found && "open:fine" in found, "the readable menus are still found: $found")
+        } finally {
+            Files.setPosixFilePermissions(locked, permissions)
+        }
+    }
 }

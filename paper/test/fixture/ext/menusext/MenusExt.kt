@@ -1,5 +1,6 @@
 package fixture.ext.menusext
 
+import fixture.shared.Seen
 import net.xalitoria.menu.ExtensionContext
 import net.xalitoria.menu.MenuExtension
 
@@ -10,7 +11,7 @@ object MenusExtension : MenuExtension() {
     override val version = "1.0.0"
 
     override fun register(context: ExtensionContext) {
-        context.registerMenuFolder(context.dataFolder.resolve("menus"))
-        context.registerMenuFile(context.dataFolder.resolve("one.conf"))
+        Seen.log += "folder -> " + context.registerMenuFolder(context.dataFolder.resolve("menus"))
+        Seen.log += "file -> " + context.registerMenuFile(context.dataFolder.resolve("one.conf"))
     }
 }

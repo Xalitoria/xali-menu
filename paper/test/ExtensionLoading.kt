@@ -76,7 +76,9 @@ class ExtensionLoading {
         Conditions.register(it)
     }
     private val host = FakeHost()
-    private val extensions = Extensions(host, registry)
+    /** What the menus say the namespace of an owner is; nothing, until a test says. */
+    private var namespaces: (Any, String) -> String? = { _, _ -> null }
+    private val extensions = Extensions(host, registry) { owner, namespace -> namespaces(owner, namespace) }
 
     @BeforeTest
     fun setUp() {
@@ -391,7 +393,9 @@ class ExtensionLoading {
     @Test
     fun anExtensionsMenusAreRegisteredInItsNamespaceAndGoWithIt() {
         jar("menusext", "fixture/ext/menusext")
+        namespaces = { _, namespace -> "path/to/$namespace" }
         assertEquals(1, extensions.load())
+        assertTrue("folder -> path/to/menusext" in Seen.log && "file -> path/to/menusext" in Seen.log, "the registrations return the namespace in effect: ${Seen.log}")
         val registered = registry.menuRegistrations.all
         assertEquals(2, registered.size)
         assertEquals(setOf("menusext"), registered.map { it.requested }.toSet())
@@ -399,5 +403,12 @@ class ExtensionLoading {
         assertTrue(registered.all { it.path.startsWith(folder.resolve("menusext")) }, "the files are in the extension's own folder")
         extensions.unload()
         assertEquals(emptyList(), registry.menuRegistrations.all)
+    }
+
+    @Test
+    fun withoutAnswerFromTheMenusTheNamespaceIsTheIdentifier() {
+        jar("menusext", "fixture/ext/menusext")
+        assertEquals(1, extensions.load())
+        assertTrue("folder -> menusext" in Seen.log && "file -> menusext" in Seen.log, "${Seen.log}")
     }
 }
