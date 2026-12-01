@@ -399,9 +399,11 @@ object MenuCommand {
      * `#data=` link only when both are disabled. Saved menus write to disk without reloading until `/xmenu reload` unless
      * [autoReload] (`--auto-reload`) is set.
      */
-    private fun edit(ctx: CommandContext<CommandSourceStack>, menu: String?, autoReload: Boolean): Int {
+    private fun edit(ctx: CommandContext<CommandSourceStack>, requested: String?, autoReload: Boolean): Int {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
+        // A bare name that only one namespace has is the id of that menu: the editor lists and opens menus by id.
+        val menu = requested?.let { plugin.editor.menus.resolve(it) ?: it }
         val messages = cmdMsg.edit
         val settings = plugin.config.data.editor
         val template = if (autoReload) messages.linkServerAutoReload else messages.linkServer
@@ -453,9 +455,10 @@ object MenuCommand {
     }
 
     /** Prints a shared link to the editor (via relay if configured, otherwise via the direct HTTP endpoint). Saves require admin approval. */
-    private fun share(ctx: CommandContext<CommandSourceStack>, menu: String?, readOnly: Boolean): Int {
+    private fun share(ctx: CommandContext<CommandSourceStack>, requested: String?, readOnly: Boolean): Int {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
+        val menu = requested?.let { plugin.editor.menus.resolve(it) ?: it }
         val messages = cmdMsg.edit
         val settings = plugin.config.data.editor
         val template = if (readOnly) messages.shareLinkReadOnly else messages.shareLink
@@ -578,15 +581,17 @@ object MenuCommand {
     }
 
     /** Pushes local menu [name] to another XaliMenu server using that target server's `/xmenu edit` or `/xmenu share` link/code. */
-    private fun pushMenu(ctx: CommandContext<CommandSourceStack>, name: String, rawTarget: String): Int {
+    private fun pushMenu(ctx: CommandContext<CommandSourceStack>, requested: String, rawTarget: String): Int {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val messages = cmdMsg.edit
-        val menu = plugin.editor.menus.read(name)
+        val menu = plugin.editor.menus.read(requested)
         if (menu == null) {
-            sender fail menuMsg.unknown(name.verbatim())
+            sender fail menuMsg.unknown(requested.verbatim())
             return Command.SINGLE_SUCCESS
         }
+        // The other server has its own folders and plugins: the menu goes there under its name, in the root, and not under a namespace.
+        val name = (plugin.editor.menus.resolve(requested) ?: requested).substringAfterLast(':')
         val settings = plugin.config.data.editor
         val fallbackRelay = settings.relay.url.trim().ifEmpty { EditorRelay.defaultRelay(settings.site) }
         val target = EditorPush.parseTarget(rawTarget, fallbackRelay)

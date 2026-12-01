@@ -20,6 +20,7 @@ import mc.xalitoria.menu.paper.editor.RelayRequest
 import mc.xalitoria.menu.paper.editor.Saved
 import mc.xalitoria.menu.paper.editor.Wire
 import mc.xalitoria.menu.paper.editor.fontImageIds
+import mc.xalitoria.menu.paper.editor.menuRoute
 import org.bukkit.configuration.file.YamlConfiguration
 import java.io.ByteArrayInputStream
 import java.util.Base64
@@ -536,5 +537,17 @@ class Editor {
             server.stop(0)
             timer.shutdownNow()
         }
+    }
+
+    @Test
+    fun aMenuIdWithASlashAndAColonIsOneMenuInThePath() {
+        // The request's path is decoded, so `shop/deeper:more` arrives as three parts; the name is what is between `menus` and a last `check`.
+        assertEquals("shop" to false, menuRoute(listOf("menus", "shop")))
+        assertEquals("shop:food" to false, menuRoute(listOf("menus", "shop:food")))
+        assertEquals("shop/deeper:more" to false, menuRoute(listOf("menus", "shop", "deeper:more")))
+        assertEquals("shop/deeper:more" to true, menuRoute(listOf("menus", "shop", "deeper:more", "check")))
+        assertEquals("xalicrates:history" to true, menuRoute(listOf("menus", "xalicrates:history", "check")))
+        assertNull(menuRoute(listOf("menus")))
+        assertNull(menuRoute(listOf("info")))
     }
 }

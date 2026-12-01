@@ -12,6 +12,17 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 /**
+ * The menu a path under `/menus` names, and whether it asks for `check`. A menu's id has `/` and `:` in it (`shop/deeper:more`), which the
+ * request's path has already decoded, so the name is everything between `menus` and a last `check`; `menus/<id>` and `menus/<id>/check` are the two.
+ */
+internal fun menuRoute(path: List<String>): Pair<String, Boolean>? {
+    if (path.size < 2 || path[0] != "menus") return null
+    val check = path.size >= 3 && path.last() == "check"
+    val name = path.subList(1, if (check) path.size - 1 else path.size).joinToString("/")
+    return if (name.isEmpty()) null else name to check
+}
+
+/**
  * What the editor asks of the plugin, apart from how the question arrived: over the endpoint's HTTP, or through a relay. The routes
  * are listed at [EditorServer].
  *
@@ -167,7 +178,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 val packFile = packs.pack()
                 json(200, Info(
                     plugin = "XaliMenu", version = plugin.pluginMeta.version, owner = who.owner, shared = who.shared, readOnly = who.readOnly,
-                    menus = menus.names(), pack = packFile != null || packs.packUrl() != null, catalogs = catalogs(),
+                    menus = menus.names(), readOnlyMenus = menus.readOnly(), pack = packFile != null || packs.packUrl() != null, catalogs = catalogs(),
                     packSize = packFile?.let { Files.size(it) }, packUrl = packs.packUrl(),
                     autoReload = who.autoReload, initialMenu = who.initialMenu, config = serverConfig(), packHash = packs.packHash(),
                     serverVersion = plugin.server.minecraftVersion, packRevision = packRevision.get(),
@@ -215,32 +226,34 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 presence.remove(clientId)
                 Reply(204, JSON)
             }
-            path.size == 2 && path[0] == "menus" && method == "GET" -> {
-                val menu = menus.read(path[1]) ?: return error(404, "There is no menu '${path[1]}'")
-                json(200, MenuReply(path[1], Wire.tree(menu)))
+            menuRoute(path) != null && method == "GET" -> {
+                val name = menuRoute(path)!!.first
+                val menu = menus.read(name) ?: return error(404, "There is no menu '$name'")
+                json(200, MenuReply(menus.resolve(name) ?: name, Wire.tree(menu)))
             }
-            path.size == 2 && path[0] == "menus" && method == "PUT" -> {
+            menuRoute(path)?.second == false && method == "PUT" -> {
+                val name = menuRoute(path)!!.first
                 val menu = menuOf(call) ?: return error(400, "The request has no 'menu' object")
                 val [decision, matched] = evaluateAccess(who)
                 when (decision) {
                     EditorGuard.SaveDecision.ReadOnly -> error(403, "This link is read-only")
                     EditorGuard.SaveDecision.PermissionRevoked -> error(403, "${who.owner} no longer has permission to save menus")
-                    is EditorGuard.SaveDecision.Hold -> hold(path[1], menu, who, decision.reason, matched?.name)
-                    EditorGuard.SaveDecision.Allow -> when (val result = menus.save(path[1], menu, reload = who.autoReload)) {
+                    is EditorGuard.SaveDecision.Hold -> hold(name, menu, who, decision.reason, matched?.name)
+                    EditorGuard.SaveDecision.Allow -> when (val result = menus.save(name, menu, reload = who.autoReload)) {
                         is EditorMenus.Result.Refused -> error(422, result.reason)
                         is EditorMenus.Result.Ok -> {
                             val actor = matched?.name ?: who.owner
                             val byNote = if (actor != who.owner) "$actor (via ${who.owner}'s link)" else actor
-                            log(byNote, if (result.reloaded) "saves and reloads menu '${path[1]}'" else "saves menu '${path[1]}' (pending reload)")
-                            onSaved(actor, path[1], result.reloaded, result.problems)
+                            log(byNote, if (result.reloaded) "saves and reloads menu '$name'" else "saves menu '$name' (pending reload)")
+                            onSaved(actor, name, result.reloaded, result.problems)
                             json(200, Saved(result.problems, result.reloaded))
                         }
                     }
                 }
             }
-            path.size == 3 && path[0] == "menus" && path[2] == "check" && method == "POST" -> {
+            menuRoute(path)?.second == true && method == "POST" -> {
                 val menu = menuOf(call) ?: return error(400, "The request has no 'menu' object")
-                answer(menus.check(path[1], menu))
+                answer(menus.check(menuRoute(path)!!.first, menu))
             }
             path == listOf("pack") && method == "GET" -> {
                 val file = packs.pack() ?: return error(404, "There is no resource pack")

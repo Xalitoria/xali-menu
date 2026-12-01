@@ -17,7 +17,7 @@ subprojects {
         "editor" -> "com.xalitoria.menu"
         else -> error("No group for $path")
     }
-    version = "0.8.0"
+    version = "0.9.0"
 }
 
 paper {

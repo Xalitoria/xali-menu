@@ -8,12 +8,12 @@ import mc.xalitoria.menu.paper.format.HoconWriter
 import mc.xalitoria.menu.paper.format.MenuFormat
 import mc.xalitoria.menu.paper.runtime.LoadedMenu
 import mc.xalitoria.menu.paper.runtime.MenuManager
+import mc.xalitoria.menu.paper.runtime.MenuNames
+import mc.xalitoria.menu.paper.runtime.MenuSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
-import kotlin.io.path.nameWithoutExtension
 
 /**
  * The menu files as the editor sees them: JSON in, JSON out. The editor edits the keys exactly as they are written in the
@@ -24,14 +24,29 @@ import kotlin.io.path.nameWithoutExtension
 internal class EditorMenus(private val plugin: XaliMenu) {
     private val folder: Path get() = plugin.dataPath.resolve("menus")
 
-    /** The names of the menu files. */
-    fun names(): List<String> = folder.takeIf { it.isDirectory() }?.let { dir ->
-        Files.list(dir).use { files -> files.filter { it.toString().endsWith(".conf") }.map { it.nameWithoutExtension }.sorted().toList() }
-    }.orEmpty()
+    private fun sources(): List<MenuSource> = plugin.menus.sources.all()
 
-    /** The menu [name] as it is in its file, or null if there is no such file. */
+    /** The source of the menu that [name] names: its id, or a bare name that only one namespace has. */
+    private fun find(name: String): MenuSource? {
+        val all = sources()
+        return MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } }
+    }
+
+    /** The menu whose id is [name] (in any case), with no bare name taken for one: what is written is never found by a guess. */
+    private fun findExact(name: String): MenuSource? = sources().firstOrNull { it.id.equals(name, ignoreCase = true) }
+
+    /** The id of the menu [name] names, which the editor shows and asks for by: a namespace before the name, or the folder's path when the namespace is wanted twice. */
+    fun resolve(name: String): String? = find(name)?.id
+
+    /** The ids of every menu: the ones in `menus/` (and its folders) and the ones plugins keep. */
+    fun names(): List<String> = sources().map { it.id }.sorted()
+
+    /** The ids of the menus a plugin keeps in its own folder: the editor shows them but does not write them. */
+    fun readOnly(): List<String> = sources().filter { !it.editable }.map { it.id }.sorted()
+
+    /** The menu [name] as it is in its file, or null if there is no such menu. */
     fun read(name: String): ConfigObject? {
-        val file = file(name)?.takeIf { it.exists() } ?: return null
+        val file = find(name)?.file?.takeIf { it.exists() } ?: return null
         return ConfigFactory.parseFile(file.toFile(), MenuFormat.SAFE_PARSE).resolve(MenuFormat.SAFE_RESOLVE).root()
     }
 
@@ -46,7 +61,7 @@ internal class EditorMenus(private val plugin: XaliMenu) {
 
     /** Reads [menu] as the plugin would, without writing anything. */
     fun check(name: String, menu: ConfigObject): Result {
-        if (!valid(name)) return Result.Refused("'$name' is not a name for a menu: use letters, digits, - and _")
+        if (findExact(name) == null && !valid(name)) return Result.Refused(notAName(name))
         return try {
             val read = format().decodeChecked(menu.render(ConfigRenderOptions.concise()))
             Result.Ok(plugin.menus.problemsOf(LoadedMenu(name, read.menu, warnings = read.warnings.map { it.toString() })))
@@ -62,11 +77,16 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     fun save(name: String, menu: ConfigObject, reload: Boolean = false): Result {
         val checked = check(name, menu)
         if (checked is Result.Refused) return checked
-        val target = file(name) ?: return Result.Refused("'$name' is not a name for a menu")
-        Files.createDirectories(folder)
+        val existing = findExact(name)
+        if (existing != null && !existing.editable) {
+            return Result.Refused("'${existing.id}' is kept by ${existing.by.ifEmpty { "a plugin" }}, which writes it again when it updates. Make a menu of your own in the menus folder to change it.")
+        }
+        val target = existing?.file ?: file(name) ?: return Result.Refused(notAName(name))
+        val key = existing?.id ?: name
+        Files.createDirectories(target.parent)
         if (target.exists()) Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
         // Written beside the file and moved over it, so a crash never leaves half a menu.
-        val temporary = Files.createTempFile(folder, ".editor-", ".tmp")
+        val temporary = Files.createTempFile(target.parent, ".editor-", ".tmp")
         try {
             Files.writeString(temporary, HoconWriter.write(menu))
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
@@ -74,7 +94,7 @@ internal class EditorMenus(private val plugin: XaliMenu) {
             Files.deleteIfExists(temporary)
         }
         if (!reload) return Result.Ok((checked as Result.Ok).problems, reloaded = false)
-        return when (val loaded = plugin.menus.reload(name)) {
+        return when (val loaded = plugin.menus.reload(key)) {
             is MenuManager.Reread.Done -> Result.Ok(loaded.problems, reloaded = true)
             is MenuManager.Reread.Failed -> Result.Refused(loaded.reason)
             MenuManager.Reread.NoFile -> Result.Refused("The file was written but could not be found again")
@@ -86,6 +106,8 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     private fun file(name: String): Path? = if (valid(name)) folder.resolve("$name.conf") else null
 
     private fun valid(name: String) = NAME.matches(name)
+
+    private fun notAName(name: String) = "'$name' is not a menu and not a name for a new one: a new menu is made in the menus folder, with letters, digits, - and _"
 
     companion object {
         /** Menu names are file names, so they are kept to what cannot leave the folder. */

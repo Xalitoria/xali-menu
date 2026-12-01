@@ -355,7 +355,9 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         if (bodyBytes.size > EditorApi.MAX_BODY) return failure(rid, 413, "The request is too big")
         val from = if (share.shared) clean(request.from) else share.owner
         val query = path.substringAfter('?', "").ifEmpty { null }
-        val call = EditorApi.Call(method!!, path.substringBefore('?'), query, bodyBytes, request.range)
+        // Decoded as the endpoint's own path is, so that a menu id with `/` and `:` in it (sent as %2F and %3A) is the same one on both.
+        val rawPath = path.substringBefore('?')
+        val call = EditorApi.Call(method!!, runCatching { java.net.URI(rawPath).path }.getOrNull() ?: rawPath, query, bodyBytes, request.range)
         val reply = try {
             api.handle(
                 call,
