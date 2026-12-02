@@ -46,7 +46,6 @@ class MenuNamespaces {
         menu(menus.resolve("shop/tools/pick.conf"))
         menu(menus.resolve("hub.conf"))
         assertEquals(setOf("hub", "shop/tools:pick", "shop:food"), ids().toSet())
-        assertTrue(sources.all().first { it.id == "shop:food" }.editable)
     }
 
     @Test
@@ -66,7 +65,6 @@ class MenuNamespaces {
         menu(folder.resolve("admin/keys.conf"))
         registrations.addFolder(owner, "xalicrates", folder)
         assertEquals(setOf("xalicrates:history", "xalicrates/admin:keys"), ids().toSet())
-        assertFalse(sources.all().first { it.id == "xalicrates:history" }.editable)
         assertEquals("xalicrates", sources.namespaceOf(owner, "xalicrates"))
     }
 

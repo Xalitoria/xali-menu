@@ -82,6 +82,10 @@ tables `<prefix>variable` and `<prefix>revision` stay. Plugins that registered a
 | `plugins/XaliMenu/menus/<name>.conf` | One menu per file. `example.conf` is written on the first start. Folders in it are [namespaces](#namespaces): `menus/shop/food.conf` is the menu `shop:food`. |
 | `plugins/XaliMenu/extensions/<name>.jar` | One [extension](#extensions) per jar. The folder is made on the first start; jars are read at the start and by `/xmenu extensions reload`. |
 
+A YAML file the plugin writes (the configuration, the language) is written with its defaults when it is missing and
+**never rewritten after**, so your comments and layout stay. A setting or message that a later version adds takes its default
+until you add it yourself; to get a fresh file with everything in it, rename yours and reload.
+
 Both configuration files are YAML, like XaliChat's. `/xmenu reload` reads configuration, language and menus again.
 Messages and menu text accept `&` codes, `&#RRGGBB`, CMI gradients (`{#a0a>}text{#fff<}`) and MiniMessage.
 
@@ -210,9 +214,8 @@ a Bedrock redirect and the API.
   they do in the root, and are caught as they are typed when the namespace was registered after the server started.
 - The web editor lists every menu by its id, with the menus of a namespace in a group of their own, and `/xmenu edit`, `share` and `push` take an
   id or a bare name that only one namespace has. A menu in a folder of `menus/` is edited and saved like one in the root (a new menu is
-  always made in the root). A menu a **plugin** keeps opens and cannot be saved: it is marked *kept by a plugin* in the dropdown, and the server refuses
-  the save, because the plugin writes it again when it updates. Make a menu of your own with the same name in `menus/` to change it; a menu
-  of the root wins its own name. `/xmenu push` sends a menu to the other server by its name, in the root.
+  always made in the root). A menu a **plugin** keeps is edited and saved the same way, into the plugin's folder. `/xmenu push` sends a menu to the
+  other server by its name, in the root.
 
 ### How a menu behaves
 
@@ -688,7 +691,7 @@ classes, with the comments as help), the window with its items, a **View as** de
 pack, glyphs, custom items and `config.yml` settings.
 
 - When no menu is named (`/xmenu edit`), **all menus** are available in the editor's switcher, by [namespace](#namespaces) (and you can create new ones in the root with **+ New**).
-- By default, `/xmenu edit` connects out through `editor.relay.url` (default `https://menu.xali.to/relay`) using end-to-end AES-256-GCM encryption derived from the 12-character fragment via PBKDF2-HMAC-SHA256, so the relay never sees the code, key, menus, or pack data. Saved menus are validated and written atomically to disk (keeping `<name>.conf.bak`), and **do not apply live until `/xmenu reload` (or `/xmenu reload <menu>`)** unless `--auto-reload` was passed.
+- By default, `/xmenu edit` connects out through `editor.relay.url` (default `https://menu.xali.to/relay`) using end-to-end AES-256-GCM encryption derived from the 12-character fragment via PBKDF2-HMAC-SHA256, so the relay never sees the code, key, menus, or pack data. Saved menus are validated and written atomically to disk (keeping `<name>.conf.bak`; the comment at the head of a file stays, other comments are only in the `.bak`), and **do not apply live until `/xmenu reload` (or `/xmenu reload <menu>`)** unless `--auto-reload` was passed.
 - **IP verification (`editor.verify-ip`, default `admin`)** checks the browser's IP upfront when opening the editor and again on save: the player who created the link must stay online with `xalimenu.admin`, and in `admin` mode saves apply directly only when the verified browser IP matches an online `xalimenu.admin` player and is not shared with any online non-admin player (unrecognized or shared IPs are held in `/xmenu edits` with client IP and privileged-action warnings for `console`/`permission`/`group`/`meta`/`gamemode`/`player`/command `chat`, refusing menus too deeply nested to inspect). Set `owner` to require the creator's unique IP, or `off` to disable. Direct HTTP setups behind a local reverse proxy can enable `editor.trust-proxy: true`; relay setups hold saves unless `editor.relay.trust-ip: true` is explicitly set on an `https://` (or loopback) relay, since relay IP metadata sits outside the encrypted payload. Direct `/xmenu push` targets require `https://` (plain `http://` is allowed only on loopback).
 - **Live pack updates, presence & server failover:** Nexo and ItemsAdder reloads automatically refresh the resource pack, glyphs and custom items in active web-editor tabs. Multiple admins or collaborators editing together see Google Docs-style colored badges and slot/item highlights (distinguishing in-game players from anonymous browsers). If the Paper server goes down, unsaved edits stay protected in the browser (plus local draft recovery) with one-click **Reconnect / Save to another server**, and `/xmenu push <menu> <link-or-code>` pushes any menu directly to another server.
 - With `editor.enabled` on in `config.yml`, `/xmenu edit` connects directly to the plugin's HTTP endpoint instead; with both off, `/xmenu edit <menu>` falls back to an offline `#data=...` link.

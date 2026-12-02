@@ -41,9 +41,6 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     /** The ids of every menu: the ones in `menus/` (and its folders) and the ones plugins keep. */
     fun names(): List<String> = sources().map { it.id }.sorted()
 
-    /** The ids of the menus a plugin keeps in its own folder: the editor shows them but does not write them. */
-    fun readOnly(): List<String> = sources().filter { !it.editable }.map { it.id }.sorted()
-
     /** The menu [name] as it is in its file, or null if there is no such menu. */
     fun read(name: String): ConfigObject? {
         val file = find(name)?.file?.takeIf { it.exists() } ?: return null
@@ -71,24 +68,23 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     }
 
     /**
-     * Checks [menu] and writes it atomically to the file of [name] (keeping the old one as `<name>.conf.bak`).
+     * Checks [menu] and writes it atomically to the file of [name] (keeping the old one as `<name>.conf.bak`), whether the file is in the
+     * menus folder or one a plugin registered. The comment at the head of the file stays; other comments are only in the `.bak`.
      * By default ([reload] = false) the file is written without changing the live loaded menus until `/xmenu reload` is run.
      */
     fun save(name: String, menu: ConfigObject, reload: Boolean = false): Result {
         val checked = check(name, menu)
         if (checked is Result.Refused) return checked
         val existing = findExact(name)
-        if (existing != null && !existing.editable) {
-            return Result.Refused("'${existing.id}' is kept by ${existing.by.ifEmpty { "a plugin" }}, which writes it again when it updates. Make a menu of your own in the menus folder to change it.")
-        }
         val target = existing?.file ?: file(name) ?: return Result.Refused(notAName(name))
         val key = existing?.id ?: name
         Files.createDirectories(target.parent)
+        val heading = if (target.exists()) heading(Files.readString(target)) else ""
         if (target.exists()) Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
         // Written beside the file and moved over it, so a crash never leaves half a menu.
         val temporary = Files.createTempFile(target.parent, ".editor-", ".tmp")
         try {
-            Files.writeString(temporary, HoconWriter.write(menu))
+            Files.writeString(temporary, heading + HoconWriter.write(menu))
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)
@@ -112,5 +108,12 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     companion object {
         /** Menu names are file names, so they are kept to what cannot leave the folder. */
         val NAME = Regex("[A-Za-z0-9_-]{1,64}")
+
+        /** The comment lines at the top of the file [text], up to the first line that is anything else: the editor holds no comments, and a save puts these back. */
+        fun heading(text: String): String {
+            val lines = text.lineSequence().takeWhile { line -> line.isBlank() || line.trimStart().let { it.startsWith("#") || it.startsWith("//") } }.toList()
+            if (lines.all { it.isBlank() }) return ""
+            return lines.dropLastWhile { it.isBlank() }.joinToString("\n", postfix = "\n")
+        }
     }
 }

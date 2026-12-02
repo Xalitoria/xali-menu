@@ -68,8 +68,6 @@ internal object Wire {
     val autoReload: Boolean = false, val initialMenu: String? = null, val config: ServerConfigInfo? = null, val packHash: String? = null,
     val serverVersion: String? = null, val packRevision: Long = 0,
     val ipVerified: Boolean = true, val ipNotice: String? = null, val clientName: String? = null,
-    /** The ids of the menus a plugin keeps: they are listed, not saved. */
-    val readOnlyMenus: List<String> = emptyList(),
     val itemProperties: Map<String, Map<String, String>> = emptyMap(),
     val actions: List<String> = emptyList(),
     val conditions: List<String> = emptyList(),

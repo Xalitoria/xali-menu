@@ -35,7 +35,8 @@ interface XaliMenuApi {
 
     /**
      * Has XaliMenu read every `.conf` file in [folder], and in the folders below it, as menus of [owner], so a plugin keeps its menus
-     * in its own folder (and can replace them when it is updated) and not among the server's. The namespace is the plugin's name in
+     * in its own folder and not among the server's. An admin may edit them, in the web editor too, so write a file only when it is
+     * missing and replace one only when asked to. The namespace is the plugin's name in
      * lower case, so its menus are `<plugin>:<name>` (and `<plugin>/<folder>:<name>` for those in a folder); the commands in their
      * files work as they do in any other. Returns the namespace in effect.
      *

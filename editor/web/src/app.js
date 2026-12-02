@@ -113,8 +113,6 @@ export class App {
     this.server = null
     this.name = 'menu'
     this.menuNames = []
-    /** The ids of the menus a plugin keeps: they open, and the server refuses to save them. */
-    this.readOnlyMenus = []
     this.serverProblems = []
     /** What is picked: the item (`item`) and the slot of the window it was picked by, which is in [area], the menu's slots (`items`) or the player's inventory (`inventory`). */
     this.picked = { slot: null, item: null, area: 'items' }
@@ -222,7 +220,6 @@ export class App {
         if (info.shared && !info.readOnly && !this.server.from) this.server.from = askName()
         if (info.config?.bedrock?.defaultMode) this.editor.bedrockDefault = info.config.bedrock.defaultMode
         this.menuNames = info.menus
-        this.readOnlyMenus = info.readOnlyMenus ?? []
         this.serverInfo = info
         const requested = hash.menu || info.initialMenu
         if (hash.data) {
@@ -298,9 +295,7 @@ export class App {
     this.serverProblems = []
     this.picked = { slot: null, item: null, area: 'items' }
     this.placing = false
-    this.setStatus(this.readOnlyMenus.includes(name)
-      ? `Opened ${name}, which a plugin keeps and writes again when it updates: the server will not save changes to it. Make a menu of your own to change it.`
-      : `Opened ${name}.`)
+    this.setStatus(`Opened ${name}.`)
     this.notifyPresenceSoon()
     this.draw()
     this.resolveItems()
@@ -478,7 +473,6 @@ export class App {
       const info = await this.server.info()
       this.serverInfo = info
       this.menuNames = info.menus
-      this.readOnlyMenus = info.readOnlyMenus ?? []
       this.serverOffline = false
       this.offlineMessage = ''
       this.setStatus(`Reconnected to server (${info.owner}).`)
@@ -791,7 +785,7 @@ export class App {
     const unsaved = this.server && this.name && Object.keys(this.store.value).length > 0 && !this.menuNames.includes(this.name)
     const names = unsaved ? [...this.menuNames, this.name] : this.menuNames
     // The menus of the root first, then a group for each namespace: the name shown is the menu's, and its value is the id the server knows it by.
-    const grouped = groupMenus(names, this.readOnlyMenus)
+    const grouped = groupMenus(names)
     const option = (entry) => h('option', { value: entry.id, selected: entry.id === this.name }, menuLabel(entry, unsaved && entry.id === this.name))
     fill(this.menuSelect, [
       ...grouped.root.map(option),

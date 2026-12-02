@@ -17,10 +17,7 @@ import kotlin.io.path.nameWithoutExtension
  * Where one menu file is read from and the name it goes by. A menu in the root of `menus/` has no [namespace] and is called
  * by its [name]; every other menu is called `namespace:name`, which is its [id].
  */
-class MenuSource(val id: String, val namespace: String, val name: String, val file: Path, val owner: Any?, val by: String = "") {
-    /** Whether the file is in XaliMenu's own folder, so the editor may write it. A file a plugin registered is that plugin's. */
-    val editable: Boolean get() = owner == null
-}
+class MenuSource(val id: String, val namespace: String, val name: String, val file: Path, val owner: Any?)
 
 /** The rules that name menus, apart from any file or plugin. */
 internal object MenuNames {
@@ -52,18 +49,17 @@ internal object MenuNames {
 
 /** The folders and files that plugins and extensions asked to have read as menus, until their owner goes. */
 class MenuRegistrations {
-    /** [by] is who registered it, by name, for the messages that say whose a menu is. */
-    class Registration(val owner: Any, val requested: String, val path: Path, val isFolder: Boolean, val by: String)
+    class Registration(val owner: Any, val requested: String, val path: Path, val isFolder: Boolean)
 
     private val list = CopyOnWriteArrayList<Registration>()
 
     val all: List<Registration> get() = list
 
     /** Has [folder] and the folders in it read as menus of [owner] under [namespace]: lower case letters, digits and `_ - .`. */
-    fun addFolder(owner: Any, namespace: String, folder: Path, by: String = namespace) = add(Registration(owner, requested(namespace), folder, true, by))
+    fun addFolder(owner: Any, namespace: String, folder: Path) = add(Registration(owner, requested(namespace), folder, true))
 
     /** Has the one menu file [file] read as a menu of [owner] under [namespace]. */
-    fun addFile(owner: Any, namespace: String, file: Path, by: String = namespace) = add(Registration(owner, requested(namespace), file, false, by))
+    fun addFile(owner: Any, namespace: String, file: Path) = add(Registration(owner, requested(namespace), file, false))
 
     private fun add(registration: Registration) {
         list.removeIf { it.owner === registration.owner && it.path == registration.path }
@@ -107,7 +103,7 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
         data class Plugin(val owner: Any, val requested: String) : Claimant
     }
 
-    private class Found(val claimant: Claimant?, val sub: String, val name: String, val file: Path, val owner: Any?, val by: String = "")
+    private class Found(val claimant: Claimant?, val sub: String, val name: String, val file: Path, val owner: Any?)
 
     /** Where [path] is shown when a namespace has to be its folder: relative to the `plugins` folder when it is in it. */
     private fun shown(path: Path): String {
@@ -155,9 +151,9 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
         for (registration in registrations) {
             val claimant = Claimant.Plugin(registration.owner, registration.requested)
             if (registration.isFolder) {
-                for ([directory, file] in walk(registration.path)) found += Found(claimant, directory, file.nameWithoutExtension, file, registration.owner, registration.by)
+                for ([directory, file] in walk(registration.path)) found += Found(claimant, directory, file.nameWithoutExtension, file, registration.owner)
             } else if (Files.isRegularFile(registration.path)) {
-                found += Found(claimant, "", registration.path.nameWithoutExtension, registration.path, registration.owner, registration.by)
+                found += Found(claimant, "", registration.path.nameWithoutExtension, registration.path, registration.owner)
             }
         }
         return found
@@ -196,7 +192,7 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
                 problems += "Menu '$id' of ${shown(entry.file)} is left out: ${shown(kept.file)} has the same name."
                 continue
             }
-            sources[id.lowercase()] = MenuSource(id, namespace, entry.name, entry.file, entry.owner, entry.by)
+            sources[id.lowercase()] = MenuSource(id, namespace, entry.name, entry.file, entry.owner)
         }
         this.problems = problems
         return sources.values.toList()

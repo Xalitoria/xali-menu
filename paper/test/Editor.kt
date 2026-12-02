@@ -36,6 +36,14 @@ import kotlin.test.assertTrue
 /** The parts of the editor endpoint that need no server: links, the tokens behind them, and the JSON. */
 class Editor {
     @Test
+    fun aSaveKeepsTheCommentAtTheHeadOfAFile() {
+        assertEquals("# what it is\n// and more\n\n# of it\n", EditorMenus.heading("# what it is\n// and more\n\n# of it\n\ntitle = \"x\"\n# inside\n"))
+        assertEquals("", EditorMenus.heading("title = \"x\"\n# later\n"))
+        assertEquals("", EditorMenus.heading("\n\ntitle = \"x\"\n"))
+        assertEquals("# only\n", EditorMenus.heading("# only"))
+    }
+
+    @Test
     fun onlyTheFontZipsOfTheGameCanBeFetched() {
         assertTrue(GameFiles.allowed("font/unifont.zip"))
         assertTrue(GameFiles.allowed("font/unifont_jp.zip"))

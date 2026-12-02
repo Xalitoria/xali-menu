@@ -29,14 +29,14 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
     override fun registerMenuFolder(owner: Plugin, folder: File): String = registerMenuFolder(owner, owner.name, folder)
 
     override fun registerMenuFolder(owner: Plugin, namespace: String, folder: File): String {
-        plugin.registry.menuRegistrations.addFolder(owner, namespace, folder.toPath(), owner.name)
+        plugin.registry.menuRegistrations.addFolder(owner, namespace, folder.toPath())
         return registered(owner, namespace)
     }
 
     override fun registerMenuFile(owner: Plugin, file: File): String = registerMenuFile(owner, owner.name, file)
 
     override fun registerMenuFile(owner: Plugin, namespace: String, file: File): String {
-        plugin.registry.menuRegistrations.addFile(owner, namespace, file.toPath(), owner.name)
+        plugin.registry.menuRegistrations.addFile(owner, namespace, file.toPath())
         return registered(owner, namespace)
     }
 

@@ -22,12 +22,9 @@ test('a namespace that was wanted twice is shown as the folder it is, not hidden
   assert.equal(grouped.root.length, 0)
 })
 
-test('the menus a plugin keeps are marked', () => {
-  const grouped = groupMenus(['hub', 'xalicrates:crates'], ['xalicrates:crates'])
-  assert.equal(grouped.root[0].readOnly, false)
-  assert.equal(grouped.groups[0].menus[0].readOnly, true)
-  assert.equal(menuLabel(grouped.groups[0].menus[0]), 'crates (kept by a plugin)')
-  assert.equal(menuLabel(grouped.root[0]), 'hub')
+test('an option says the name, and when the menu has not been saved yet', () => {
+  const grouped = groupMenus(['hub', 'xalicrates:crates'])
+  assert.equal(menuLabel(grouped.groups[0].menus[0]), 'crates')
   assert.equal(menuLabel(grouped.root[0], true), 'hub (unsaved)')
 })
 

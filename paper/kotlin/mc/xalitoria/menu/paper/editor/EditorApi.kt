@@ -178,7 +178,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 val packFile = packs.pack()
                 json(200, Info(
                     plugin = "XaliMenu", version = plugin.pluginMeta.version, owner = who.owner, shared = who.shared, readOnly = who.readOnly,
-                    menus = menus.names(), readOnlyMenus = menus.readOnly(), pack = packFile != null || packs.packUrl() != null, catalogs = catalogs(),
+                    menus = menus.names(), pack = packFile != null || packs.packUrl() != null, catalogs = catalogs(),
                     packSize = packFile?.let { Files.size(it) }, packUrl = packs.packUrl(),
                     autoReload = who.autoReload, initialMenu = who.initialMenu, config = serverConfig(), packHash = packs.packHash(),
                     serverVersion = plugin.server.minecraftVersion, packRevision = packRevision.get(),

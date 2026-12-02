@@ -138,8 +138,6 @@ class XaliMenu : JavaPlugin() {
 
         config = YamlFile(dataPath.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
         config.load()
-        // Written back so that an option added by an update shows up in the file.
-        config.save()
         loadMessages()
         applyDebug()
 
@@ -268,10 +266,9 @@ class XaliMenu : JavaPlugin() {
         scope.cancel("XaliMenu is disabling")
     }
 
-    /** Reads the configuration and the messages file it names again, writing back any option that was missing, and the menus. */
+    /** Reads the configuration, the messages file it names and the menus again. */
     fun reload() {
         config.load()
-        config.save()
         loadMessages()
         applyDebug()
         heads.clear()
@@ -313,7 +310,6 @@ class XaliMenu : JavaPlugin() {
             ::MessageConfig,
         )
         messageConfig.load()
-        messageConfig.save()
     }
 
     private fun applyDebug() {

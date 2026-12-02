@@ -10,12 +10,10 @@ export function splitId(id) {
 
 /**
  * The menus [ids] grouped for a dropdown: the ones in the root first, then one group per namespace, each in order.
- * [readOnly] are the ids of the menus a plugin keeps, which can be opened and not saved.
  */
-export function groupMenus(ids, readOnly = []) {
-  const kept = new Set(readOnly)
+export function groupMenus(ids) {
   const byName = (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
-  const entries = ids.map((id) => ({ id, ...splitId(id), readOnly: kept.has(id) }))
+  const entries = ids.map((id) => ({ id, ...splitId(id) }))
   const groups = new Map()
   for (const entry of entries) {
     if (entry.namespace === '') continue
@@ -30,8 +28,7 @@ export function groupMenus(ids, readOnly = []) {
 
 /** What an option of the dropdown says: the name, and what is special about the menu. */
 export function menuLabel(entry, unsaved = false) {
-  if (unsaved) return `${entry.name} (unsaved)`
-  return entry.readOnly ? `${entry.name} (kept by a plugin)` : entry.name
+  return unsaved ? `${entry.name} (unsaved)` : entry.name
 }
 
 /** The file a menu is downloaded as: the name, without the namespace, which is a folder or a plugin and not part of a file's name. */
