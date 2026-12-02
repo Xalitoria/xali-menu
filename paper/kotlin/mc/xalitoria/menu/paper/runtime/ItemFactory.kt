@@ -98,8 +98,7 @@ class ItemFactory(private val plugin: XaliMenu) {
             ItemStack(Material.BARRIER)
         }
 
-        val amount = item.amount.resolve(ctx::parse) ?: 1
-        stack.amount = amount.coerceIn(1, 99)
+        stack.amount = shownAmount(item.amount.resolve(ctx::parse), stack.amount)
 
         stack.editMeta { meta ->
             item.name?.let { meta.displayName(ctx.component(it).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
@@ -268,6 +267,12 @@ class ItemFactory(private val plugin: XaliMenu) {
     }
 
     companion object {
+        /**
+         * The size of the shown stack. A menu file that writes an `amount` other than 1 decides; one that leaves it out (or writes text that is no number) keeps the size
+         * the item already has, which is how an item source shows how many there are (`xaliauctions:` draws the stack that is for sale). A plain material is one item.
+         */
+        fun shownAmount(written: Int?, own: Int): Int = (if (written == null || written == 1) own else written).coerceIn(1, 99)
+
         /** The item for a vanilla key such as `diamond_sword` or `minecraft:diamond_sword`. */
         fun material(spec: String): Material? =
             Material.matchMaterial(spec.trim())?.takeIf { it.isItem && !it.isLegacy }

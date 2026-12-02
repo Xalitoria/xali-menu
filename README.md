@@ -241,6 +241,8 @@ plugin works out each time the item is drawn (`amount = "%player_level%"`, `glow
 (numbers) and `unbreakable`, `glow`, `hide-tooltip` (switches `true` or `false`, or text that gives `true`, `false`, `yes`, `no`, `on`, `off`, `1` or `0`). Text that does not
 work out to a number (or a switch) leaves the property at its default. There is no separate `dynamic-amount`: it is `amount`. The DeluxeMenus importer turns `dynamic_amount` into it.
 
+An item that comes from an item source (`<prefix>:<id>`) keeps the size of the stack the source gave it, such as the 32 diamonds an auction sells, unless the item writes an `amount` other than 1.
+
 | Key | Does |
 |---|---|
 | `skull` | Player name, `textures.minecraft.net` URL, or base64 texture for a `player_head` (alternative to `head:<name>` / `texture:<base64>` in `material`). May contain placeholders. |
