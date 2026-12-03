@@ -188,9 +188,9 @@ items {
 
 `material`, `name` and `model` say which items fit (any when none is given) and `amount` how many are taken from the stack,
 which must hold at least that many. The offered item is the one the server has (on the cursor, or in the slot that was
-shift-clicked), never what the client says, and **it is taken before `then` runs and given back if `then` does not run to its end** (so nothing that `then` does to the window or the stack can leave the reward given and the item kept): an action that aborts
-(`take-item` without enough, `give-item` with no room and `overflow = "ABORT"`, a failed check) or fails gives it back (to its place, or the inventory, or the ground), so put what can
-refuse before what gives. `{item}` and `{amount}` are
+shift-clicked), never what the client says, and **it is taken before `then` runs** (so nothing that `then` does to the window or the stack can leave the reward given and the item kept). An action that aborts
+(`take-item` without enough, `give-item` with no room and `overflow = "ABORT"`, a failed check) gives it back (to its place, or the inventory, or the ground), so put what can
+refuse before what gives. An action that **fails** (an error, not a refusal) ends `then`: the item is given back only if it was the first action. After other actions have run it stays taken and the console says so, since any of them may have given something. `{item}` and `{amount}` are
 in scope in `then`; `reject` runs for an item that doesn't fit. Actions that wait (`delay`) are not waited for. An `open` in `then` opens its menu once the deposit has been settled (the item taken, or not), since opening a menu gives the cursor's item back to the inventory. Only `open` is put off; a command that opens or closes a window by itself no longer matters, since the item is already taken. While a menu has a slot like this,
 the player can pick up and put down items in their own inventory, which moves nothing of the menu; everything else is still cancelled. A shift-click goes to the
 first slot, in slot order, that the item fits, and does nothing if there is none.
@@ -222,7 +222,20 @@ a Bedrock redirect and the API.
 Opening checks the menu's `open` gate, then draws the items. Of the items claiming a slot, the one with the lowest
 `priority` (ties by name) whose `view` gate passes is drawn. `refresh` draws again, rebuilding only items marked
 `update`; a menu whose file names a variable placeholder (`%xmenu_var_<name>%` and the like) is also drawn again, with no `refresh` needed, a moment after a variable changes (see Variables). A click runs the item's handler for that kind of click (or `any`) if its `require` gate passes. Nothing can be
-moved in or out of a menu. Everything runs on the player's region thread; console commands go to the global region
+moved in or out of a menu.
+
+A click is only worth what the button says now. The `view` gates of the slot are asked again at the click, and if the slot
+would no longer show that item (the click before changed a variable, a permission was taken away) the menu is drawn again
+and nothing runs. A gate with a `chance` in it is not asked again. A window that was open while its menu was reloaded with a
+change, or removed, closes at the next click instead of running the old actions. The menu's `open` gate is **not** asked again
+(many menus close it on purpose, with a cooldown set on opening), and a modified client can keep a window open for as long as
+it likes: put a `require` on every button that must not be used by everyone who once opened the menu.
+
+For a reward that can be had once, claim it with the first action and give it after:
+`[{ type = "variable", name = "claimed", scope = "PLAYER", value = "1", replace = false }, { type = "give-item", ... }]`.
+The `variable` action aborts when the claim is taken, in one step. A `cooldown` condition followed by a `cooldown` action is two
+steps, which two players on different Folia regions can pass at once for a `GLOBAL` one; and a shared (`network`) variable is
+first decided by each server's own copy. Everything runs on the player's region thread; console commands go to the global region
 (Folia).
 
 Item sources: a vanilla key, `head:<player>` (an online player's own skin, otherwise SkinsRestorer's or Mojang's, looked
@@ -276,7 +289,8 @@ importer carries `damage`, `rarity`, `hide_tooltip`, `enchantment_glint_override
 An action is `{ type = "...", ... }`. Text in them takes colors and placeholders, and `{name}` for the menu's arguments, the
 page of a paged menu and the element a slot shows. A list of actions runs in order; one that fails is logged and the rest
 go on, and one that cannot do what the next depends on (`take-item` without enough items, `money` without enough money,
-`stop`) ends the list.
+`stop`) ends the list. So does a *failure* of an action that takes or records something (`money`, `experience`, `level`,
+`permission`, `group`, `variable`, `cooldown`, `take-item`, `clear-items`): if the economy plugin throws, nothing after it is handed out.
 
 | Type | Does | Settings |
 |---|---|---|
@@ -800,7 +814,7 @@ is gone) never fires, and `/xmenu validate` says why. A menu that names a type n
 
 Actions run on the player's region thread (Folia); use `ctx.runLater` and `ctx.console` for anything that has to happen
 later or elsewhere. A list of actions runs in order, and a failing one is logged. `ctx.abort()` ends the list, for a step
-the rest depends on. The built-in `money`, `permission` and `experience` actions abort when they cannot take or give
+the rest depends on: abort rather than throw when your action could not take what the next ones pay out. The built-in `money`, `permission` and `experience` actions abort when they cannot take or give
 what they should, so `[money take, give item]` does not give the item for free. `stop` aborts on purpose (handy inside a
 `chance`). Conditions are asked on every refresh of a menu, so they must be cheap.
 

@@ -1,8 +1,9 @@
 # Inventory-menu duplication glitches
 
 Research notes for whoever audits or hardens XaliMenu's click handling next: the known ways that a menu (a custom inventory window on a Bukkit
-server) has been made to duplicate, lose or hand out items, what each one needs, and where XaliMenu stands against it. Nothing here changes the
-plugin; the [findings](#findings-in-xalimenu-today) and the [test matrix](#test-matrix) are the work that follows from it.
+server) has been made to duplicate, lose or hand out items, what each one needs, and where XaliMenu stands against it.
+[Measured on a live server](#measured-on-a-live-server) says what has been tried against the plugin since, and what it found; it wins over any
+*Status* further down.
 
 Written 2026-11-27 against XaliMenu 0.6.0 on Paper and Folia 26.x. Read [`README.md`](README.md) ("Slots that take an item", "How a menu behaves")
 for what the plugin promises, and [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to test a change.
@@ -14,6 +15,7 @@ likely to matter in production: a menu cancels *every* click, and a cancelled cl
 
 ## Contents
 
+- [Measured on a live server](#measured-on-a-live-server): [Setup](#setup), [Holes found](#holes-found), [What held](#what-held), [Modified clients](#modified-clients), [Still open](#still-open)
 - [How far to trust this page](#how-far-to-trust-this-page)
 - [Vocabulary](#vocabulary)
 - [How XaliMenu handles a click today](#how-xalimenu-handles-a-click-today)
@@ -23,6 +25,84 @@ likely to matter in production: a menu cancels *every* click, and a cancelled cl
 - [Hardening backlog](#hardening-backlog)
 - [Out of scope](#out-of-scope)
 - [Sources](#sources)
+
+## Measured on a live server
+
+Run on 2026-12-02. This section is newer than the rest of the page.
+
+### Setup
+
+Folia 26.2-7, XaliMenu 0.10.1, ProtocolLib, mineflayer 4.39; for `legacy.js` also ViaVersion 5.12.3, ViaBackwards 5.12.3 and ViaRewind 4.2.0. Every
+assertion is on what the server holds (`/xmdump` of `live/addon/XmDemo.java`: inventory, cursor, ender chest, items on the
+ground, and the display mark), never on what the bot believes.
+
+| Script | Checks | Result |
+|---|---|---|
+| `live/bot/clicks.js` | The [test matrix](#test-matrix)'s gestures as hand-made packets, on a button, an own stack and outside; with and without `accept` slots; survival and creative | 128 of 128 pass |
+| `live/bot/hacked.js` | What a [modified client](#modified-clients) does, and failing actions | 3 holes found and fixed, then all pass |
+| `live/bot/legacy.js` | Clients 1.8.9, 1.12.2, 1.16.5, 1.17.1, 1.21.4 and current on menus `dupe`, `dupea` and `p`: server unchanged, and the client's view equal to it after each gesture | 180 of 180 pass |
+
+### Holes found
+
+All three were reproduced, fixed in 0.10.1, and are kept as tests.
+
+| Hole | What happened | Fix |
+|---|---|---|
+| **A hidden button stayed live** (`hacked.js` part `stale`) | A once-only reward behind a `view` gate, with no `refresh`: four clicks half a second apart gave four rewards. No modified client needed. | The slot's `view` gates are asked again at the click (`MenuView.stillShows`); the same for deposits, drawn-over inventory slots and Bedrock forms. |
+| **A failing action refunded the item and kept the reward** (`broken`) | `then = [potion (no such effect), give-item]` in an `accept`: three shift-clicks gave three emeralds and cost nothing, since a failure returned the item but let the rest of the list run. By the same rule a `money take` that *threw* was followed by what it paid for (from the code; not reproduced). | A failure ends `then`, and returns the item only if nothing had run before it. A failing action that takes something ends any list. |
+| **A window survived a reload** (`reload`) | A window opened before `/xmenu reload` kept running the old file's actions, for as long as the client kept it. | A window whose menu changed or is gone closes at its next click without running anything. |
+
+Also fixed: the startup line left ViaBackwards out, since it enables after XaliMenu.
+
+### What held
+
+- **Gestures**: no gesture of the matrix moved, dropped or created an item (beyond what a button or an `accept` slot is
+  meant to), or ran an action for anything but the five button clicks, including slots -1, 500 and 32767 and a wrong window id.
+- **Click flood** (UI-Utils *Delay packets*): 300 clicks sent at once gave one reward; 100 offers at once took one item for
+  one reward.
+- **Leaving with clicks in flight** (*Disconnect and send packets*): at most one reward, and item plus reward conserved.
+- **Lectern's "Take Book"** (`type = "lectern"`): the button is its own packet, but the server's window for a plugin
+  inventory (`CraftContainer`, Folia 26.2) does not pass it on, so the book stays. Recheck on a server bump.
+- **Creative echo**: a marked stack sent back with the creative-slot packet is refused; the same stack without the mark
+  arrives, which a creative player may do anyway.
+- **Drops and hand swaps under a drawn-over inventory**: these are not window clicks and the server takes them with the
+  menu open. They move the player's real items only.
+- **Old clients**: server state and client view agreed on every version. A control run with XaliMenu's legacy resync
+  switched off also passed on 1.8.9, 1.12.2 and 1.16.5 (menu `dupe`): ViaBackwards 5.12.3 sends the corrections itself, and
+  the resync sends them a second time. It stays for older ViaBackwards builds, which this run did not include.
+
+The legacy bot's prediction is mineflayer's, helped along where it differs from vanilla (up to 1.16.5 it waits for a
+confirmation that ViaBackwards does not send; it ignores cursor corrections; it cannot predict a double-click). A vanilla
+1.8.9 client, its creative inventory (I4), styled items (I5) and the anvil prompt (I6) have still not been tried.
+
+### Modified clients
+
+[UI-Utils](https://github.com/Coderx-Gamer/ui-utils) is a client mod made for probing plugin windows (README **read**), and
+it is the tool named in a reward-plugin duplication report ([NDailyRewards #174](https://github.com/BX-Team/NDailyRewards/issues/174),
+**read**: delay packets, spam the claim, release).
+
+| Feature | What the server sees | XaliMenu |
+|---|---|---|
+| Delay packets | Many clicks in one tick | Per-player `click-cooldown`, measured on the server's clock: one runs. `click-cooldown: 0` gives this up. |
+| Disconnect and send packets | Clicks, then the connection closes | Actions run in the click, in order. `delay`ed actions are dropped. |
+| Close without packet | Nothing: the window stays open on the server while the player walks around | **Cannot be seen.** The window is as clickable as before, which is why `view` and reloads are checked at the click. |
+| De-sync | The server closed it, the client still draws it | Clicks are for a window that is gone, and ignored. |
+| Fabricate packet | Any slot, button, mode and window id | The matrix above. |
+| Send packets: off | Nothing | n/a |
+
+### Still open
+
+- **The menu's `open` gate is not asked again.** Someone who keeps a window (above) keeps its buttons after losing the
+  permission that let them open it. A `require` on the button covers it.
+- **Claims that are two steps.** A `cooldown` condition and a `cooldown` action for a `GLOBAL` cooldown, or a `compare` on a
+  stock variable followed by `variable DEC`, can be passed by two players on different Folia regions at once; `DEC` has no
+  floor. `variable` with `replace = false` is the only one-step claim. From the code; not reproduced (it needs two regions).
+- **Shared variables** are first decided by each server's copy, so one claim can succeed on two servers within `poll-interval`.
+- **`console`, `delay` and commands** run outside the list: a later abort or failure doesn't take them back.
+- **ViaVersion's own warning** (printed at start): the vanilla protocol of 1.20.5 to 1.21.4 is "easily exploitable", and it
+  suggests `block-versions` for servers that don't need those.
+- **Not run**: Bedrock through Geyser, high latency, Paper (only Folia), the recipe book, `anvil`, `smithing` and the other
+  result windows as menu types, PacketEvents instead of ProtocolLib.
 
 ## How far to trust this page
 
@@ -42,7 +122,8 @@ Each entry carries one of these evidence tags:
 | **knowledge** | Not sourced here. It comes from general knowledge of the Bukkit and vanilla inventory protocol and should be checked before it is relied on. |
 
 Entries marked **Status: open** in XaliMenu mean that the code gives no reason to believe the problem is handled, or that the answer depends on a
-real server. They are not confirmed bugs. Nothing below was reproduced against XaliMenu.
+real server. They are not confirmed bugs. Nothing from here to the [test matrix](#test-matrix) had been reproduced against XaliMenu
+when it was written.
 
 Search results also surfaced public exploit tooling (dupe modules for cheat clients, "dupe utility" plugins). None of it was opened or is endorsed
 here. It is a reminder that a hole that is published gets used within days.
@@ -490,11 +571,8 @@ Implemented in XaliMenu 0.6.0 (`MenuClicks.kt`, `MenuListener.kt`, `MenuView.kt`
 - **F7 & D1/D3 (Vanilla recipe & result windows):** `PlayerRecipeBookClickEvent` is cancelled while a menu is open, `PrepareItemCraftEvent`/`PrepareAnvilEvent`/`PrepareSmithingEvent`/`PrepareGrindstoneEvent` clear results for `MenuView` holders, and `MenuManager.problemsOf` warns on container types outside `CHEST`, `HOPPER`, `DISPENSER`, `DROPPER`, `SHULKER_BOX`, `BARREL`.
 - **A11 (`MONITOR` tamper check):** `MenuListener` watches clicks and drags at `MONITOR` priority, logging a warning and forcing an immediate resync + sweep if another plugin un-cancels a menu event outside the deposit pass-through.
 
-Remaining live verification work (requires a real server with ViaVersion/ViaBackwards/ViaRewind and mineflayer clients per band):
-
-1. Run the legacy rows of the test matrix (1.8.9, 1.12.2, 1.16.5, 1.17.1, 1.21.4 and current) with the Via trio and record exact ViaBackwards/ViaRewind builds and observed resync packets.
-2. Run the full click/drag/creative/deposit/overlay test matrix (`live/bot/clicks.js`) on Folia 26.x and replace remaining *open* entries with measured results.
-3. Re-run the matrix on every Paper, Geyser and Via bump.
+Fixed in 0.10.1 after the live runs: see [Holes found](#holes-found). What is left is under [Still open](#still-open);
+re-run `clicks.js`, `hacked.js` and `legacy.js` on every Paper, Geyser and Via bump.
 
 ## Out of scope
 
@@ -506,6 +584,8 @@ All are **snippet** evidence. Chunk, piston, portal and entity-transfer dupes ar
 ## Sources
 
 Read in full for this page:
+
+- Modified clients and reports against other plugins (read 2026-12-02, through a fetch tool's summary): [UI-Utils](https://github.com/Coderx-Gamer/ui-utils), [NDailyRewards #174](https://github.com/BX-Team/NDailyRewards/issues/174), [PaperMC/Paper #4869](https://github.com/PaperMC/Paper/issues/4869) (offhand swap over a cancelled slot, closed 2022), [#7661](https://github.com/PaperMC/Paper/issues/7661) (phantom cursor item on reopening), [PR #11699](https://github.com/PaperMC/Paper/pull/11699) (closing through a stale `Player`, not merged), [BlockStreet #65](https://github.com/Hugo1307/BlockStreet/issues/65).
 
 - ViaVersion family (read 2026-11-27): [ViaBackwards PR #1243](https://github.com/ViaVersion/ViaBackwards/pull/1243), [ViaBackwards #394](https://github.com/ViaVersion/ViaBackwards/issues/394), [#389](https://github.com/ViaVersion/ViaBackwards/issues/389), [#940](https://github.com/ViaVersion/ViaBackwards/issues/940), [ViaVersion #4485](https://github.com/ViaVersion/ViaVersion/issues/4485), [#4489](https://github.com/ViaVersion/ViaVersion/issues/4489), [#4558](https://github.com/ViaVersion/ViaVersion/issues/4558), [ViaRewind #567](https://github.com/ViaVersion/ViaRewind/issues/567), and the known-issues list on the [ViaBackwards page](https://modrinth.com/plugin/viabackwards).
 - [PaperMC/Paper #5222, "GUI Issues & Dupes"](https://github.com/PaperMC/Paper/issues/5222): a Paper 1.16 title change, not a click bug.

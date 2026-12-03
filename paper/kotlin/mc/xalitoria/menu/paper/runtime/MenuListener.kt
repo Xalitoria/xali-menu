@@ -92,6 +92,13 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             scheduleResync(player, sweep = creative)
         }
 
+        // The file may have been read again since the window was opened, and a client need never close it: what was changed
+        // or removed must not run from the old one.
+        if (!plugin.menus.isCurrent(view)) {
+            player.scheduler.run(plugin, { if (plugin.menus.view(player) === view) player.closeInventory() }, null)
+            return
+        }
+
         val now = System.nanoTime()
         val prev = lastClick[player.uniqueId]
         val cooldownNs = plugin.config.data.clickCooldown * 1_000_000
@@ -103,13 +110,14 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         if (top) {
             val accept = view.itemAt(event.slot)?.accept
             if (accept != null && !view.drawsInventory && event.click in OFFERING && !player.itemOnCursor.isEmpty) {
+                if (!view.stillShows(event.slot)) return view.draw()
                 plugin.deposits.offer(accept, CursorOffer(player), view.contextAt(event.slot))
                 return
             }
         } else if (event.click.isShiftClick && !view.drawsInventory && event.slot in 0..35) {
             val offer = SlotOffer(player, event.slot)
             val taker = view.acceptors().firstOrNull { plugin.deposits.fits(it.first.accept!!, offer, it.second) }
-            if (taker != null) plugin.deposits.offer(taker.first.accept!!, offer, taker.second)
+            if (taker != null) plugin.deposits.offer(taker.first.accept!!, offer, taker.second) else view.draw()
             return
         }
 
@@ -117,6 +125,8 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         if (event.click !in MenuClicks.HANDLED_CLICKS) return
 
         val item = (if (top) view.itemAt(event.slot) else view.inventoryItemAt(event.slot)) ?: return
+        // What the button's `view` depends on may have changed since it was drawn: then it is drawn again instead of run.
+        if (!(if (top) view.stillShows(event.slot) else view.stillShowsInventory(event.slot))) return view.draw()
         val ctx = if (top) view.contextAt(event.slot) else view.ctx
         val bedrockCfg = plugin.config.data.bedrock
         val actionPicker = view.menu.bedrock?.actionPicker ?: true

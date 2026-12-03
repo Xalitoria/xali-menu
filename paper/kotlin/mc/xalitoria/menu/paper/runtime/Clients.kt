@@ -40,11 +40,14 @@ object Clients {
         return (versionOf(player) ?: return true) >= DIALOGS
     }
 
-    /** Installed ViaVersion family plugin versions for startup and debug diagnostics, or null when none are enabled. */
+    /**
+     * Installed ViaVersion family plugin versions for startup and debug diagnostics, or null when none are installed.
+     * ViaBackwards and ViaRewind enable after this plugin does, so being installed is what counts.
+     */
     fun viaSummary(): String? {
         val pm = Bukkit.getPluginManager()
         val found = listOf("ViaVersion", "ViaBackwards", "ViaRewind").mapNotNull { name ->
-            pm.getPlugin(name)?.takeIf { it.isEnabled }?.let { "$name ${it.pluginMeta.version}" }
+            pm.getPlugin(name)?.let { "$name ${it.pluginMeta.version}" }
         }
         return found.takeIf { it.isNotEmpty() }?.joinToString(", ")
     }

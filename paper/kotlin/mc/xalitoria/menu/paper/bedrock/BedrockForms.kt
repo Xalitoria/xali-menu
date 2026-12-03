@@ -7,6 +7,7 @@ import mc.xalitoria.menu.paper.runtime.LoadedMenu
 import mc.xalitoria.menu.paper.runtime.Prompt
 import mc.xalitoria.menu.paper.runtime.layoutPage
 import mc.xalitoria.menu.paper.runtime.passes
+import mc.xalitoria.menu.paper.runtime.stillHolds
 import mc.xalitoria.menu.paper.util.bedrockText
 import net.xalitoria.menu.model.BedrockButton
 import net.xalitoria.menu.model.BedrockField
@@ -197,17 +198,22 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onSelect = { index ->
                 player.scheduler.run(plugin, {
                     if (sessions[player.uniqueId] !== session) return@run
-                    if (!canClick(session)) return@run
+                    if (!canClick(session) || plugin.menus.menu(session.name)?.menu != menu) return@run
                     val entry = entries.getOrNull(index) ?: return@run
                     when (entry) {
                         is Entry.TurnPage -> turn(player, relative = true, value = entry.delta)
                         is Entry.Explicit -> {
                             sessions.remove(player.uniqueId, session)
-                            if (entry.button.require.passes(entry.ctx, run = true)) {
+                            // A form can be answered long after it was sent: what showed the button must still hold.
+                            if (entry.button.view.stillHolds(entry.ctx) && entry.button.require.passes(entry.ctx, run = true)) {
                                 plugin.actions.run(entry.button.actions, entry.ctx)
                             }
                         }
                         is Entry.MenuItem -> {
+                            if (!entry.item.view.stillHolds(entry.ctx) && entry.item !== menu.pages?.empty) {
+                                showMenu(player, session, runOnOpen = false)
+                                return@run
+                            }
                             val choices = BedrockPlanner.choicesFor(entry.item)
                             if (choices.isEmpty()) {
                                 sessions.remove(player.uniqueId, session)
@@ -274,6 +280,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onChoose = { first ->
                 player.scheduler.run(plugin, {
                     if (!sessions.remove(player.uniqueId, session)) return@run
+                    if (plugin.menus.menu(session.name)?.menu != menu) return@run
                     val choice = if (first) confirm else cancel
                     if (choice != null && choice.require.passes(ctx, run = true)) {
                         plugin.actions.run(choice.actions, ctx)
@@ -370,12 +377,16 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         val title = item.name?.let { ctx.bedrockText(it, stripPua) }?.ifBlank { null } ?: BedrockPlanner.humanMaterial(ctx.parse(item.material))
         val body = item.lore.joinToString("\n") { ctx.bedrockText(it, stripPua) }
         val buttons = choices.map { SimpleButtonSpec(ctx.bedrockText(it.label, stripPua)) }
+        val from = ctx.menu?.let { plugin.menus.menu(it) }?.menu
         return bridge.sendSimple(
             player = player,
             form = SimpleFormSpec(title, body, buttons),
             onSelect = { index ->
                 player.scheduler.run(plugin, {
                     val chosen = choices.getOrNull(index) ?: return@run
+                    // The menu must still be loaded as it was when the picker was sent, and the item's `view` still hold.
+                    if (from == null || ctx.menu?.let { plugin.menus.menu(it) }?.menu != from) return@run
+                    if (item !== from.pages?.empty && !item.view.stillHolds(ctx)) return@run
                     if (chosen.handler.require.passes(ctx, run = true)) {
                         plugin.actions.run(chosen.handler.actions, ctx)
                     }

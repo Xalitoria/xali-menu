@@ -38,7 +38,7 @@ Set these before `setup.sh` (and `server.sh`):
 | `XM_PLUGINS="Name ..."` | none | Copy plugins of the dev server by the start of their jar name. |
 | `XM_RELAY=<url>` | none | The relay of `/xmenu share`. |
 | `XM_EDITOR=1` | off | Turn the web editor's endpoint on. `XM_EDITOR_PORT`, `XM_EDITOR_PACK` (a pack zip) and `XM_GLYPHS` (a Nexo glyphs folder) tune it; `/xmenu edit` then prints a link, and `curl` with its token tries the endpoint. |
-| `XM_ADDON=1` | off | Build and install `addon/XmDemo.java`, the demo plugin that adds an activator and `/xmsave`, and registers a folder of its own menus (`xmdemo:greeting`). |
+| `XM_ADDON=1` | off | Build and install `addon/XmDemo.java`, the demo plugin that adds an activator, `/xmsave` and the `/xmdump` the duplication bots assert on, and registers a folder of its own menus (`xmdemo:greeting`). |
 | `XM_EXTENSION=1` | off | Build `extension/DemoExtension.java`, an extension for PlaceholderAPI, into `plugins/XaliMenu/extensions/demo.jar`. |
 | `XM_ESSENTIALS=<jar>` | none | Install that EssentialsX jar (a Folia build on the Folia server), the jar of [`menu-ext/essentials`](../../menu-ext/README.md) (build it first with `scripts/xali build menu-ext --jar`) as `plugins/XaliMenu/extensions/essentials.jar`, and that module's menus and bots. |
 
@@ -51,6 +51,9 @@ before `server.sh start`, and write a bot in `bot/`.
 
 | Script | Menu | Shows |
 |---|---|---|
+| `bot/clicks.js` | `dupe`, `dupea` | The [click matrix](../DUPLICATION.md#test-matrix) as hand-made packets, in survival and creative: nothing moves, and only the five button clicks run anything (`XM_ADDON=1` at setup, as for the next two). |
+| `bot/hacked.js` | `dupe`, `dupea`, `dupepages`, `lectern`, `p` | What a [modified client](../DUPLICATION.md#modified-clients) does: click floods, leaving with clicks in flight, a hidden button, a window kept across a reload, a failing action in a slot that takes an item, the lectern's button, creative echoes. `XM_ONLY=<part,...>`; `p` needs PacketEvents or ProtocolLib. |
+| `bot/legacy.js` | `dupe`, `dupea`, `p` | Clients 1.8.9 to current: after each gesture the server is unchanged and the client sees what it holds. Needs ViaVersion, ViaBackwards and ViaRewind (`XM_PLUGINS="ProtocolLib ViaVersion ViaBackwards ViaRewind"`). `XM_VERSIONS`, `XM_MENUS`. |
 | `bot/act.js` | `t` (`/xt`) | The actions: items given, taken by name and cleared, potion, teleport, game mode, health and food, levels, title, boss bar, book, particle, `run-for`, `random` and the chat `input` prompt with its timeout and cancel word. |
 | `bot/text.js` | `u` (`/xu`) | The text `input`: an anvil (invalid and valid names, leaving it, the timeout, nothing can be taken out of it) and a dialog (the packet, an invalid reply, a valid one, the cancel button and the timeout), answered by the bot with the packets a client sends. With ViaVersion in the server's plugins the client's version is read. |
 | `bot/deposit.js` | `d` (`/xd`) | Slots that take an item (`accept`): the cursor's item 2 at a time and the last 1 refused, another item refused, a payment that aborts and one that doesn't, shift-click from the inventory, and the inventory after the menu is closed. |

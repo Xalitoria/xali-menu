@@ -40,6 +40,9 @@ class MenuView(
     private lateinit var shownElement: Array<Map<String, String>?>
     private lateinit var contexts: Array<Context?>
 
+    /** The element of the pages each slot was drawn with, null for a slot that shows an item of the menu or a frame. */
+    private lateinit var placedIn: Array<Placed?>
+
     /** What the menu has put in each slot of the player's own inventory (0 to 35). */
     private val shownInventory = arrayOfNulls<Item>(36)
 
@@ -112,7 +115,33 @@ class MenuView(
         shown = arrayOfNulls(inventory.size)
         shownElement = arrayOfNulls(inventory.size)
         contexts = arrayOfNulls(inventory.size)
+        placedIn = arrayOfNulls(inventory.size)
     }
+
+    /**
+     * Whether [slot] still shows what [draw] would put in it. A click is only worth what its button says now: what a `view`
+     * gate depends on may have changed since the last draw (the click before this one, another menu, a command), and a
+     * client can keep a window for as long as it likes. Asked on the player's region thread; runs no actions.
+     */
+    fun stillShows(slot: Int): Boolean {
+        val item = shown.getOrNull(slot) ?: return false
+        val placed = placedIn[slot]
+        if (placed != null) {
+            // The empty-page item has no gate of its own to ask, and an element stays what was listed until the next draw.
+            return placed.element == null || item.view.stillHolds(placed.ctx)
+        }
+        return stillPicks(overlay[slot].orEmpty() + bySlot[slot].orEmpty(), item)
+    }
+
+    /** [stillShows] for a slot of the player's own inventory that the menu draws in. */
+    fun stillShowsInventory(slot: Int): Boolean {
+        val item = shownInventory.getOrNull(slot) ?: return false
+        return stillPicks(inventoryBySlot[slot].orEmpty(), item)
+    }
+
+    private fun stillPicks(candidates: List<Pair<String, Item>>, item: Item): Boolean =
+        // A gate with a `chance` in it comes out anew every time it is asked: what it showed stands until the next draw.
+        candidates.any { it.second.view.isRandom() } || candidates.firstOrNull { it.second.view.passes(ctx, run = false) }?.second === item
 
     /** The item that is in [slot] now, if there is one. */
     fun itemAt(slot: Int): Item? = shown.getOrNull(slot)
@@ -126,7 +155,7 @@ class MenuView(
 
     /** The items now shown that take an item from the player (`accept`), by slot, with the context of their slot. */
     fun acceptors(): List<Pair<Item, Context>> =
-        if (drawsInventory) emptyList() else shown.indices.mapNotNull { slot -> shown[slot]?.takeIf { it.accept != null }?.let { it to contextAt(slot) } }
+        if (drawsInventory) emptyList() else shown.indices.mapNotNull { slot -> shown[slot]?.takeIf { it.accept != null && stillShows(slot) }?.let { it to contextAt(slot) } }
 
     /** The item the menu has put in [slot] of the player's own inventory, if there is one. */
     fun inventoryItemAt(slot: Int): Item? = shownInventory.getOrNull(slot)
@@ -207,8 +236,10 @@ class MenuView(
                     shownElement[slot] = null
                 }
                 contexts[slot] = null
+                placedIn[slot] = null
             } else {
                 contexts[slot] = slotCtx
+                placedIn[slot] = entry
                 if (chosen !== shown[slot] || entry?.element != shownElement[slot] || chosen.update || rebuild) {
                     inventory.setItem(slot, MenuClicks.markDisplayItem(plugin.items.build(chosen, slotCtx) { invalidate(slot) }))
                     shown[slot] = chosen

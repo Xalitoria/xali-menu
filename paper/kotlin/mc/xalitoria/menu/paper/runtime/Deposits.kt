@@ -104,9 +104,9 @@ class Deposits(private val plugin: XaliMenu) {
     fun afterSettling(player: Player, task: () -> Unit): Boolean = settling.defer(player.uniqueId, task)
 
     /**
-     * Offers [offer] to [accept]. An item that does not fit runs `reject`. One that does runs `then`, and only when that
-     * ran to its end, with nothing aborting or failing, does it stay taken: the item is taken first and given back otherwise
-     * (see [reserving]), so that what `then` does to the window cannot leave the reward given and the item kept. A menu
+     * Offers [offer] to [accept]. An item that does not fit runs `reject`. One that does runs `then`: the item is taken first
+     * (see [reserving]), so that what `then` does to the window cannot leave the reward given and the item kept, and given
+     * back when `then` aborts, or fails before anything else in it ran (see [runDeposit]). A menu
      * that `then` opens is opened after that, whether the item was taken or not. Run on the player's region thread, where nothing else changes the item meanwhile.
      * @return whether the item was taken
      */
@@ -124,7 +124,7 @@ class Deposits(private val plugin: XaliMenu) {
             return reserving(
                 take = { reserved.takeIf { offer.take(accept.amount) } },
                 restore = { offer.restore(it) },
-                run = { plugin.actions.attempt(accept.then, given) },
+                run = { plugin.actions.settle(accept.then, given) },
             )
         } finally {
             // Each on its own, so that one that fails neither changes what the offer came to nor keeps the others from running.

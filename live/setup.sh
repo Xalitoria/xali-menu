@@ -67,7 +67,7 @@ for name in ${XM_PLUGINS:-}; do cp "$src"/plugins/"$name"*.jar "$server/plugins/
 # XM_ADDON=1 also builds addon/XmDemo.java, a plugin in Java that adds an activator (bot/addon.js uses it).
 if [ -n "${XM_ADDON:-}" ]; then
   # The jars of the Gradle cache the API classes of the plugin come from (the newest of each), without their sources.
-  libs=$(for name in paper-api adventure-api adventure-key examination-api jspecify annotations bungeecord-chat; do
+  libs=$(for name in paper-api adventure-api adventure-key examination-api jspecify annotations bungeecord-chat guava; do
     find "$HOME/.gradle/caches/modules-2" -name "$name-[0-9]*.jar" ! -name '*sources*' | sort | tail -1
   done | paste -sd:)
   classes=$(mktemp -d)

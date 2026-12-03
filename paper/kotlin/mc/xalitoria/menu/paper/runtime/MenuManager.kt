@@ -510,6 +510,9 @@ class MenuManager(private val plugin: XaliMenu) {
         plugin.actions.run(menu.onOpen, view.ctx)
     }
 
+    /** Whether [view] shows the menu as it is loaded now: false once its file was read again and differs, or is gone. */
+    fun isCurrent(view: MenuView): Boolean = loaded[view.name]?.menu.let { it === view.menu || it == view.menu }
+
     /** The player closed [view], rather than it being replaced by another menu. */
     fun closed(player: Player, view: MenuView) {
         if (!views.remove(player.uniqueId, view)) return

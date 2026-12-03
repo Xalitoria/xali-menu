@@ -9,3 +9,9 @@ commands:
     description: Fires the xmdemo:emote activator
   xmsave:
     description: Saves the player's data now
+  xmdump:
+    description: Logs what the server holds for a player (console)
+    permission: xmdemo.dump
+permissions:
+  xmdemo.dump:
+    default: op

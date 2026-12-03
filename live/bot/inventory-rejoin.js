@@ -2,10 +2,10 @@
 // Gives Tester a known inventory, opens /xp, clicks a drawn slot and picks up and shift-clicks real items, closes, and compares the inventory with the one before: as the
 // client sees it, and after leaving and joining again, which is what the server really holds. The menu's items only ever exist in packets, so nothing may be lost or added.
 const mineflayer = require('mineflayer')
-const { execSync } = require('child_process')
 const wait = ms => new Promise(r => setTimeout(r, ms))
-const con = (c) => execSync(`${require('path').join(__dirname, '..', 'server.sh')} cmd "${c}"`, { stdio: 'ignore' })
-const make = () => mineflayer.createBot({ host: '127.0.0.1', port: 25599, username: 'Tester', version: '26.1', auth: 'offline', hideErrors: true })
+const server = (process.env.XM_DIR || require('path').join(__dirname, '..')) + '/server'
+const con = (c) => require('fs').writeFileSync(server + '/in', c + '\n')
+const make = () => mineflayer.createBot({ host: '127.0.0.1', port: Number(process.env.XM_PORT || 25599), username: 'Tester', version: '26.1', auth: 'offline', hideErrors: true })
 const snap = (b) => b.inventory.slots.map((s, i) => s ? `${i}:${s.type}x${s.count}` : null).filter(Boolean).join(' ')
 const total = (s) => s.split(' ').filter(Boolean).reduce((a, t) => a + Number(t.split('x')[1]), 0)
 async function main() {

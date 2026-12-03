@@ -1,5 +1,8 @@
 package mc.xalitoria.menu.paper.runtime
 
+import mc.xalitoria.menu.paper.condition.Conditions
+import mc.xalitoria.menu.paper.condition.Logic
+import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.Gate
 
@@ -41,4 +44,20 @@ fun Gate?.passes(ctx: MenuContext, run: Boolean): Boolean {
 fun Gate?.explain(ctx: MenuContext): List<String> = this?.require.orEmpty().map { check ->
     val result = if (check.condition.test(ctx)) "holds" else "FAILS"
     "$result${if (check.optional) " (optional)" else ""}: ${check.condition}"
+}
+
+/** Whether this `view` gate still lets what it showed be used; one with a `chance` in it is not asked again. Runs nothing. */
+fun Gate?.stillHolds(ctx: MenuContext): Boolean = isRandom() || passes(ctx, run = false)
+
+/** Whether what this gate says can differ from one asking to the next with nothing changed: it has a `chance` in it. */
+fun Gate?.isRandom(): Boolean = this?.require.orEmpty().any { it.condition.isRandom() }
+
+private fun Condition.isRandom(): Boolean = when (this) {
+    is Logic.Chance -> true
+    is Logic.And -> conditions.any { it.isRandom() }
+    is Logic.Or -> conditions.any { it.isRandom() }
+    is Logic.OneOf -> conditions.any { it.isRandom() }
+    is Logic.AtLeast -> conditions.any { it.isRandom() }
+    is Conditions.Not -> condition.isRandom()
+    else -> false
 }

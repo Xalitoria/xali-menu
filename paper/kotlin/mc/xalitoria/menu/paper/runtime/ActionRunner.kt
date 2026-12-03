@@ -2,6 +2,10 @@ package mc.xalitoria.menu.paper.runtime
 
 import com.xalitoria.util.bukkit.runConsoleCommand
 import mc.xalitoria.menu.paper.XaliMenu
+import mc.xalitoria.menu.paper.action.Actions
+import mc.xalitoria.menu.paper.action.Effects
+import mc.xalitoria.menu.paper.action.Inventory
+import mc.xalitoria.menu.paper.action.Social
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActionsAborted
 import net.xalitoria.menu.MenuContext
@@ -18,7 +22,14 @@ class ActionRunner(private val plugin: XaliMenu) : Host {
     }
 
     /** Runs [actions] like [run]. @return whether they all ran to their end, with none aborting or failing */
-    fun attempt(actions: List<Action>, ctx: Context): Boolean = runActions(actions, ctx) { action, reason ->
+    fun attempt(actions: List<Action>, ctx: Context): Boolean = runActions(actions, ctx) { action, reason -> failed(action, reason, ctx) }
+
+    /** Runs the `then` of a slot that takes an item. @return whether the item stays taken, see [runDeposit] */
+    fun settle(actions: List<Action>, ctx: Context): Boolean = runDeposit(actions, ctx, { action, reason -> failed(action, reason, ctx) }) {
+        plugin.logger.warning("The item offered in menu '${ctx.menu}' by ${ctx.player.name} stays taken: actions before the one that failed had already run")
+    }
+
+    private fun failed(action: Action, reason: String?, ctx: Context) {
         plugin.logger.warning("Action ${action::class.simpleName} failed in menu '${ctx.menu}': $reason")
     }
 
@@ -56,27 +67,69 @@ class ActionRunner(private val plugin: XaliMenu) : Host {
     }
 }
 
+/** How one action came out. */
+private enum class Outcome { DONE, ABORTED, FAILED }
+
+private fun step(action: Action, ctx: Context, failed: (Action, String?) -> Unit): Outcome = try {
+    action.run(ctx)
+    DONE
+} catch (_: ActionsAborted) {
+    ABORTED
+} catch (e: Exception) {
+    failed(action, e.message)
+    FAILED
+} catch (e: LinkageError) {
+    // A plugin whose API this was built against is installed in another version.
+    failed(action, "${e.message} is missing")
+    FAILED
+}
+
 /**
- * Runs [actions] in order. An action that fails is reported to [failed] and the rest still run; one that aborts ends
- * the list. @return whether every action ran to its end: false when one aborted or failed
+ * Whether the actions after [action] may depend on it having taken or recorded something: one of these that fails ends
+ * the list, as if it had aborted, so that what it was to pay for is not given anyway.
+ */
+private fun charges(action: Action): Boolean = when (action) {
+    is Actions.Money, is Actions.Experience, is Actions.Permission, is Actions.Variable,
+    is Effects.Levels, is Inventory.TakeItem, is Inventory.ClearItems, is Social.Group, is Social.Cooldown -> true
+    is Actions.Chance -> charges(action.action)
+    else -> false
+}
+
+/**
+ * Runs [actions] in order. An action that fails is reported to [failed] and the rest still run, unless it is one that
+ * takes something ([charges]); one that aborts ends the list. @return whether every action ran to its end: false when one
+ * aborted or failed
  */
 fun runActions(actions: List<Action>, ctx: Context, failed: (Action, String?) -> Unit): Boolean {
     var complete = true
     for (action in actions) {
-        try {
-            action.run(ctx)
-        } catch (_: ActionsAborted) {
-            return false
-        } catch (e: Exception) {
-            complete = false
-            failed(action, e.message)
-        } catch (e: LinkageError) {
-            // A plugin whose API this was built against is installed in another version.
-            complete = false
-            failed(action, "${e.message} is missing")
+        when (step(action, ctx, failed)) {
+            DONE -> Unit
+            ABORTED -> return false
+            FAILED -> {
+                complete = false
+                if (charges(action)) return false
+            }
         }
     }
     return complete
+}
+
+/**
+ * Runs the `then` of a slot that takes an item. The first action that aborts or fails ends it. @return whether the item
+ * stays taken: after a full run, and after a failure that came when other actions had already run, since any of them may
+ * have given something and returning the item then would hand out both ([kept] is told). An abort returns it, and so
+ * does a failure of the first action.
+ */
+fun runDeposit(actions: List<Action>, ctx: Context, failed: (Action, String?) -> Unit, kept: () -> Unit): Boolean {
+    for ([index, action] in actions.withIndex()) {
+        when (step(action, ctx, failed)) {
+            DONE -> Unit
+            ABORTED -> return false
+            FAILED -> return (index > 0).also { if (it) kept() }
+        }
+    }
+    return true
 }
 
 private val CONSOLE_ARGUMENT = Regex("\\{([^{}]+)}")

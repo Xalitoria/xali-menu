@@ -1,12 +1,20 @@
 import mc.xalitoria.menu.paper.action.Actions
+import mc.xalitoria.menu.paper.action.Inventory
+import mc.xalitoria.menu.paper.condition.Logic
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.Host
+import mc.xalitoria.menu.paper.runtime.isRandom
 import mc.xalitoria.menu.paper.runtime.runActions
+import mc.xalitoria.menu.paper.runtime.runDeposit
+import mc.xalitoria.menu.paper.runtime.stillHolds
 import net.xalitoria.menu.Action
+import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.Scope
 import net.xalitoria.menu.Variable
 import net.xalitoria.menu.Variables
+import net.xalitoria.menu.model.Check
+import net.xalitoria.menu.model.Gate
 import org.bukkit.entity.Player
 import java.lang.reflect.Proxy
 import java.math.BigDecimal
@@ -14,6 +22,8 @@ import java.time.Instant
 import java.util.function.UnaryOperator
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class Abort {
     private val log = mutableListOf<String>()
@@ -60,6 +70,41 @@ class Abort {
     fun aFailingActionDoesNotEndTheList() {
         ctx.run(listOf(step("a"), boom, step("b")))
         assertEquals(listOf("a", "failed: boom", "b"), log)
+    }
+
+    /** Throws, since the player here has no inventory: an action that takes something and could not. */
+    private val brokenTake = Inventory.TakeItem(material = "gold_ingot")
+
+    @Test
+    fun aFailingActionThatTakesSomethingEndsTheList() {
+        ctx.run(listOf(step("a"), brokenTake, step("reward")))
+        ctx.run(listOf(Actions.Chance(100.0, brokenTake), step("reward")))
+        assertEquals(listOf("a"), log.filterNot { it.startsWith("failed") })
+    }
+
+    @Test
+    fun theItemOfASlotThatTakesOneIsNeverReturnedAfterSomethingElseRan() {
+        var kept = 0
+        fun settle(vararg actions: Action) = runDeposit(actions.toList(), ctx, { _, _ -> log += "failed" }) { kept++ }
+
+        assertEquals(true, settle(step("a"), step("b")), "a full run keeps the item")
+        assertEquals(false, settle(step("a"), Actions.Stop, step("b")), "an abort returns it")
+        assertEquals(false, settle(boom, step("reward")), "so does a failure before anything else ran")
+        assertEquals(0, kept)
+        assertEquals(true, settle(step("reward"), boom, step("later")), "after something ran, the item stays taken")
+        assertEquals(1, kept)
+        assertEquals(listOf("a", "b", "a", "failed", "reward", "failed"), log)
+    }
+
+    @Test
+    fun aGateWithAChanceInItIsNotAskedAgain() {
+        fun gate(condition: Condition) = Gate(require = listOf(Check(condition)))
+        assertTrue(gate(Logic.Chance(50.0)).isRandom())
+        assertTrue(gate(Logic.And(listOf(Logic.Or(listOf(Logic.Chance(1.0)))))).isRandom())
+        assertFalse(gate(Logic.And(emptyList())).isRandom())
+        assertFalse((null as Gate?).isRandom())
+        assertTrue(gate(Logic.Chance(0.0)).stillHolds(ctx), "what a chance showed stands")
+        assertFalse(gate(Logic.Or(emptyList())).stillHolds(ctx), "a gate that no longer holds does not")
     }
 
     @Test
