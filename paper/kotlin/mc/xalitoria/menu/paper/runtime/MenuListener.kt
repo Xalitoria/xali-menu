@@ -67,9 +67,10 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val top = event.clickedInventory === event.inventory
         val creative = player.gameMode == GameMode.CREATIVE
         val legacy = Clients.isLegacyInventoryClient(player)
+        val bedrock = view.profile.isBedrock
         // The rows of the player's own inventory are the menu's too when it draws in them.
         if (!top && event.clickedInventory !== player.inventory) {
-            if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy)) scheduleResync(player, sweep = creative)
+            if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock)) scheduleResync(player, sweep = creative)
             return
         }
         if (player.uniqueId != view.player.uniqueId) {
@@ -88,7 +89,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             return
         }
 
-        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy)) {
+        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock)) {
             scheduleResync(player, sweep = creative)
         }
 
@@ -132,22 +133,17 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val actionPicker = view.menu.bedrock?.actionPicker ?: true
         val choices = if (view.profile.isBedrock && bedrockCfg.clickFallback) BedrockPlanner.choicesFor(item) else emptyList()
 
+        val candidates = view.candidatesAt(top, event.slot)
         // Touch, controller and Pocket UI players cannot right-click or shift-click easily; offer a choice form when an item has multiple click handlers.
         if (view.profile.prefersForm && bedrockCfg.clickFallback && actionPicker && choices.size > 1 && plugin.bedrockForms.available) {
-            player.scheduler.run(plugin, {
-                player.closeInventory()
-                plugin.bedrockForms.showActionPicker(player, item, ctx, choices)
-            }, null)
+            openBedrockPicker(player, view, item, ctx, choices, candidates)
             return
         }
 
         val handler = MenuClicks.resolveHandler(item.click, event.click) ?: run {
             if (!view.profile.isBedrock || !bedrockCfg.clickFallback || choices.isEmpty()) return
             if (choices.size > 1 && actionPicker && plugin.bedrockForms.available) {
-                player.scheduler.run(plugin, {
-                    player.closeInventory()
-                    plugin.bedrockForms.showActionPicker(player, item, ctx, choices)
-                }, null)
+                openBedrockPicker(player, view, item, ctx, choices, candidates)
                 return
             }
             choices.first().handler
@@ -177,6 +173,24 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val player = event.whoClicked as? Player ?: return
         plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in menu '${view.name}' for ${player.name}; resyncing inventory.")
         scheduleResync(player, sweep = true)
+    }
+
+    /** Closes [view] first, then sends the Bedrock action picker 2 ticks later so Geyser finishes closing the chest screen before the form arrives. */
+    private fun openBedrockPicker(
+        player: Player,
+        view: MenuView,
+        item: net.xalitoria.menu.model.Item,
+        ctx: Context,
+        choices: List<mc.xalitoria.menu.paper.bedrock.ClickChoice>,
+        candidates: List<Pair<String, net.xalitoria.menu.model.Item>>?,
+    ) {
+        player.scheduler.run(plugin, {
+            if (!player.isOnline || plugin.menus.view(player) !== view) return@run
+            player.closeInventory()
+            player.scheduler.runDelayed(plugin, {
+                if (player.isOnline) plugin.bedrockForms.showActionPicker(player, item, ctx, choices, candidates)
+            }, null, 2)
+        }, null)
     }
 
     private companion object {

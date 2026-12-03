@@ -3,10 +3,12 @@ import mc.xalitoria.menu.paper.action.Inventory
 import mc.xalitoria.menu.paper.condition.Logic
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.Host
+import mc.xalitoria.menu.paper.runtime.commitsDeposit
 import mc.xalitoria.menu.paper.runtime.isRandom
 import mc.xalitoria.menu.paper.runtime.runActions
 import mc.xalitoria.menu.paper.runtime.runDeposit
 import mc.xalitoria.menu.paper.runtime.stillHolds
+import mc.xalitoria.menu.paper.runtime.stillPicksItem
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
@@ -15,6 +17,7 @@ import net.xalitoria.menu.Variable
 import net.xalitoria.menu.Variables
 import net.xalitoria.menu.model.Check
 import net.xalitoria.menu.model.Gate
+import net.xalitoria.menu.model.Item
 import org.bukkit.entity.Player
 import java.lang.reflect.Proxy
 import java.math.BigDecimal
@@ -88,12 +91,45 @@ class Abort {
         fun settle(vararg actions: Action) = runDeposit(actions.toList(), ctx, { _, _ -> log += "failed" }) { kept++ }
 
         assertEquals(true, settle(step("a"), step("b")), "a full run keeps the item")
-        assertEquals(false, settle(step("a"), Actions.Stop, step("b")), "an abort returns it")
+        assertEquals(false, settle(Actions.Close, Actions.Stop, step("b")), "an abort after a non-granting action returns it")
         assertEquals(false, settle(boom, step("reward")), "so does a failure before anything else ran")
         assertEquals(0, kept)
-        assertEquals(true, settle(step("reward"), boom, step("later")), "after something ran, the item stays taken")
+        assertEquals(true, settle(step("reward"), Actions.Stop, step("later")), "an abort after a granting action keeps the item")
         assertEquals(1, kept)
-        assertEquals(listOf("a", "b", "a", "failed", "reward", "failed"), log)
+        assertEquals(true, settle(step("reward"), boom, step("later")), "after a granting action ran, a failure keeps the item")
+        assertEquals(2, kept)
+        assertEquals(true, settle(Actions.Delay(2, Inventory.GiveItem(Item(material = "emerald"))), Actions.Stop), "a scheduled reward before an abort keeps the item")
+        assertEquals(3, kept)
+        assertEquals(listOf("a", "b", "failed", "reward", "reward", "failed"), log)
+
+        assertFalse(commitsDeposit(Actions.Message("hi")))
+        assertFalse(commitsDeposit(Actions.Money("10", take = true)))
+        assertFalse(commitsDeposit(Inventory.TakeItem(material = "stick")))
+        assertTrue(commitsDeposit(Actions.Money("10", take = false)))
+        assertTrue(commitsDeposit(Inventory.GiveItem(Item(material = "emerald"))))
+        assertTrue(commitsDeposit(Actions.Delay(2, Inventory.GiveItem(Item(material = "emerald")))))
+        assertFalse(commitsDeposit(Actions.Delay(2, Actions.Message("hi"))))
+    }
+
+    @Test
+    fun chanceSiblingDoesNotDisableViewRecheckOnShownItem() {
+        var allowed = true
+        val toggle = object : Condition { override fun test(ctx: MenuContext) = allowed }
+        val chanceSibling = Item(material = "paper", view = Gate(require = listOf(Check(Logic.Chance(0.0)))))
+        val once = Item(material = "gold_block", view = Gate(require = listOf(Check(toggle))))
+        val higherNonRandom = Item(material = "diamond", view = Gate(require = listOf(Check(object : Condition { override fun test(ctx: MenuContext) = !allowed }))))
+
+        val withChance = listOf("bonus" to chanceSibling, "once" to once)
+        assertTrue(stillPicksItem(withChance, once, ctx), "shown item passes while its gate holds")
+        allowed = false
+        assertFalse(stillPicksItem(withChance, once, ctx), "chance sibling must not keep a hidden item clickable")
+        assertTrue(stillPicksItem(withChance, chanceSibling, ctx), "a random item itself still stands")
+
+        val withHigher = listOf("top" to higherNonRandom, "once" to once)
+        allowed = true
+        assertTrue(stillPicksItem(withHigher, once, ctx))
+        allowed = false
+        assertFalse(stillPicksItem(withHigher, once, ctx), "higher-priority non-random item superseding it blocks click")
     }
 
     @Test
@@ -136,7 +172,12 @@ class Abort {
             override fun change(scope: Scope, name: String, change: UnaryOperator<BigDecimal>): Boolean {
                 if (!available) return false
                 val cur = store[name]?.let(Variable::parseNumber) ?: BigDecimal.ZERO
-                store[name] = Variable.format(change.apply(cur))
+                val next = try {
+                    change.apply(cur)
+                } catch (_: ArithmeticException) {
+                    return false
+                }
+                store[name] = Variable.format(next)
                 return true
             }
             override fun isAvailable(name: String): Boolean = available
@@ -161,5 +202,16 @@ class Abort {
         ctx.run(listOf(varStep(Actions.Variable("n", op = Actions.Variable.Op.INC, value = "abc")), step("reward")))
         ctx.run(listOf(varStep(Actions.Variable("n", op = Actions.Variable.Op.DIV, value = "0")), step("reward")))
         assertEquals(emptyList(), log)
+
+        // Atomic min/max bounds reject out-of-bounds changes and abort dependent actions.
+        store["stock"] = "1"
+        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("first")))
+        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("second")))
+        assertEquals(listOf("first"), log)
+        assertEquals("0", store["stock"])
+        log.clear()
+        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.INC, value = "5", max = "4")), step("over")))
+        assertEquals(emptyList(), log)
+        assertEquals("0", store["stock"])
     }
 }

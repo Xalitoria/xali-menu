@@ -72,6 +72,69 @@ const parts = {
     const e = await dump()
     check('cursor: a failing action does not leave the reward given and the item returned', count(e, 'stone') + count(e, 'emerald') <= 4, e.all)
   },
+  async depositAbort(bot) {
+    // Full inventory + overflow=ABORT after give-item must not refund the offered gold_ingot while keeping the emerald.
+    await reset(bot); con('give Tester gold_ingot 1'); await wait(300); con(`give Tester dirt ${35 * 64}`); await wait(800)
+    await open(bot, 'xdupea'); raw(bot, HOT); await wait(300); raw(bot, 8); await wait(600); bot.closeWindow(bot.currentWindow); await wait(600)
+    let d = await dump()
+    check('deposit: overflow=ABORT after give-item does not dupe', !(count(d, 'gold_ingot') >= 1 && count(d, 'emerald') >= 1), `gold=${count(d, 'gold_ingot')} emerald=${count(d, 'emerald')} ground=[${d.ground}]`)
+    // give-item followed by stop must keep the offered iron_ingot.
+    await reset(bot); con('give Tester iron_ingot 1'); await wait(500); await open(bot, 'xdupea')
+    raw(bot, HOT); await wait(300); raw(bot, 10); await wait(600); bot.closeWindow(bot.currentWindow); await wait(600)
+    d = await dump()
+    check('deposit: stop after give-item does not dupe', !(count(d, 'iron_ingot') >= 1 && count(d, 'emerald') >= 1), d.all)
+    // delay(give-item) before an abort must keep the offered coal.
+    await reset(bot); con('give Tester coal 1'); await wait(500); await open(bot, 'xdupea')
+    raw(bot, HOT); await wait(300); raw(bot, 12); await wait(800); bot.closeWindow(bot.currentWindow); await wait(600)
+    d = await dump()
+    check('deposit: delay(give-item) before abort does not dupe', !(count(d, 'coal') >= 1 && count(d, 'emerald') >= 1), d.all)
+    // Legitimate abort before any reward (message -> take-item stick) must still refund the offered copper_ingot.
+    await reset(bot); con('give Tester copper_ingot 1'); await wait(500); await open(bot, 'xdupea')
+    raw(bot, HOT); await wait(300); raw(bot, 14); await wait(600); bot.closeWindow(bot.currentWindow); await wait(600)
+    d = await dump()
+    check('deposit: legitimate abort before any reward refunds the item', count(d, 'copper_ingot') === 1 && count(d, 'emerald') === 0, d.all)
+  },
+  async offhandClear(bot) {
+    await reset(bot); con('give Tester diamond 1'); await wait(500)
+    bot._client.write('held_item_slot', { slotId: 0 })
+    bot._client.write('block_dig', { status: 6, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 }) // move to offhand
+    await wait(500); await open(bot, 'xdupe')
+    for (let i = 0; i < 3; i++) { raw(bot, 14); await wait(400) }
+    bot.closeWindow(bot.currentWindow); await wait(500)
+    const d = await dump()
+    check('offhand diamond cannot dupe through item-condition + clear-items', count(d, 'diamond') === 0 && count(d, 'emerald') === 1, d.all)
+  },
+  async chanceSibling(bot) {
+    await reset(bot); await open(bot, 'xdupe')
+    for (let i = 0; i < 3; i++) { raw(bot, 12); await wait(400) }
+    const d = await dump()
+    check('a chance sibling in the same slot does not disable view recheck', count(d, 'gold_ingot') === 1, `gold ${count(d, 'gold_ingot')}, ran ${bot.ran('once_chance')}`)
+  },
+  async inputPrompt(bot) {
+    // Creative client placing a marked xalimenu:anvil_input paper while the anvil is open must be blocked.
+    await reset(bot, 'creative'); await open(bot, 'xdupe')
+    const openedAnvil = new Promise((r, j) => { bot.once('windowOpen', r); setTimeout(() => j(new Error('anvil did not open')), 5000) })
+    raw(bot, 16)
+    const aw = await openedAnvil; await wait(400)
+    bot._client.write('set_creative_slot', { slot: 36, item: {
+      itemCount: 1, itemId: aw.slots[0].type, addedComponentCount: 1, removedComponentCount: 0,
+      components: [{ type: 'custom_data', data: markNbt('xalimenu:anvil_input') }], removeComponents: [] } })
+    await wait(500)
+    const dOpen = await dump()
+    bot.closeWindow(aw); await wait(500)
+    check('creative client cannot put a marked anvil paper into its inventory while open', count(dOpen, 'paper') === 0, dOpen.all)
+    // Reload removing a reward while a chat input prompt is waiting must stop the old prompt from giving it.
+    const file = require('./lib').SERVER + '/plugins/XaliMenu/menus/dupe.conf', original = fs.readFileSync(file, 'utf8')
+    try {
+      await reset(bot, 'survival'); await open(bot, 'xdupe')
+      raw(bot, 17); await wait(500)
+      fs.writeFileSync(file, original.replace('{ type = give-item, item = { material = emerald } }, { type = message, text = "RAN:ask_chat" }', '{ type = message, text = "REMOVED" }'))
+      con('xmenu reload dupe'); await wait(1200)
+      bot.chat('reply'); await wait(600)
+      const dRel = await dump()
+      check('an input prompt opened before a reload cannot run what the reload removed', count(dRel, 'emerald') === 0, dRel.all)
+    } finally { fs.writeFileSync(file, original); con('xmenu reload dupe'); await wait(800) }
+  },
   async deposits(bot) {
     await reset(bot); con('give Tester diamond 64'); await wait(500); await open(bot, 'xdupea')
     raw(bot, HOT); await wait(400)
@@ -137,10 +200,10 @@ const parts = {
   },
 }
 
-/** The bytes of the custom data that XaliMenu marks a shown item with: {PublicBukkitValues: {"xalimenu:menu_item": 1b}}. */
-function markNbt() {
+/** The bytes of the custom data that XaliMenu marks a shown item with: {PublicBukkitValues: {<key>: 1b}}. */
+function markNbt(key = 'xalimenu:menu_item') {
   const name = text => Buffer.concat([Buffer.from([0, text.length]), Buffer.from(text)])
-  return Buffer.concat([Buffer.from([10, 10]), name('PublicBukkitValues'), Buffer.from([1]), name('xalimenu:menu_item'), Buffer.from([1, 0, 0])])
+  return Buffer.concat([Buffer.from([10, 10]), name('PublicBukkitValues'), Buffer.from([1]), name(key), Buffer.from([1, 0, 0])])
 }
 
 async function main() {

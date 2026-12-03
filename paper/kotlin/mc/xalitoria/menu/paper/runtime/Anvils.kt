@@ -11,6 +11,7 @@ import org.bukkit.event.Listener
 import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
+import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.inventory.PrepareAnvilEvent
@@ -38,7 +39,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     fun show(prompt: Prompt) {
         val player = prompt.ctx.player
         val view = MenuType.ANVIL.builder().title(prompt.ctx.component(prompt.title)).build(player)
-        open[player.uniqueId] = Open(view, prompt)
+        open.put(player.uniqueId, Open(view, prompt))?.let { clear(it.view) }
         view.setItem(INPUT, named(prompt.ctx.parse(prompt.initial).take(prompt.maxLength)))
         view.maximumRepairCost = 0
         player.openInventory(view)
@@ -118,17 +119,39 @@ class Anvils(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onClick(event: InventoryClickEvent) {
-        val shown = of(event.view) ?: return
+        val shown = of(event.view)
+        if (shown == null) {
+            if (marked(event.currentItem) || marked(event.cursor)) {
+                event.isCancelled = true
+                (event.whoClicked as? Player)?.let { player ->
+                    player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
+                }
+            }
+            return
+        }
         // Nothing is taken, put in or carried over, whichever inventory the click was in; only the result slot counts.
         event.isCancelled = true
         val player = event.whoClicked as? Player
-        if (player != null && Clients.isLegacyInventoryClient(player)) {
-            player.scheduler.runDelayed(plugin, { if (player.isOnline) player.updateInventory() }, null, 1)
+        if (player != null && (Clients.isLegacyInventoryClient(player) || Clients.isBedrock(player) || player.gameMode == org.bukkit.GameMode.CREATIVE)) {
+            player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
         }
         if (event.rawSlot != RESULT || event.clickedInventory !== event.view.topInventory) return
         val reply = shown.view.renameText.orEmpty()
         val verdict = plugin.inputs.submit(shown.prompt, reply)
         if (verdict.retry) plugin.inputs.reject(shown.prompt, verdict)
+    }
+
+    /** Stops creative-mode clients from cloning or placing marked anvil-input papers into their inventory. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onCreative(event: InventoryCreativeEvent) {
+        val inAnvil = of(event.view) != null
+        val hasMarked = marked(event.cursor) || marked(event.currentItem)
+        if (!inAnvil && !hasMarked) return
+        event.isCancelled = true
+        if (marked(event.cursor)) event.cursor = ItemStack.empty()
+        (event.whoClicked as? Player)?.let { player ->
+            player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)

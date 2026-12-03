@@ -28,20 +28,56 @@ import org.geysermc.floodgate.util.DeviceOs as FloodgateOs
 import org.geysermc.floodgate.util.InputMode as FloodgateInputMode
 import org.geysermc.floodgate.util.UiProfile as FloodgateUiProfile
 
-/** Detects Floodgate or Geyser-Spigot at startup without linking their classes when absent. */
+/** Detects Floodgate and/or Geyser-Spigot at startup without linking their classes when absent. */
 object BedrockHooks {
     fun detect(plugin: XaliMenu): BedrockBridge? {
         val pm = plugin.server.pluginManager
         return try {
+            val hasFloodgate = pm.isPluginEnabled("floodgate")
+            val hasGeyser = pm.isPluginEnabled("Geyser-Spigot")
             when {
-                pm.isPluginEnabled("floodgate") -> FloodgateBridge()
-                pm.isPluginEnabled("Geyser-Spigot") -> GeyserBridge()
+                hasFloodgate && hasGeyser -> CompositeBedrockBridge(FloodgateBridge(), GeyserBridge())
+                hasFloodgate -> FloodgateBridge()
+                hasGeyser -> GeyserBridge()
                 else -> null
             }
         } catch (e: Throwable) {
             plugin.logger.warning("Bedrock support could not be started: ${e.message ?: e::class.simpleName}")
             null
         }
+    }
+}
+
+/**
+ * Tries Floodgate first (covers Bedrock/Xbox logins, including behind Velocity) and falls back to Geyser-Spigot
+ * (covers Bedrock clients logged in with Java credentials directly through Geyser).
+ */
+internal class CompositeBedrockBridge(
+    private val primary: BedrockBridge,
+    private val fallback: BedrockBridge,
+) : BedrockBridge {
+    override val name = "${primary.name} + ${fallback.name}"
+
+    override fun profile(player: Player): ClientProfile? =
+        primary.profile(player) ?: fallback.profile(player)
+
+    override fun sendSimple(player: Player, form: SimpleFormSpec, onSelect: (Int) -> Unit, onClose: () -> Unit): Boolean =
+        bridgeFor(player)?.sendSimple(player, form, onSelect, onClose) == true
+
+    override fun sendModal(player: Player, form: ModalFormSpec, onChoose: (Boolean) -> Unit, onClose: () -> Unit): Boolean =
+        bridgeFor(player)?.sendModal(player, form, onChoose, onClose) == true
+
+    override fun sendCustom(player: Player, form: CustomFormSpec, onSubmit: (List<String>) -> Unit, onClose: () -> Unit): Boolean =
+        bridgeFor(player)?.sendCustom(player, form, onSubmit, onClose) == true
+
+    override fun closeForm(player: Player) {
+        bridgeFor(player)?.closeForm(player)
+    }
+
+    private fun bridgeFor(player: Player): BedrockBridge? = when {
+        primary.profile(player) != null -> primary
+        fallback.profile(player) != null -> fallback
+        else -> null
     }
 }
 
@@ -97,7 +133,10 @@ private object CumulusForms {
                 }
             }
         }
-        builder.validResultHandler { response -> onSubmit(readValues(interactive, response)) }
+        builder.validResultHandler { response ->
+            val values = runCatching { readValues(interactive, response) }.getOrNull()
+            if (values != null) onSubmit(values) else onClose()
+        }
         builder.closedOrInvalidResultHandler(Runnable { onClose() })
         return builder.build()
     }
@@ -126,10 +165,10 @@ private object CumulusForms {
 internal class FloodgateBridge : BedrockBridge {
     override val name = "Floodgate"
 
-    private val api: FloodgateApi get() = FloodgateApi.getInstance()
+    private val api: FloodgateApi? get() = runCatching { FloodgateApi.getInstance() }.getOrNull()
 
     override fun profile(player: Player): ClientProfile? {
-        val fp = api.getPlayer(player.uniqueId) ?: return null
+        val fp = runCatching { api?.getPlayer(player.uniqueId) }.getOrNull() ?: return null
         return ClientProfile(
             edition = ClientEdition.BEDROCK,
             os = mapOs(fp.deviceOs),
@@ -148,10 +187,10 @@ internal class FloodgateBridge : BedrockBridge {
         send(player, CumulusForms.custom(form, onSubmit, onClose))
 
     override fun closeForm(player: Player) {
-        runCatching { api.closeForm(player.uniqueId) }
+        runCatching { api?.closeForm(player.uniqueId) }
     }
 
-    private fun send(player: Player, form: Form): Boolean = api.sendForm(player.uniqueId, form)
+    private fun send(player: Player, form: Form): Boolean = runCatching { api?.sendForm(player.uniqueId, form) == true }.getOrDefault(false)
 
     private fun mapOs(os: FloodgateOs?): DeviceOs = when (os) {
         FloodgateOs.GOOGLE -> DeviceOs.ANDROID
@@ -188,10 +227,10 @@ internal class FloodgateBridge : BedrockBridge {
 internal class GeyserBridge : BedrockBridge {
     override val name = "Geyser"
 
-    private val api: GeyserApi get() = GeyserApi.api()
+    private val api: GeyserApi? get() = runCatching { GeyserApi.api() }.getOrNull()
 
     override fun profile(player: Player): ClientProfile? {
-        val conn = api.connectionByUuid(player.uniqueId) ?: return null
+        val conn = runCatching { api?.connectionByUuid(player.uniqueId) }.getOrNull() ?: return null
         return ClientProfile(
             edition = ClientEdition.BEDROCK,
             os = mapPlatform(conn.platform()),
@@ -210,10 +249,10 @@ internal class GeyserBridge : BedrockBridge {
         send(player, CumulusForms.custom(form, onSubmit, onClose))
 
     override fun closeForm(player: Player) {
-        runCatching { api.connectionByUuid(player.uniqueId)?.closeForm() }
+        runCatching { api?.connectionByUuid(player.uniqueId)?.closeForm() }
     }
 
-    private fun send(player: Player, form: Form): Boolean = api.sendForm(player.uniqueId, form)
+    private fun send(player: Player, form: Form): Boolean = runCatching { api?.sendForm(player.uniqueId, form) == true }.getOrDefault(false)
 
     private fun mapPlatform(platform: BedrockPlatform?): DeviceOs = when (platform) {
         BedrockPlatform.GOOGLE -> DeviceOs.ANDROID

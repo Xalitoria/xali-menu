@@ -78,6 +78,11 @@ class ClickHardening {
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.RIGHT, creative = false, legacyClient = true))
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.SHIFT_LEFT, creative = false, legacyClient = true))
 
+        // Bedrock/Geyser clients resync on every cancelled click to clear translated inventory ghosts.
+        assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = false, legacyClient = false, bedrock = true))
+        assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.RIGHT, creative = false, legacyClient = false, bedrock = true))
+        assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.SHIFT_LEFT, creative = false, legacyClient = false, bedrock = true))
+
         // Creative mode resyncs on every cancelled click.
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = true, legacyClient = false))
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.MIDDLE, creative = true, legacyClient = false))

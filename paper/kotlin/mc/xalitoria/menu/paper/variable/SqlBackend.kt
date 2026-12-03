@@ -81,7 +81,12 @@ internal class SqlBackend(private val storage: Storage) {
                 if (live == null) current else store(Row(key, "", null, true, rev), now)
             is Write.Change -> {
                 val base = if (live == null) BigDecimal.ZERO else live.variable().number
-                if (base == null) live else store(Row(key, Variable.format(write.change(base)), live?.expiry, false, rev), now)
+                val next = if (base == null) null else try {
+                    write.change(base)
+                } catch (_: ArithmeticException) {
+                    null
+                }
+                if (next == null) live else store(Row(key, Variable.format(next), live?.expiry, false, rev), now)
             }
         }
     }

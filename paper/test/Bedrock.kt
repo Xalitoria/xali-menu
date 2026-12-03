@@ -1,23 +1,29 @@
 import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.action.Social
 import mc.xalitoria.menu.paper.api.TypeRegistry
+import mc.xalitoria.menu.paper.bedrock.BedrockBridge
 import mc.xalitoria.menu.paper.bedrock.BedrockForms
 import mc.xalitoria.menu.paper.bedrock.BedrockIcons
 import mc.xalitoria.menu.paper.bedrock.BedrockPlanner
 import mc.xalitoria.menu.paper.bedrock.ClickChoices
 import mc.xalitoria.menu.paper.bedrock.ClientProfile
+import mc.xalitoria.menu.paper.bedrock.CustomFormSpec
 import mc.xalitoria.menu.paper.bedrock.FormIcon
+import mc.xalitoria.menu.paper.bedrock.ModalFormSpec
 import mc.xalitoria.menu.paper.bedrock.Presentation
+import mc.xalitoria.menu.paper.bedrock.SimpleFormSpec
 import mc.xalitoria.menu.paper.catalog.Catalogs
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.condition.PlayerConditions
 import mc.xalitoria.menu.paper.config.MainConfig
 import mc.xalitoria.menu.paper.format.MenuFormat
+import mc.xalitoria.menu.paper.hook.CompositeBedrockBridge
 import mc.xalitoria.menu.paper.runtime.Clients
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.Host
 import mc.xalitoria.menu.paper.util.stripPrivateUse
 import net.xalitoria.menu.Action
+import net.xalitoria.menu.model.Accept
 import net.xalitoria.menu.model.BedrockButton
 import net.xalitoria.menu.model.BedrockChoice
 import net.xalitoria.menu.model.BedrockField
@@ -149,10 +155,56 @@ class Bedrock {
         val simpleMenu = Menu(title = "Hub", bedrock = BedrockMenu(buttons = [BedrockButton("Spawn")]))
         assertEquals(Presentation.SimpleForm, BedrockPlanner.plan(simpleMenu, bedrockPc, invDefaults))
 
+        // Deposit (`accept`) menus stay as inventories on default touch-form / always-form, since SimpleForm cannot accept items.
+        val depositMenu = Menu(
+            title = "Sell",
+            items = mapOf("slot" to Item(material = "air", slot = 4, accept = Accept(material = "diamond", then = [Actions.Message("sold")]))),
+        )
+        assertEquals(Presentation.Inventory, BedrockPlanner.plan(depositMenu, bedrockMobile, touchDefaults))
+        assertEquals(Presentation.Inventory, BedrockPlanner.plan(depositMenu, bedrockPc, alwaysDefaults))
+        assertFalse(BedrockPlanner.isFiller(depositMenu.items.getValue("slot")))
+
         // Redirects
         val redirectMenu = Menu(title = "Shop", bedrock = BedrockMenu(devices = [DeviceKind.MOBILE], menu = "shop-mobile"))
         assertEquals(Presentation.Redirect("shop-mobile"), BedrockPlanner.plan(redirectMenu, bedrockMobile, invDefaults))
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(redirectMenu, bedrockPc, invDefaults))
+    }
+
+    @Test
+    fun compositeBedrockBridgeFallsBackFromFloodgateToGeyser() {
+        val floodgatePlayer = fakePlayer()
+        val geyserJavaAccountPlayer = fakePlayer()
+        val javaPlayer = fakePlayer()
+        var floodgateSent = 0
+        var geyserSent = 0
+
+        val floodgate = object : BedrockBridge {
+            override val name = "Floodgate"
+            override fun profile(player: Player): ClientProfile? = if (player === floodgatePlayer) bedrockMobile else null
+            override fun sendSimple(player: Player, form: SimpleFormSpec, onSelect: (Int) -> Unit, onClose: () -> Unit) = (++floodgateSent > 0)
+            override fun sendModal(player: Player, form: ModalFormSpec, onChoose: (Boolean) -> Unit, onClose: () -> Unit) = true
+            override fun sendCustom(player: Player, form: CustomFormSpec, onSubmit: (List<String>) -> Unit, onClose: () -> Unit) = true
+        }
+        val geyser = object : BedrockBridge {
+            override val name = "Geyser"
+            override fun profile(player: Player): ClientProfile? = if (player === geyserJavaAccountPlayer) bedrockConsole else null
+            override fun sendSimple(player: Player, form: SimpleFormSpec, onSelect: (Int) -> Unit, onClose: () -> Unit) = (++geyserSent > 0)
+            override fun sendModal(player: Player, form: ModalFormSpec, onChoose: (Boolean) -> Unit, onClose: () -> Unit) = true
+            override fun sendCustom(player: Player, form: CustomFormSpec, onSubmit: (List<String>) -> Unit, onClose: () -> Unit) = true
+        }
+
+        val composite = CompositeBedrockBridge(floodgate, geyser)
+        assertEquals("Floodgate + Geyser", composite.name)
+        assertEquals(bedrockMobile, composite.profile(floodgatePlayer))
+        assertEquals(bedrockConsole, composite.profile(geyserJavaAccountPlayer))
+        assertNull(composite.profile(javaPlayer))
+
+        val spec = SimpleFormSpec("Title", "", emptyList())
+        assertTrue(composite.sendSimple(floodgatePlayer, spec, {}, {}))
+        assertTrue(composite.sendSimple(geyserJavaAccountPlayer, spec, {}, {}))
+        assertFalse(composite.sendSimple(javaPlayer, spec, {}, {}))
+        assertEquals(1, floodgateSent)
+        assertEquals(1, geyserSent)
     }
 
     @Test

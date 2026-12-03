@@ -273,7 +273,9 @@ object Actions {
     /**
      * Changes a variable. [op] says how: set it to [value], remove it, or change its number by [value]. It is a global
      * variable, or with [scope] `PLAYER` the personal one of the viewer, or of [player] (a name; may be a placeholder).
-     * [expiry] makes a set variable last that long; with [replace] false a variable that already exists is kept. If the
+     * [expiry] makes a set variable last that long; with [replace] false a variable that already exists is kept. For numeric
+     * operations (`INC`, `DEC`, `MUL`, `DIV`), optional [min] and [max] bounds are enforced atomically: if the result would
+     * leave `[min, max]`, the variable is unchanged and the action list aborts (safe for shared stock on Folia). If the
      * variable's store is not ready yet the viewer is told so and nothing changes.
      */
     @Serializable @SerialName("variable")
@@ -286,6 +288,8 @@ object Actions {
         @Serializable(with = DurationAsString::class)
         val expiry: Duration? = null,
         val replace: Boolean = true,
+        val min: String? = null,
+        val max: String? = null,
     ) : Action {
         enum class Op { SET, REMOVE, INC, DEC, MUL, DIV }
         enum class Scope { GLOBAL, PLAYER }
@@ -329,11 +333,31 @@ object Actions {
                         debug("Variable {0}: cannot divide by zero", key)
                         ctx.abort()
                     }
-                    val change: (BigDecimal) -> BigDecimal = when (op) {
-                        Op.INC -> { current -> current + amount }
-                        Op.DEC -> { current -> current - amount }
-                        Op.MUL -> { current -> (current * amount).setScale(PRECISION, RoundingMode.HALF_UP) }
-                        else -> { current -> current.divide(amount, PRECISION, RoundingMode.HALF_UP) }
+                    val floor = min?.let { bound ->
+                        val parsed = ctx.parse(bound)
+                        net.xalitoria.menu.Variable.parseNumber(parsed) ?: run {
+                            debug("Variable {0}: min '{1}' isn't a number", key, parsed)
+                            ctx.abort()
+                        }
+                    }
+                    val ceiling = max?.let { bound ->
+                        val parsed = ctx.parse(bound)
+                        net.xalitoria.menu.Variable.parseNumber(parsed) ?: run {
+                            debug("Variable {0}: max '{1}' isn't a number", key, parsed)
+                            ctx.abort()
+                        }
+                    }
+                    val change: (BigDecimal) -> BigDecimal = { current ->
+                        val next = when (op) {
+                            Op.INC -> current + amount
+                            Op.DEC -> current - amount
+                            Op.MUL -> (current * amount).setScale(PRECISION, RoundingMode.HALF_UP)
+                            else -> current.divide(amount, PRECISION, RoundingMode.HALF_UP)
+                        }
+                        if (floor != null && next < floor || ceiling != null && next > ceiling) {
+                            throw ArithmeticException("Variable $key result $next outside [$floor, $ceiling]")
+                        }
+                        next
                     }
                     variables.change(owner, key, change)
                 }

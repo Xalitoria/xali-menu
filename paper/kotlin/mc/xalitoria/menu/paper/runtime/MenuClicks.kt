@@ -68,10 +68,11 @@ object MenuClicks {
     /**
      * Whether a cancelled click should trigger a debounced next-tick `player.updateInventory()` resync:
      * always for legacy clients (< 1.17 via ViaVersion, whose click packets carry no changed-slots list),
+     * always for Bedrock/Geyser clients (whose translated inventory transactions can leave ghost items),
      * always in creative mode, and for swap/drop/double-click/unknown gestures on any version.
      */
-    fun needsResyncAfterCancel(click: ClickType, creative: Boolean, legacyClient: Boolean): Boolean =
-        legacyClient || creative || click in RESYNC_CLICKS
+    fun needsResyncAfterCancel(click: ClickType, creative: Boolean, legacyClient: Boolean, bedrock: Boolean = false): Boolean =
+        legacyClient || bedrock || creative || click in RESYNC_CLICKS
 
     /** Parses [text] as a strictly positive whole number (> 0), or null if invalid, zero or negative. */
     fun positiveInt(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it > 0 }

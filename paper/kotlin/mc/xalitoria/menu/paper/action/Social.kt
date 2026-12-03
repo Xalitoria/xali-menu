@@ -82,9 +82,10 @@ object Social {
                     else -> Prompt.Channel.ANVIL
                 }
             }
+            val sourceMenu = ctx.menu?.let { plugin.menus.menu(it)?.menu }
             val asked = Prompt(
                 ctx as Context, then, onCancel, cancel, match?.let(::Regex), invalid,
-                channel, title.ifEmpty { prompt }, initial, submit, maxLength,
+                channel, title.ifEmpty { prompt }, initial, submit, maxLength, sourceMenu,
             )
             ctx.close()
             plugin.inputs.ask(asked)
@@ -93,10 +94,10 @@ object Social {
                 Prompt.Channel.CHAT -> ctx.player.sendMessage(ctx.component(prompt))
                 Prompt.Channel.DIALOG -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.dialogs.show(asked) }
                 Prompt.Channel.ANVIL -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.anvils.show(asked) }
-                Prompt.Channel.FORM -> ctx.runLater(1) {
-                    if (plugin.inputs.waiting(asked) && !plugin.bedrockForms.showInput(asked)) {
+                Prompt.Channel.FORM -> ctx.runLater(3) {
+                    if (ctx.player.isOnline && plugin.inputs.waiting(asked) && !plugin.bedrockForms.showInput(asked)) {
                         // Fall back to chat if the Bedrock form could not be sent.
-                        val fallback = Prompt(ctx, then, onCancel, cancel, match?.let(::Regex), invalid, Prompt.Channel.CHAT, title.ifEmpty { prompt }, initial, submit, maxLength)
+                        val fallback = Prompt(ctx, then, onCancel, cancel, match?.let(::Regex), invalid, Prompt.Channel.CHAT, title.ifEmpty { prompt }, initial, submit, maxLength, sourceMenu)
                         plugin.inputs.ask(fallback)
                         ctx.player.sendMessage(ctx.component(prompt))
                     }
@@ -139,7 +140,10 @@ object Social {
     /**
      * Starts the cooldown [key] for the viewer (or for everybody with [scope] `GLOBAL`), which the `cooldown` condition
      * with the same key holds off until [duration] has passed. Without a [duration] it never ends, which makes a thing
-     * that can be done once. The state is the variable `cooldown_<key>`, so it is kept where the variables are.
+     * that can be done once. The state is the variable `cooldown_<key>`, so it is kept where the variables are. With
+     * [replace] false (the default), starting an already-running cooldown aborts in one atomic step, preventing two
+     * players on different Folia regions from claiming the same `GLOBAL` cooldown at once; set [replace] true to reset
+     * or extend an active cooldown.
      */
     @Serializable @SerialName("cooldown")
     data class Cooldown(
@@ -147,6 +151,7 @@ object Social {
         @Serializable(with = DurationAsString::class)
         val duration: Duration? = null,
         val scope: PlayerConditions.VariableExists.Scope = PlayerConditions.VariableExists.Scope.PLAYER,
+        val replace: Boolean = false,
     ) : Action {
         init {
             require(key.isNotBlank()) { "a cooldown needs a key" }
@@ -159,7 +164,7 @@ object Social {
             val owner = if (scope == PlayerConditions.VariableExists.Scope.GLOBAL) net.xalitoria.menu.Scope.Global
             else net.xalitoria.menu.Scope.Player(ctx.player.uniqueId)
             val until = duration?.let { java.time.Instant.now().plusMillis(it.inWholeMilliseconds) }
-            if (!variables.isAvailable(name) || !variables.set(owner, name, "1", until, true)) {
+            if (!variables.isAvailable(name) || !variables.set(owner, name, "1", until, replace)) {
                 debug("Could not start the cooldown {0} for {1}", name, ctx.player.name)
                 ctx.abort()
             }

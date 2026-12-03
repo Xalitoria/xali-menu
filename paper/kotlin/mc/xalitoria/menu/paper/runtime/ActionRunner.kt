@@ -4,6 +4,7 @@ import com.xalitoria.util.bukkit.runConsoleCommand
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.action.Effects
+import mc.xalitoria.menu.paper.action.Flow
 import mc.xalitoria.menu.paper.action.Inventory
 import mc.xalitoria.menu.paper.action.Social
 import net.xalitoria.menu.Action
@@ -116,17 +117,40 @@ fun runActions(actions: List<Action>, ctx: Context, failed: (Action, String?) ->
 }
 
 /**
+ * Whether [action] can hand out a reward or cause an irreversible side effect (including scheduling one later or calling
+ * an addon action). Once such an action has run in an `accept` slot's `then`, a later abort or failure must NOT return
+ * the offered item, or the player would keep both the reward and what they offered.
+ */
+internal fun commitsDeposit(action: Action): Boolean = when (action) {
+    is Actions.Message, is Actions.Broadcast, is Actions.ActionBar, is Actions.Json, is Actions.Sound,
+    is Actions.Open, is Actions.Close, is Actions.Refresh, is Actions.Page, is Actions.Stop,
+    is Effects.ShowTitle, is Effects.ShowBossBar, is Effects.OpenBook, is Effects.ShowParticle,
+    is Flow.Log, is Inventory.TakeItem, is Inventory.ClearItems, is Social.Cooldown -> false
+    is Actions.Money -> !action.take
+    is Actions.Experience -> !action.take
+    is Effects.Levels -> !action.take
+    is Actions.Permission -> !action.take
+    is Social.Group -> !action.take
+    is Actions.Chance -> commitsDeposit(action.action)
+    is Actions.Delay -> commitsDeposit(action.action)
+    is Flow.All -> action.actions.any(::commitsDeposit)
+    is Flow.Pick -> action.actions.any(::commitsDeposit)
+    is Flow.RunFor -> action.actions.any(::commitsDeposit)
+    else -> true
+}
+
+/**
  * Runs the `then` of a slot that takes an item. The first action that aborts or fails ends it. @return whether the item
- * stays taken: after a full run, and after a failure that came when other actions had already run, since any of them may
- * have given something and returning the item then would hand out both ([kept] is told). An abort returns it, and so
- * does a failure of the first action.
+ * stays taken: after a full run, and after an abort or failure that came after an action that can hand out a reward
+ * ([commitsDeposit]) had already run, since returning the item then would hand out both ([kept] is told). An abort or
+ * failure before any such action ran returns the item.
  */
 fun runDeposit(actions: List<Action>, ctx: Context, failed: (Action, String?) -> Unit, kept: () -> Unit): Boolean {
-    for ([index, action] in actions.withIndex()) {
+    var committed = false
+    for (action in actions) {
         when (step(action, ctx, failed)) {
-            DONE -> Unit
-            ABORTED -> return false
-            FAILED -> return (index > 0).also { if (it) kept() }
+            DONE -> if (commitsDeposit(action)) committed = true
+            ABORTED, FAILED -> return committed.also { if (it) kept() }
         }
     }
     return true

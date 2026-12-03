@@ -8,6 +8,7 @@ import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
 import mc.xalitoria.menu.paper.runtime.ItemFactory
+import mc.xalitoria.menu.paper.runtime.MenuClicks
 import net.kyori.adventure.text.Component
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
@@ -67,7 +68,7 @@ object Conditions {
             val wantedLore = lore.map { plain(ctx.component(it)) }
             var count = 0
             for (stack in ctx.player.inventory.contents) {
-                if (stack == null || stack.type != type) continue
+                if (stack == null || stack.isEmpty || MenuClicks.isMenuDisplayItem(stack) || stack.type != type) continue
                 if (wantedName != null && plain(stack.itemMeta?.displayName()) != wantedName) continue
                 if (wantedLore.isNotEmpty() && stack.itemMeta?.lore().orEmpty().map(::plain) != wantedLore) continue
                 count += stack.amount

@@ -5,6 +5,7 @@ import io.papermc.paper.event.player.AsyncChatEvent
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.config.MessageConfig
 import net.xalitoria.menu.Action
+import net.xalitoria.menu.model.Menu
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -27,6 +28,8 @@ class Prompt(
     val initial: String = "",
     val submit: String = "Confirm",
     val maxLength: Int = 256,
+    /** The menu definition loaded when this prompt started; null when not started from a loaded menu. */
+    val sourceMenu: Menu? = null,
 ) {
     /** What a reply means to this prompt. */
     enum class Verdict {
@@ -73,7 +76,8 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         if (!waiting.remove(player.uniqueId, prompt)) return false
         dismiss(prompt)
         // From the event of a window closing, what the actions open can't be opened yet.
-        if (deferred) player.scheduler.run(plugin, { prompt.ctx.run(prompt.cancelled) }, null) else prompt.ctx.run(prompt.cancelled)
+        val runCancel = { if (player.isOnline && isCurrent(prompt)) prompt.ctx.run(prompt.cancelled) }
+        if (deferred) player.scheduler.run(plugin, { runCancel() }, null) else runCancel()
         return true
     }
 
@@ -96,6 +100,13 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         }
     }
 
+    /** Whether [prompt]'s originating menu is still loaded unchanged (always true if it did not come from a loaded menu). */
+    private fun isCurrent(prompt: Prompt): Boolean {
+        val expected = prompt.sourceMenu ?: return true
+        val current = prompt.ctx.menu?.let { plugin.menus.menu(it)?.menu }
+        return current === expected || current == expected
+    }
+
     /**
      * The viewer's [reply] to [prompt], from wherever they typed it and on any thread. A reply to a prompt that is no longer
      * the one waiting (it timed out, or was replaced) does nothing. What an accepted or cancelled reply triggers runs on the
@@ -108,6 +119,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         if (verdict.retry || !waiting.remove(player.uniqueId, prompt)) return verdict
         player.scheduler.run(plugin, {
             if (prompt.channel == Prompt.Channel.ANVIL) plugin.anvils.close(player)
+            if (!player.isOnline || !isCurrent(prompt)) return@run
             if (verdict == Prompt.Verdict.CANCEL) prompt.ctx.run(prompt.cancelled)
             else prompt.ctx.with(mapOf("input" to reply.trim())).run(prompt.then)
         }, null)

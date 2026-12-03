@@ -472,7 +472,14 @@ class MenuManager(private val plugin: XaliMenu) {
                     val hadInventory = views.remove(player.uniqueId)
                     hadInventory?.stopTasks()
                     plugin.screens.end(player, resync = hadInventory != null)
-                    if (hadInventory != null) player.closeInventory()
+                    if (hadInventory != null) {
+                        player.closeInventory()
+                        // Give Geyser a moment to close the chest screen on Bedrock before sending the form (otherwise Bedrock drops it as USER_BUSY).
+                        player.scheduler.runDelayed(plugin, {
+                            if (player.isOnline) plugin.bedrockForms.open(player, target, ctx, presentation)
+                        }, null, 2)
+                        return
+                    }
                     if (plugin.bedrockForms.open(player, target, ctx, presentation)) return
                 }
             }

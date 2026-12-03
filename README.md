@@ -232,11 +232,11 @@ change, or removed, closes at the next click instead of running the old actions.
 it likes: put a `require` on every button that must not be used by everyone who once opened the menu.
 
 For a reward that can be had once, claim it with the first action and give it after:
-`[{ type = "variable", name = "claimed", scope = "PLAYER", value = "1", replace = false }, { type = "give-item", ... }]`.
-The `variable` action aborts when the claim is taken, in one step. A `cooldown` condition followed by a `cooldown` action is two
-steps, which two players on different Folia regions can pass at once for a `GLOBAL` one; and a shared (`network`) variable is
-first decided by each server's own copy. Everything runs on the player's region thread; console commands go to the global region
-(Folia).
+`[{ type = "variable", name = "claimed", scope = "PLAYER", value = "1", replace = false }, { type = "give-item", ... }]`
+or use a `cooldown` action (which defaults to `replace = false` and aborts atomically if already active). For shared stock or
+points, pass `min = "0"` (or `max`) on `variable` `DEC`/`INC` so the check and change happen in one atomic step across Folia
+regions. A shared (`network`) variable is still first decided by each server's own copy. Everything runs on the player's
+region thread; console commands go to the global region (Folia).
 
 Item sources: a vanilla key, `head:<player>` (an online player's own skin, otherwise SkinsRestorer's or Mojang's, looked
 up off-thread), `texture:<base64>`, `hdb:<id>`, `itemsadder:<id>` and `nexo:<id>`. An id that cannot be resolved is
@@ -302,8 +302,8 @@ go on, and one that cannot do what the next depends on (`take-item` without enou
 | `sound`, `particle` | Play a sound, show a particle | `sound`, `volume`, `pitch`, `scope`; `particle`, `count`, `spread`, `speed`, `dx`, `dy`, `dz`, `everyone` |
 | `open`, `close`, `refresh`, `page` | Move between menus and pages | `menu`, `args`; `by` or `to` |
 | `give-item` | Give an item (the settings of a menu item) | `item`, `overflow` (`DROP` at the feet, or `ABORT` and give nothing) |
-| `take-item` | Take items, or abort if there are fewer | `material`, `amount`, `name`, `model` |
-| `clear-items` | Take every matching item; with no setting, everything | `material`, `name`, `model` |
+| `take-item` | Take items (storage, armor and offhand), or abort if there are fewer | `material`, `amount`, `name`, `model` |
+| `clear-items` | Take every matching item (storage, armor and offhand); with no setting, everything | `material`, `name`, `model` |
 | `potion` | An effect on the viewer, or off them | `effect`, `duration`, `amplifier`, `particles`, `remove` (`effect = all` clears every one) |
 | `skin` | The skin of a player or of a picture at a link, kept for the next visit (SkinsRestorer) | `skin` (a name or a link; `{arg}` works), `slim` |
 | `skin-reset` | Takes that skin off again (SkinsRestorer) | |
@@ -318,7 +318,7 @@ go on, and one that cannot do what the next depends on (`take-item` without enou
 | `run-for` | Run actions for each element of a catalog, with `{index}` and its values | `catalog`, `actions`, `limit` (default 100) |
 | `delay`, `chance`, `stop` | Later, by chance, end the list | `ticks`, `action`; `percent`, `action` |
 | `variable` | Change a variable, see [Variables](#variables) | |
-| `cooldown` | Start a cooldown for a `cooldown` condition; no `duration` means for good | `key`, `duration`, `scope` |
+| `cooldown` | Start a cooldown for a `cooldown` condition; no `duration` means for good; aborts if already active unless `replace = true` | `key`, `duration`, `scope`, `replace` |
 | `log` | Write to the server log | `text`, `level` (`INFO`, `WARNING`, `ERROR`) |
 | `connect` | Send the viewer to another server of the proxy | `server` |
 
@@ -535,8 +535,11 @@ items {
   `%xmenu_client_edition%`, `%xmenu_client_device%`, `%xmenu_client_os%`, `%xmenu_client_input%`,
   `%xmenu_client_ui%` in text.
 - **Server defaults**: `bedrock.default-mode` in `config.yml` (`inventory`, `touch-form`, or `always-form`) sets what
-  happens for menus that have no explicit `bedrock` form settings. `bedrock.icon-url` optionally points vanilla button icons
-  at a hosted image template (`https://.../items/{material}.png`) instead of Bedrock's built-in `textures/...` paths.
+  happens for menus that have no explicit `bedrock` form settings (menus with `accept` deposit slots stay as inventories
+  unless a form mode is explicitly requested). `bedrock.icon-url` optionally points vanilla button icons
+  at a hosted image template (`https://.../items/{material}.png`) instead of Bedrock's built-in `textures/...` paths. When
+  both `floodgate` and `Geyser-Spigot` are installed, Floodgate is tried first and Geyser-Spigot is used as a fallback so
+  Bedrock players logging in with Java accounts are still detected.
 
 ### Opening a menu by what a player does
 
@@ -590,7 +593,8 @@ memory at once and is written in the background.
   permission `xalimenu.admin`). `set <name> <value> [time] [replace]`, with a time such as `30m`, `1h` or `2d`.
   Numbers are exact decimals: sums are not rounded, products and quotients keep 8 places.
 - The `variable` action: `{ type = "variable", name = "coins", op = "INC", value = "5" }` with `op` SET, REMOVE, INC,
-  DEC, MUL or DIV, `scope` GLOBAL or PLAYER, and optional `player`, `expiry` and `replace`.
+  DEC, MUL or DIV, `scope` GLOBAL or PLAYER, and optional `player`, `expiry`, `replace`, `min` and `max` (for numeric ops,
+  `min`/`max` abort atomically if the result would leave the bounds).
 - PlaceholderAPI: `%xmenu_var_<name>%` and `%xmenu_varp_<name>%` (the player the text is for), and
   `%xmenu_vart_<name>%` and `%xmenu_varpt_<name>%` for the time left (`1h 2m 3s`). A `:<default>` after the name is
   shown when the variable does not exist: `%xmenu_var_coins:0%`. Use them in `compare` and `text` conditions to gate

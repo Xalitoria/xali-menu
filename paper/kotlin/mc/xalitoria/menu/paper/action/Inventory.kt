@@ -10,6 +10,7 @@ import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.ItemFactory
+import mc.xalitoria.menu.paper.runtime.MenuClicks
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.Item
@@ -31,7 +32,7 @@ object Inventory {
      */
     class Filter(private val material: String?, private val name: String?, private val model: Int?) {
         fun matches(stack: ItemStack?, ctx: MenuContext): Boolean {
-            if (stack == null || stack.isEmpty) return false
+            if (stack == null || stack.isEmpty || MenuClicks.isMenuDisplayItem(stack)) return false
             if (material != null) {
                 val wanted = ItemFactory.material(ctx.parse(material)) ?: return false
                 if (stack.type != wanted) return false
@@ -90,7 +91,8 @@ object Inventory {
         }
 
         override fun run(ctx: MenuContext) {
-            val contents = ctx.player.inventory.storageContents
+            val inventory = ctx.player.inventory
+            val contents = inventory.contents
             val filter = Filter(material, name, model)
             val found = contents.indices.filter { filter.matches(contents[it], ctx) }
             val removals = removals(found.map { contents[it]!!.amount }, amount)
@@ -99,10 +101,12 @@ object Inventory {
                 ctx.abort()
             }
             for ([i, slot] in found.withIndex()) {
+                val remove = removals[i]
+                if (remove <= 0) continue
                 val stack = contents[slot]!!
-                if (stack.amount <= removals[i]) contents[slot] = null else stack.amount -= removals[i]
+                if (stack.amount <= remove) inventory.setItem(slot, null)
+                else inventory.setItem(slot, stack.clone().also { it.amount = stack.amount - remove })
             }
-            ctx.player.inventory.storageContents = contents
         }
     }
 
@@ -113,9 +117,8 @@ object Inventory {
             val inventory = ctx.player.inventory
             if (material == null && name == null && model == null) return inventory.clear()
             val filter = Filter(material, name, model)
-            val contents = inventory.storageContents
-            for (slot in contents.indices) if (filter.matches(contents[slot], ctx)) contents[slot] = null
-            inventory.storageContents = contents
+            val contents = inventory.contents
+            for (slot in contents.indices) if (filter.matches(contents[slot], ctx)) inventory.setItem(slot, null)
         }
     }
 

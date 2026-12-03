@@ -139,9 +139,13 @@ class MenuView(
         return stillPicks(inventoryBySlot[slot].orEmpty(), item)
     }
 
-    private fun stillPicks(candidates: List<Pair<String, Item>>, item: Item): Boolean =
-        // A gate with a `chance` in it comes out anew every time it is asked: what it showed stands until the next draw.
-        candidates.any { it.second.view.isRandom() } || candidates.firstOrNull { it.second.view.passes(ctx, run = false) }?.second === item
+    /** Priority-ordered candidate items claiming [slot] (null for a paged element, which is gated only by its own `view`). */
+    fun candidatesAt(top: Boolean, slot: Int): List<Pair<String, Item>>? =
+        if (!top) inventoryBySlot[slot].orEmpty()
+        else if (placedIn.getOrNull(slot) != null) null
+        else overlay[slot].orEmpty() + bySlot[slot].orEmpty()
+
+    private fun stillPicks(candidates: List<Pair<String, Item>>, item: Item): Boolean = stillPicksItem(candidates, item, ctx)
 
     /** The item that is in [slot] now, if there is one. */
     fun itemAt(slot: Int): Item? = shown.getOrNull(slot)
@@ -410,4 +414,18 @@ class MenuView(
         animation?.cancel()
         animation = null
     }
+}
+
+/**
+ * Whether [item] is still what [candidates] (ordered by priority) would pick for [ctx].
+ * [item]'s own non-random `view` gate must still hold, and no higher-priority non-random candidate may now pass and
+ * supersede it. Random (`chance`) gates are not re-rolled, without disabling the check on non-random siblings.
+ */
+internal fun stillPicksItem(candidates: List<Pair<String, Item>>, item: Item, ctx: net.xalitoria.menu.MenuContext): Boolean {
+    if (!item.view.stillHolds(ctx)) return false
+    for ([_, candidate] in candidates) {
+        if (candidate === item) return true
+        if (!candidate.view.isRandom() && candidate.view.passes(ctx, run = false)) return false
+    }
+    return false
 }

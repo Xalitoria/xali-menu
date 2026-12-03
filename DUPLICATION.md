@@ -28,31 +28,40 @@ likely to matter in production: a menu cancels *every* click, and a cancelled cl
 
 ## Measured on a live server
 
-Run on 2026-12-02. This section is newer than the rest of the page.
+Run on 2026-12-02 (0.10.1) and 2026-12-03 (0.11.0). This section is newer than the rest of the page.
 
 ### Setup
 
-Folia 26.2-7, XaliMenu 0.10.1, ProtocolLib, mineflayer 4.39; for `legacy.js` also ViaVersion 5.12.3, ViaBackwards 5.12.3 and ViaRewind 4.2.0. Every
+Folia 26.2-7, XaliMenu 0.10.1 / 0.11.0, ProtocolLib, mineflayer 4.39; for `legacy.js` also ViaVersion 5.12.3, ViaBackwards 5.12.3 and ViaRewind 4.2.0; for the Bedrock/Geyser run also Geyser-Spigot 2.12.1-SNAPSHOT and floodgate 2.2.5-SNAPSHOT. Every
 assertion is on what the server holds (`/xmdump` of `live/addon/XmDemo.java`: inventory, cursor, ender chest, items on the
 ground, and the display mark), never on what the bot believes.
 
 | Script | Checks | Result |
 |---|---|---|
 | `live/bot/clicks.js` | The [test matrix](#test-matrix)'s gestures as hand-made packets, on a button, an own stack and outside; with and without `accept` slots; survival and creative | 128 of 128 pass |
-| `live/bot/hacked.js` | What a [modified client](#modified-clients) does, and failing actions | 3 holes found and fixed, then all pass |
+| `live/bot/hacked.js` | What a [modified client](#modified-clients) does, failing/aborting deposit actions, offhand `clear-items`, `chance`-sibling gates, creative anvil paper, input prompt reloads | 8 holes found and fixed (3 in 0.10.1, 5 in 0.11.0), then all pass |
 | `live/bot/legacy.js` | Clients 1.8.9, 1.12.2, 1.16.5, 1.17.1, 1.21.4 and current on menus `dupe`, `dupea` and `p`: server unchanged, and the client's view equal to it after each gesture | 180 of 180 pass |
+| Round 2 probes (0.11.0) | 12 non-chest container types (`workbench` through `crafter`) + special packets, 6-region Folia race (`GLOBAL` cooldown & bounded `DEC`), Geyser-Spigot + Floodgate boot + 17 live Bedrock form/picker/overlay/deposit checks | Folia stock race reproduced (1/25 dual wins) and closed (0/25 with `min = "0"`); all 12 container types and all 17 Bedrock/Geyser checks pass |
 
 ### Holes found
 
-All three were reproduced, fixed in 0.10.1, and are kept as tests.
+All eight were reproduced on a live Folia server, fixed in 0.10.1 or 0.11.0, and covered by unit and live tests.
 
 | Hole | What happened | Fix |
 |---|---|---|
-| **A hidden button stayed live** (`hacked.js` part `stale`) | A once-only reward behind a `view` gate, with no `refresh`: four clicks half a second apart gave four rewards. No modified client needed. | The slot's `view` gates are asked again at the click (`MenuView.stillShows`); the same for deposits, drawn-over inventory slots and Bedrock forms. |
-| **A failing action refunded the item and kept the reward** (`broken`) | `then = [potion (no such effect), give-item]` in an `accept`: three shift-clicks gave three emeralds and cost nothing, since a failure returned the item but let the rest of the list run. By the same rule a `money take` that *threw* was followed by what it paid for (from the code; not reproduced). | A failure ends `then`, and returns the item only if nothing had run before it. A failing action that takes something ends any list. |
-| **A window survived a reload** (`reload`) | A window opened before `/xmenu reload` kept running the old file's actions, for as long as the client kept it. | A window whose menu changed or is gone closes at its next click without running anything. |
+| **A hidden button stayed live** (`hacked.js` part `stale`, 0.10.1) | A once-only reward behind a `view` gate, with no `refresh`: four clicks half a second apart gave four rewards. No modified client needed. | The slot's `view` gates are asked again at the click (`MenuView.stillShows`); the same for deposits, drawn-over inventory slots and Bedrock forms. |
+| **A failing action refunded the item and kept the reward** (`broken`, 0.10.1) | `then = [potion (no such effect), give-item]` in an `accept`: three shift-clicks gave three emeralds and cost nothing, since a failure returned the item but let the rest of the list run. By the same rule a `money take` that *threw* was followed by what it paid for (from the code; not reproduced). | A failure ends `then`, and returns the item only if nothing committing had run before it. A failing action that takes something ends any list. |
+| **A window survived a reload** (`reload`, 0.10.1) | A window opened before `/xmenu reload` kept running the old file's actions, for as long as the client kept it. | A window whose menu changed or is gone closes at its next click without running anything. |
+| **An abort after a reward refunded a deposit** (`depositAbort`, 0.11.0) | In an `accept` slot's `then`, a full-inventory `give-item (overflow = ABORT)`, `take-item`, `stop`, or an abort after `delay(give-item)` returned the offered item while keeping the emerald already given (pure vanilla). | `runDeposit` tracks whether a committing/granting action (`commitsDeposit`) has run; any abort or failure after one keeps the item and logs a warning, while aborts before any granting action still refund. |
+| **Offhand/armor bypassed `clear-items` after `item` condition** (`offhandClear`, 0.11.0) | Putting 1 diamond in the offhand passed `item` (`inventory.contents`) while `clear-items` only cleared `storageContents` (0..35): 3 clicks gave 3 emeralds and kept the diamond (infinite vanilla dupe). | `take-item` and filtered `clear-items` scan `inventory.contents` (storage, armor and offhand), and `Filter` + `Conditions.Item` reject menu display items. |
+| **A `chance` sibling disabled `view` recheck on the slot** (`chanceSibling`, 0.11.0) | A priority-0 item with a `chance` gate in the same slot as a priority-1 once-only reward short-circuited `stillPicks` to `true`, letting the once-only button give 3 gold ingots from 3 clicks. | `stillPicksItem` always checks the shown item's own `stillHolds` and checks all higher-priority non-random siblings without re-rolling `chance` siblings. |
+| **Creative client placed marked anvil paper while open** (`inputPrompt`, 0.11.0) | Sending `set_creative_slot` with `xalimenu:anvil_input` paper while an anvil prompt was open put the paper into slot 0 before close. | `Anvils` now blocks `InventoryCreativeEvent` and non-anvil clicks on marked papers and sweeps on next tick. |
+| **Pending `input` prompts survived `/xmenu reload`** (`inputPrompt`, 0.11.0) | Editing a menu to remove a reward and running `/xmenu reload` while a chat/anvil/dialog/form prompt was waiting still ran the old `then` on submit. | `Prompt` snapshots the loaded `Menu` and `Inputs.submit`/`expire` skip stale prompts if the menu changed or was removed (or the player disconnected). |
 
-Also fixed: the startup line left ViaBackwards out, since it enables after XaliMenu.
+Also fixed in 0.10.1: the startup line left ViaBackwards out, since it enables after XaliMenu.
+Also fixed in 0.11.0:
+- **Folia multi-region races**: reproduced 1/25 dual wins across 6 Folia regions on `compare + variable DEC` stock; `cooldown` now defaults to `replace = false` (one-step atomic claim) and `variable` numeric ops accept atomic `min`/`max` bounds (0/25 dual wins with `min = "0"`).
+- **Bedrock / Geyser hardening**: `BedrockHooks.detect` uses a composite Floodgate + Geyser bridge when both are installed (detecting Java-account Bedrock players) and handles null APIs during post-world boot; `BedrockPlanner` keeps `accept` deposit menus as inventories under `touch-form`/`always-form`; `BedrockForms` uses per-player cooldown, per-form one-shot `AtomicBoolean` guards, online checks, and `stillPicksItem` sibling checks; `MenuClicks.needsResyncAfterCancel` and `Anvils` resync Bedrock players after cancelled clicks; `MenuManager`, `MenuListener`, and `Social.Input` defer Bedrock forms by 2 ticks after closing a chest inventory to avoid Geyser `USER_BUSY` drops.
 
 ### What held
 
@@ -61,10 +70,9 @@ Also fixed: the startup line left ViaBackwards out, since it enables after XaliM
 - **Click flood** (UI-Utils *Delay packets*): 300 clicks sent at once gave one reward; 100 offers at once took one item for
   one reward.
 - **Leaving with clicks in flight** (*Disconnect and send packets*): at most one reward, and item plus reward conserved.
-- **Lectern's "Take Book"** (`type = "lectern"`): the button is its own packet, but the server's window for a plugin
-  inventory (`CraftContainer`, Folia 26.2) does not pass it on, so the book stays. Recheck on a server bump.
-- **Creative echo**: a marked stack sent back with the creative-slot packet is refused; the same stack without the mark
-  arrives, which a creative player may do anyway.
+- **Lectern's "Take Book" and other special container types** (`workbench`, `anvil`, `smithing`, `grindstone`, `stonecutter`, `loom`, `cartography`, `enchanting`, `furnace`, `brewing`, `beacon`, `crafter`, `lectern`): tested on Folia 26.2 with `enchant_item` (button clicks), `name_item`, `craft_recipe_request` (recipe book), `set_beacon_effect`, all click modes and closing; no menu display items leaked, crafted or dropped. Recheck on a server bump.
+- **Creative echo**: a marked stack sent back with the creative-slot packet is refused (both `xalimenu:menu_item` and `xalimenu:anvil_input`, including on overlay menus); the same stack without the mark arrives, which a creative player may do anyway.
+- **Cursor on disconnect / menu switch and same-flush click + close**: holding items on the cursor in an `accept` menu while quitting or switching menus returns them with no loss or dupe; shift-offering and closing in the same TCP flush conserves item + reward.
 - **Drops and hand swaps under a drawn-over inventory**: these are not window clicks and the server takes them with the
   menu open. They move the player's real items only.
 - **Old clients**: server state and client view agreed on every version. A control run with XaliMenu's legacy resync
@@ -92,17 +100,13 @@ it is the tool named in a reward-plugin duplication report ([NDailyRewards #174]
 
 ### Still open
 
-- **The menu's `open` gate is not asked again.** Someone who keeps a window (above) keeps its buttons after losing the
-  permission that let them open it. A `require` on the button covers it.
-- **Claims that are two steps.** A `cooldown` condition and a `cooldown` action for a `GLOBAL` cooldown, or a `compare` on a
-  stock variable followed by `variable DEC`, can be passed by two players on different Folia regions at once; `DEC` has no
-  floor. `variable` with `replace = false` is the only one-step claim. From the code; not reproduced (it needs two regions).
-- **Shared variables** are first decided by each server's copy, so one claim can succeed on two servers within `poll-interval`.
-- **`console`, `delay` and commands** run outside the list: a later abort or failure doesn't take them back.
+- **The menu's `open` gate is not asked again** (by design, see `README.md`, since menus can set an opening cooldown). Confirmed live: someone who keeps a window keeps its buttons after losing the opening condition. Put a `require` on sensitive buttons.
+- **Two-step limits without bounds.** A `compare` on a stock variable followed by an unbounded `variable DEC` still has a window across Folia regions (reproduced live: 1/25 dual wins across 6 regions). Use `variable` `DEC` with `min = "0"` (or `cooldown` with default `replace = false`, or `variable SET` with `replace = false`), which enforce the check atomically in one step.
+- **Shared variables** (`network` store) are first decided by each server's copy, so one claim can succeed on two servers within `poll-interval`.
+- **`console`, `delay` and commands** run outside the list: a later abort or failure doesn't take them back (inside an `accept` slot's `then`, any committing action now keeps the offered item on a later abort or failure so it cannot duplicate).
 - **ViaVersion's own warning** (printed at start): the vanilla protocol of 1.20.5 to 1.21.4 is "easily exploitable", and it
   suggests `block-versions` for servers that don't need those.
-- **Not run**: Bedrock through Geyser, high latency, Paper (only Folia), the recipe book, `anvil`, `smithing` and the other
-  result windows as menu types, PacketEvents instead of ProtocolLib.
+- **Not run**: a real Bedrock game client through Geyser (we tested Geyser-Spigot + Floodgate startup, real Cumulus form serialization, and all Bedrock form/picker/overlay/deposit paths live via a probe bridge on Folia), high latency (`tc netem`), Paper (only Folia), PacketEvents instead of ProtocolLib.
 
 ## How far to trust this page
 

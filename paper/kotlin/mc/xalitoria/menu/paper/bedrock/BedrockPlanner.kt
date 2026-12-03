@@ -42,7 +42,7 @@ object BedrockPlanner {
             val filtered = cfg.devices.isNotEmpty() || cfg.inputs.isNotEmpty() || cfg.ui.isNotEmpty()
             val matches = profile.matches(devices = cfg.devices, inputs = cfg.inputs, ui = cfg.ui)
             if (!matches) {
-                return if (filtered) Presentation.Inventory else defaultForm(profile, defaults)
+                return if (filtered) Presentation.Inventory else defaultForm(menu, profile, defaults)
             }
             if (!cfg.menu.isNullOrBlank()) return Presentation.Redirect(cfg.menu!!)
             return when (cfg.mode) {
@@ -54,18 +54,27 @@ object BedrockPlanner {
                     cfg.fields.isNotEmpty() -> Presentation.CustomForm
                     cfg.confirm != null || cfg.cancel != null -> Presentation.ModalForm
                     cfg.buttons.isNotEmpty() -> Presentation.SimpleForm
-                    else -> defaultForm(profile, defaults)
+                    else -> defaultForm(menu, profile, defaults)
                 }
             }
         }
-        return defaultForm(profile, defaults)
+        return defaultForm(menu, profile, defaults)
     }
 
-    private fun defaultForm(profile: ClientProfile, defaults: MainConfig.Bedrock): Presentation = when (defaults.defaultMode) {
-        MainConfig.DefaultBedrockMode.INVENTORY -> Presentation.Inventory
-        MainConfig.DefaultBedrockMode.TOUCH_FORM -> if (profile.prefersForm) Presentation.SimpleForm else Presentation.Inventory
-        MainConfig.DefaultBedrockMode.ALWAYS_FORM -> Presentation.SimpleForm
+    private fun defaultForm(menu: Menu, profile: ClientProfile, defaults: MainConfig.Bedrock): Presentation {
+        // A Bedrock SimpleForm cannot receive cursor or inventory deposits, so deposit menus stay as inventories unless explicitly overridden.
+        if (hasAcceptors(menu)) return Presentation.Inventory
+        return when (defaults.defaultMode) {
+            MainConfig.DefaultBedrockMode.INVENTORY -> Presentation.Inventory
+            MainConfig.DefaultBedrockMode.TOUCH_FORM -> if (profile.prefersForm) Presentation.SimpleForm else Presentation.Inventory
+            MainConfig.DefaultBedrockMode.ALWAYS_FORM -> Presentation.SimpleForm
+        }
     }
+
+    private fun hasAcceptors(menu: Menu): Boolean =
+        menu.items.values.any { it.accept != null } ||
+            menu.pages?.item?.accept != null ||
+            menu.pages?.matrix?.templates?.values?.any { it.accept != null } == true
 
     /** Raw title template to use for [menu] when opened by [profile]. */
     fun titleTemplate(menu: Menu, profile: ClientProfile): String =
@@ -80,7 +89,7 @@ object BedrockPlanner {
     /** Whether [item] should be skipped as a decorative filler when auto-converting a menu into a `SimpleForm`. */
     fun isFiller(item: Item): Boolean {
         if (item.bedrock?.hidden == true) return true
-        if (ClickChoices.hasAny(item)) return false
+        if (item.accept != null || ClickChoices.hasAny(item)) return false
         val name = item.name?.trim().orEmpty()
         return name.isEmpty() && item.lore.isEmpty() && item.bedrock?.text.isNullOrBlank()
     }

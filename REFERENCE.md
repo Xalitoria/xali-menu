@@ -1,6 +1,6 @@
 # Menu file reference
 
-Every key of a menu file, XaliMenu 0.10.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
+Every key of a menu file, XaliMenu 0.11.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
 which comes from the plugin's classes and their comments, so it lists what the plugin reads. Do not edit it by hand: change the comment on
 the key, then run `./gradlew :menu:editor:schema` and the command above.
 
@@ -929,13 +929,15 @@ The console runs `command`.
 
 ### Action `cooldown`
 
-Starts the cooldown `key` for the viewer (or for everybody with `scope` `GLOBAL`), which the `cooldown` condition with the same key holds off until `duration` has passed. Without a `duration` it never ends, which makes a thing that can be done once. The state is the variable `cooldown_<key>`, so it is kept where the variables are.
+Starts the cooldown `key` for the viewer (or for everybody with `scope` `GLOBAL`), which the `cooldown` condition with the same key holds off until `duration` has passed. Without a `duration` it never ends, which makes a thing that can be done once. The state is the variable `cooldown_<key>`, so it is kept where the variables are. With `replace` false (the default), starting an already-running cooldown aborts in one atomic step, preventing two players on different Folia regions from claiming the same `GLOBAL` cooldown at once; set `replace` true to reset or extend an active cooldown.
 
 - `key`: text; required
 
 - `duration`: time, such as `5s`, `500ms` or `1m`
 
 - `scope`: one of `GLOBAL`, `PLAYER`
+
+- `replace`: `true` or `false`; default `false`
 
 ### Action `delay`
 
@@ -1233,7 +1235,7 @@ Shows the viewer a title and a subtitle in the middle of the screen. The times a
 
 ### Action `variable`
 
-Changes a variable. `op` says how: set it to `value`, remove it, or change its number by `value`. It is a global variable, or with `scope` `PLAYER` the personal one of the viewer, or of `player` (a name; may be a placeholder). `expiry` makes a set variable last that long; with `replace` false a variable that already exists is kept. If the variable's store is not ready yet the viewer is told so and nothing changes.
+Changes a variable. `op` says how: set it to `value`, remove it, or change its number by `value`. It is a global variable, or with `scope` `PLAYER` the personal one of the viewer, or of `player` (a name; may be a placeholder). `expiry` makes a set variable last that long; with `replace` false a variable that already exists is kept. For numeric operations (`INC`, `DEC`, `MUL`, `DIV`), optional `min` and `max` bounds are enforced atomically: if the result would leave `[min, max]`, the variable is unchanged and the action list aborts (safe for shared stock on Folia). If the variable's store is not ready yet the viewer is told so and nothing changes.
 
 - `name`: text; required
 
@@ -1248,6 +1250,10 @@ Changes a variable. `op` says how: set it to `value`, remove it, or change its n
 - `expiry`: time, such as `5s`, `500ms` or `1m`
 
 - `replace`: `true` or `false`; default `true`
+
+- `min`: text
+
+- `max`: text
 
 ## Conditions
 
