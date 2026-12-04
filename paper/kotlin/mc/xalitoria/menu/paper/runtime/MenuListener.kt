@@ -8,8 +8,14 @@ import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.block.BlockPlaceEvent
+import org.bukkit.event.enchantment.EnchantItemEvent
+import org.bukkit.event.enchantment.PrepareItemEnchantEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
+import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
+import org.bukkit.event.inventory.CraftItemEvent
+import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryCreativeEvent
@@ -18,10 +24,17 @@ import org.bukkit.event.inventory.PrepareAnvilEvent
 import org.bukkit.event.inventory.PrepareGrindstoneEvent
 import org.bukkit.event.inventory.PrepareItemCraftEvent
 import org.bukkit.event.inventory.PrepareSmithingEvent
+import org.bukkit.event.inventory.SmithItemEvent
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent
 import org.bukkit.event.player.PlayerCommandPreprocessEvent
 import org.bukkit.event.player.PlayerDropItemEvent
+import org.bukkit.event.player.PlayerInteractEntityEvent
+import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
+import org.bukkit.event.player.PlayerTakeLecternBookEvent
+import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -62,16 +75,16 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         }, null)
     }
 
-    private fun isDepositPassThrough(view: MenuView, top: Boolean, click: ClickType): Boolean =
-        !top && !view.drawsInventory && click in OFFERING && view.hasAcceptors()
+    private fun isDepositPassThrough(view: MenuView, top: Boolean, click: ClickType, action: InventoryAction): Boolean =
+        !top && !view.drawsInventory && click in OFFERING && action in MenuClicks.BOTTOM_DEPOSIT_ACTIONS && view.hasAcceptors()
 
     // HIGHEST, so that a plugin that un-cancels a click at a lower priority cannot let a vanilla move happen in a menu.
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onClick(event: InventoryClickEvent) {
         val view = event.inventory.getHolder(false) as? MenuView
         if (view == null) {
-            // Even outside a menu, never allow a leaked menu display stack to be moved.
-            if (MenuClicks.isMenuDisplayItem(event.currentItem) || MenuClicks.isMenuDisplayItem(event.cursor)) {
+            // Even outside a menu, never allow a leaked menu display or anvil-input stack to be moved (including via number key or offhand swap).
+            if (MenuClicks.hasMarkedInClick(event)) {
                 event.isCancelled = true
                 (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
             }
@@ -84,14 +97,23 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val top = event.clickedInventory === event.inventory
         val creative = player.gameMode == GameMode.CREATIVE
         val legacy = Clients.isLegacyInventoryClient(player)
+        val preHashed = Clients.isPreHashedClickClient(player)
         val bedrock = view.profile.isBedrock
         // The rows of the player's own inventory are the menu's too when it draws in them.
         if (!top && event.clickedInventory !== player.inventory) {
-            if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock)) scheduleResync(player, sweep = creative)
+            if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) scheduleResync(player, sweep = creative)
             return
         }
         if (player.uniqueId != view.player.uniqueId) {
             scheduleResync(player, sweep = creative)
+            return
+        }
+        // Dead or disconnected players must never run menu clicks or deposit pass-throughs (prevents death-tick races).
+        if (!player.isOnline || player.isDead) {
+            scheduleResync(player, sweep = true)
+            player.scheduler.run(plugin, {
+                if (player.isOnline && player.openInventory.topInventory === view.inventory) player.closeInventory()
+            }, null)
             return
         }
         // The file may have been read again since the window was opened, or the view is already closing/replaced:
@@ -105,8 +127,8 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         }
         // With a slot that takes the cursor's item, picking an item up and putting it down in the player's own inventory is
         // left alone: it only moves things within it, and it is how an item gets to the cursor. Nothing else is.
-        if (isDepositPassThrough(view, top, event.click)) {
-            if (MenuClicks.isMenuDisplayItem(event.currentItem) || MenuClicks.isMenuDisplayItem(event.cursor)) {
+        if (isDepositPassThrough(view, top, event.click, event.action)) {
+            if (MenuClicks.hasMarkedInClick(event)) {
                 scheduleResync(player, sweep = true)
                 return
             }
@@ -116,7 +138,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             return
         }
 
-        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock)) {
+        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) {
             scheduleResync(player, sweep = creative)
         }
 
@@ -127,15 +149,26 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         if (top) {
             val accept = view.itemAt(event.slot)?.accept
             if (accept != null && !view.drawsInventory && event.click in OFFERING && !player.itemOnCursor.isEmpty) {
+                if (MenuClicks.isMenuDisplayItem(player.itemOnCursor)) {
+                    scheduleResync(player, sweep = true)
+                    return
+                }
                 if (!view.stillShows(event.slot)) return view.draw()
                 plugin.deposits.offer(accept, CursorOffer(player), view.contextAt(event.slot))
                 schedulePocketCursorReturn(player, view)
+                scheduleResync(player, sweep = creative)
                 return
             }
-        } else if (event.click.isShiftClick && !view.drawsInventory && event.slot in 0..35) {
+        } else if (event.click.isShiftClick && !view.drawsInventory && event.slot in 0..35 && view.hasAcceptors()) {
             val offer = SlotOffer(player, event.slot)
+            if (offer.stack() == null) return
             val taker = view.acceptors().firstOrNull { plugin.deposits.fits(it.first.accept!!, offer, it.second) }
-            if (taker != null) plugin.deposits.offer(taker.first.accept!!, offer, taker.second) else view.draw()
+            if (taker != null) {
+                plugin.deposits.offer(taker.first.accept!!, offer, taker.second)
+                scheduleResync(player, sweep = creative)
+            } else {
+                view.draw()
+            }
             return
         }
 
@@ -186,7 +219,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         if (event.isCancelled) return
         val view = event.inventory.getHolder(false) as? MenuView ?: return
         val top = event.clickedInventory === event.inventory
-        if (isDepositPassThrough(view, top, event.click)) return
+        if (isDepositPassThrough(view, top, event.click, event.action)) return
         val player = event.whoClicked as? Player ?: return
         plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in menu '${view.name}' for ${player.name}; resyncing inventory.")
         scheduleResync(player, sweep = true)
@@ -223,9 +256,11 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrag(event: InventoryDragEvent) {
-        if (event.inventory.getHolder(false) !is MenuView) return
+        val inMenu = event.inventory.getHolder(false) is MenuView
+        val marked = MenuClicks.isMenuDisplayItem(event.oldCursor) || MenuClicks.isMenuDisplayItem(event.cursor)
+        if (!inMenu && !marked) return
         event.isCancelled = true
-        (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = it.gameMode == GameMode.CREATIVE) }
+        (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = marked || it.gameMode == GameMode.CREATIVE) }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -251,6 +286,13 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
+    fun onCraft(event: CraftItemEvent) {
+        if (event.inventory.getHolder(false) !is MenuView) return
+        event.isCancelled = true
+        (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareAnvil(event: PrepareAnvilEvent) {
         if (event.inventory.getHolder(false) is MenuView) event.result = null
     }
@@ -261,8 +303,91 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
+    fun onSmith(event: SmithItemEvent) {
+        if (event.inventory.getHolder(false) !is MenuView) return
+        event.isCancelled = true
+        (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareGrindstone(event: PrepareGrindstoneEvent) {
         if (event.inventory.getHolder(false) is MenuView) event.result = null
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareEnchant(event: PrepareItemEnchantEvent) {
+        if (event.inventory.getHolder(false) is MenuView || plugin.menus.view(event.enchanter) != null) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onEnchant(event: EnchantItemEvent) {
+        if (event.inventory.getHolder(false) !is MenuView && plugin.menus.view(event.enchanter) == null) return
+        event.isCancelled = true
+        scheduleResync(event.enchanter, sweep = true)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onTakeLecternBook(event: PlayerTakeLecternBookEvent) {
+        if (plugin.menus.view(event.player) == null) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    /** Stops leaked menu display or anvil-input blocks from being placed in the world (where placing strips PDC). */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onBlockPlace(event: BlockPlaceEvent) {
+        if (!MenuClicks.isMenuDisplayItem(event.itemInHand)) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    /** Stops leaked menu display or anvil-input items from being used (pearls, buckets, spawn eggs, consumables, etc.). */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInteract(event: PlayerInteractEvent) {
+        if (!MenuClicks.isMenuDisplayItem(event.item)) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    /** Stops leaked menu display or anvil-input items from being placed into item frames or handed to entities. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInteractEntity(event: PlayerInteractEntityEvent) {
+        val held = if (event.hand == EquipmentSlot.OFF_HAND) event.player.inventory.itemInOffHand else event.player.inventory.itemInMainHand
+        if (!MenuClicks.isMenuDisplayItem(held)) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onArmorStandManipulate(event: PlayerArmorStandManipulateEvent) {
+        if (!MenuClicks.isMenuDisplayItem(event.playerItem) && !MenuClicks.isMenuDisplayItem(event.armorStandItem)) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    /**
+     * Blocks out-of-band hand swaps while any menu or anvil prompt is open (vanilla clients cannot send world F-swap
+     * inside a container; modified or desynced clients do), and blocks swapping leaked marked items.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onSwapHands(event: PlayerSwapHandItemsEvent) {
+        val marked = MenuClicks.isMenuDisplayItem(event.mainHandItem) || MenuClicks.isMenuDisplayItem(event.offHandItem)
+        val inMenu = plugin.menus.view(event.player) != null || plugin.anvils.hasOpen(event.player)
+        if (!marked && !inMenu) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = marked)
+    }
+
+    /** Strips any marked display/anvil items from death drops and closes open menus/prompts so death-tick clicks cannot run. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onDeath(event: PlayerDeathEvent) {
+        event.drops.removeIf { MenuClicks.isMenuDisplayItem(it) }
+        val player = event.entity
+        MenuClicks.sweepDisplayItems(player)
+        plugin.menus.detachAndClose(player)
+        plugin.inputs.cancel(player)
     }
 
     @EventHandler

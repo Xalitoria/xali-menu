@@ -55,7 +55,8 @@ object MenuCommand {
 
     private fun builder(): LiteralArgumentBuilder<CommandSourceStack> = Commands
         .literal("xalimenu")
-        .executes { ctx -> ctx.source.sender.help(); Command.SINGLE_SUCCESS }
+        .requires { it.sender.hasPermission(Permissions.ADMIN) }
+        .executes { ctx -> ctx.source.sender.help(invokedLabel(ctx)); Command.SINGLE_SUCCESS }
         .then(Commands
             .literal("reload")
             .executes { ctx ->
@@ -291,7 +292,7 @@ object MenuCommand {
         line("items", "${menu.items.size} (${entry.bySlot.size} slots" + (if (entry.inventoryBySlot.isNotEmpty()) ", ${entry.inventoryBySlot.size} inventory slots" else "") + ")")
         menu.matrix?.let { if (it.cells.isNotEmpty() || it.map.isNotEmpty()) line("matrix", "${it.cells.size} rows, ${it.map.size} mapped keys") }
         line("refresh", menu.refresh)
-        menu.pages?.let { line("pages", "${it.catalog::class.simpleName}, ${it.listed().size} slots") }
+        menu.pages?.let { line("pages", "${it.catalog::class.simpleName ?: "custom"}, ${it.listed().size} slots") }
         line("animation", frames?.let { "$it frames" + if (menu.animation!!.loop) ", looping" else "" })
         menu.bedrock?.let { b ->
             val target = b.menu?.let { "redirect -> $it" } ?: b.mode.name
@@ -652,8 +653,11 @@ object MenuCommand {
         .argument("folder", StringArgumentType.greedyString())
         .executes { import(it, StringArgumentType.getString(it, "folder"), overwrite) }
 
-    private fun CommandSender.help() {
-        if (allowed()) this send cmdMsg.help(plugin.filler, "xalimenu")
+    private fun invokedLabel(ctx: CommandContext<CommandSourceStack>): String =
+        ctx.input.trimStart().removePrefix("/").substringBefore(' ').substringAfter(':').ifBlank { "xalimenu" }
+
+    private fun CommandSender.help(label: String = "xalimenu") {
+        if (allowed()) this send cmdMsg.help(plugin.filler, label)
     }
 
     /** Whether this sender may use the subcommands, telling them if not. */

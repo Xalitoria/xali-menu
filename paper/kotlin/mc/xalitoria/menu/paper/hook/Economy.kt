@@ -16,36 +16,55 @@ import java.math.BigDecimal
 class Economy(private val plugin: Plugin) {
     // Neither Vault nor VaultUnlocked is required: without them their classes are not there, and naming one throws.
     private val hasEconomyApi = present("net.milkbowl.vault2.economy.Economy")
+    private val hasLegacyEconomyApi = present("net.milkbowl.vault.economy.Economy")
     private val hasPermissionApi = present("net.milkbowl.vault.permission.Permission")
 
     private val economy: Economy? get() = if (hasEconomyApi) plugin.server.servicesManager.load(Economy::class.java) else null
+    @Suppress("DEPRECATION")
+    private val legacyEconomy: net.milkbowl.vault.economy.Economy?
+        get() = if (hasLegacyEconomyApi) plugin.server.servicesManager.load(net.milkbowl.vault.economy.Economy::class.java) else null
     @Suppress("DEPRECATION") // VaultUnlocked deprecates the Vault permission API but still provides it
     private val permission: Permission? get() = if (hasPermissionApi) plugin.server.servicesManager.load(Permission::class.java) else null
 
     private fun present(className: String) = runCatching { Class.forName(className, false, plugin.javaClass.classLoader) }.isSuccess
 
-    val available: Boolean get() = economy != null
+    val available: Boolean get() = economy != null || legacyEconomy != null
 
     fun has(player: Player, amount: BigDecimal, currency: String?): Boolean {
         if (amount.signum() < 0) return false
-        val economy = economy ?: return false
-        return if (currency == null) economy.has(plugin.name, player.uniqueId, amount)
-        else economy.has(plugin.name, player.uniqueId, player.world.name, currency, amount)
+        economy?.let { eco ->
+            return if (currency == null) eco.has(plugin.name, player.uniqueId, amount)
+            else eco.has(plugin.name, player.uniqueId, player.world.name, currency, amount)
+        }
+        if (currency != null) return false
+        val legacy = legacyEconomy ?: return false
+        val value = amount.toDouble()
+        return value.isFinite() && legacy.has(player, value)
     }
 
     /** Whether the whole of [amount] was taken. */
     fun withdraw(player: Player, amount: BigDecimal, currency: String?): Boolean {
-        if (amount.signum() <= 0) return false
-        val economy = economy ?: return false
-        return if (currency == null) economy.withdraw(plugin.name, player.uniqueId, amount).transactionSuccess()
-        else economy.withdraw(plugin.name, player.uniqueId, player.world.name, currency, amount).transactionSuccess()
+        if (amount.signum() <= 0 || !amount.toDouble().let { it.isFinite() && it > 0.0 }) return false
+        economy?.let { eco ->
+            return if (currency == null) eco.withdraw(plugin.name, player.uniqueId, amount).transactionSuccess()
+            else eco.withdraw(plugin.name, player.uniqueId, player.world.name, currency, amount).transactionSuccess()
+        }
+        if (currency != null) return false
+        val legacy = legacyEconomy ?: return false
+        val value = amount.toDouble()
+        return value.isFinite() && value > 0.0 && legacy.withdrawPlayer(player, value).transactionSuccess()
     }
 
     fun deposit(player: Player, amount: BigDecimal, currency: String?): Boolean {
-        if (amount.signum() <= 0) return false
-        val economy = economy ?: return false
-        return if (currency == null) economy.deposit(plugin.name, player.uniqueId, amount).transactionSuccess()
-        else economy.deposit(plugin.name, player.uniqueId, player.world.name, currency, amount).transactionSuccess()
+        if (amount.signum() <= 0 || !amount.toDouble().let { it.isFinite() && it > 0.0 }) return false
+        economy?.let { eco ->
+            return if (currency == null) eco.deposit(plugin.name, player.uniqueId, amount).transactionSuccess()
+            else eco.deposit(plugin.name, player.uniqueId, player.world.name, currency, amount).transactionSuccess()
+        }
+        if (currency != null) return false
+        val legacy = legacyEconomy ?: return false
+        val value = amount.toDouble()
+        return value.isFinite() && value > 0.0 && legacy.depositPlayer(player, value).transactionSuccess()
     }
 
     /** Whether a permission provider took the change. */

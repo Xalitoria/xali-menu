@@ -68,6 +68,7 @@ interface ScreenBackend {
  * the menu draws can be lost, taken or duplicated, since it only ever exists in a packet. Which library does it is [backend]; with none, nothing is drawn.
  */
 class Screens(private val plugin: XaliMenu) {
+    @Volatile
     private var backend: ScreenBackend? = null
 
     /** Overlays of menus that are opening, until the packet that opens their window says which window it is. */
@@ -128,6 +129,9 @@ class Screens(private val plugin: XaliMenu) {
         plugin.logger.warning("Menu '$menu' draws in the player's inventory, which needs PacketEvents or ProtocolLib: install one of them, or the rows are left as they are.")
     }
 
+    /** Whether [player] currently has a bound or pending inventory overlay. */
+    fun hasOverlay(player: Player): Boolean = bound.containsKey(player.uniqueId) || pending.containsKey(player.uniqueId)
+
     /** The menu of [player] is about to open a window of [top] slots of its own: its overlay is ready for the packet that opens it. */
     fun expect(player: Player, top: Int) {
         bound.remove(player.uniqueId)
@@ -157,10 +161,11 @@ class Screens(private val plugin: XaliMenu) {
 
     /** A window is opened for [id]'s player: it is the one of the pending menu, or some other window, which the overlay no longer applies to. */
     fun opened(id: UUID, windowId: Int) {
-        val own = pending.remove(id)
+        val own = pending[id]
         if (own != null) {
             own.windowId = windowId
             bound[id] = own
+            pending.remove(id, own)
         } else {
             bound[id]?.onOtherWindowOpened(windowId)
         }

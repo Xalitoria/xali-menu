@@ -89,6 +89,7 @@ object Social {
             )
             ctx.close()
             plugin.inputs.ask(asked)
+            var activePrompt = asked
             // The menu closes on the player's next tick, which would close a window opened before it.
             when (channel) {
                 Prompt.Channel.CHAT -> ctx.player.sendMessage(ctx.component(prompt))
@@ -98,12 +99,13 @@ object Social {
                     if (ctx.player.isOnline && plugin.inputs.waiting(asked) && !plugin.bedrockForms.showInput(asked)) {
                         // Fall back to chat if the Bedrock form could not be sent.
                         val fallback = Prompt(ctx, then, onCancel, cancel, match?.let(::Regex), invalid, Prompt.Channel.CHAT, title.ifEmpty { prompt }, initial, submit, maxLength, sourceMenu)
+                        activePrompt = fallback
                         plugin.inputs.ask(fallback)
                         ctx.player.sendMessage(ctx.component(prompt))
                     }
                 }
             }
-            ctx.runLater((timeout.inWholeMilliseconds / 50).coerceAtLeast(1)) { plugin.inputs.expire(asked) }
+            ctx.runLater((timeout.inWholeMilliseconds / 50).coerceAtLeast(1)) { plugin.inputs.expire(activePrompt) }
         }
     }
 

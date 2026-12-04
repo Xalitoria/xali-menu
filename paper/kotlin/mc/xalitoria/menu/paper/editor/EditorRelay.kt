@@ -15,7 +15,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
@@ -51,6 +53,8 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         @Volatile var ws: WebSocket? = null
         val wsSendLock = Any()
         val stopSignal = CountDownLatch(1)
+        val readySignal = CountDownLatch(1)
+        @Volatile var startError: String? = null
 
         /** Request ids answered within [FRESH], mapped to their timestamp, so replays are dropped. */
         val seen: MutableMap<String, Long> = java.util.Collections.synchronizedMap(LinkedHashMap())
@@ -62,7 +66,24 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
     }
 
     private val shares = ConcurrentHashMap<String, Share>()
-    private val workers = Executors.newCachedThreadPool { task -> Thread(task, "XaliMenu-relay").also { it.isDaemon = true } }
+    /** Dedicated session-loop threads (one per active session, capped by [MAX_SHARES]) so long-lived sockets/polls never starve call handling. */
+    private val sessionWorkers = ThreadPoolExecutor(
+        MAX_SHARES,
+        MAX_SHARES,
+        60L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        { task -> Thread(task, "XaliMenu-relay-session").also { it.isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
+    /** Request-handling worker pool for decrypted editor calls, independent of active session loops. */
+    private val callWorkers = ThreadPoolExecutor(
+        8,
+        32,
+        60L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(256),
+        { task -> Thread(task, "XaliMenu-relay-call").also { it.isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
 
     /** The sessions that are running. */
     fun active(): List<Share> = shares.values.filter { it.running }
@@ -120,10 +141,22 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                 ownerUuid = ownerUuid,
             )
             shares[share.id] = share
-            if (created.ws) {
-                workers.execute { runWebSocket(relay, share) }
-            } else {
-                workers.execute { poll(relay, share) }
+            try {
+                if (created.ws) {
+                    sessionWorkers.execute { runWebSocket(relay, share) }
+                    share.readySignal.await(5, TimeUnit.SECONDS)
+                    val failed = share.startError
+                    if (failed != null) {
+                        end(share, tell = false)
+                        return Started.Failed(failed)
+                    }
+                } else {
+                    share.readySignal.countDown()
+                    sessionWorkers.execute { poll(relay, share) }
+                }
+            } catch (e: Exception) {
+                end(share, tell = true)
+                return Started.Failed("could not start relay worker (${e.message ?: e::class.simpleName})")
             }
             val link = shortLink(settings.site, relay, code)
             return Started.Ok(link, share)
@@ -138,9 +171,17 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         return ending.size
     }
 
+    /** Stops all active sessions and shuts down the relay worker pools. */
+    fun close() {
+        stop()
+        sessionWorkers.shutdownNow()
+        callWorkers.shutdownNow()
+    }
+
     private fun end(share: Share, tell: Boolean) {
         share.running = false
         share.stopSignal.countDown()
+        share.readySignal.countDown()
         shares.remove(share.id)
         share.ws?.let { socket ->
             share.ws = null
@@ -166,6 +207,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
 
                 override fun onOpen(webSocket: WebSocket) {
                     failures = 0
+                    share.readySignal.countDown()
                     webSocket.request(1)
                 }
 
@@ -186,7 +228,10 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                         if (!drop && text != "pong") {
                             Wire.read<RelayCall>(text)?.let { call ->
                                 val id = call.id?.takeIf { CALL_ID.matches(it) }
-                                if (id != null) workers.execute { dispatchWsCall(relay, share, id, call, webSocket) }
+                                if (id != null) {
+                                    runCatching { callWorkers.execute { dispatchWsCall(relay, share, id, call, webSocket) } }
+                                        .onFailure { plugin.logger.warning("Dropped relay call $id: worker queue is full (${it.message})") }
+                                }
                             }
                         }
                     }
@@ -212,13 +257,24 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             } catch (e: Exception) {
                 val handshake = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
                 val status = handshake?.response?.statusCode()
-                if (status == 404 || status == 401) break
+                val detail = handshake?.let { "HTTP $status" } ?: generateSequence<Throwable>(e) { it.cause }.last().let { it.message ?: it::class.simpleName.orEmpty() }
+                if (status == 404 || status == 401) {
+                    share.startError = "relay WebSocket refused ($detail)"
+                    share.readySignal.countDown()
+                    break
+                }
                 if (status == 426 || status == 501) {
+                    share.readySignal.countDown()
                     poll(relay, share)
                     return
                 }
-                if (++failures >= 10) {
-                    plugin.logger.warning("The relay session of ${share.owner} ended: WebSocket could not connect (${e.message})")
+                if (++failures == 1) {
+                    plugin.logger.warning("Relay WebSocket connect failed for ${share.owner} ($detail); retrying...")
+                }
+                if (failures >= 10) {
+                    share.startError = "WebSocket could not connect ($detail)"
+                    share.readySignal.countDown()
+                    plugin.logger.warning("The relay session of ${share.owner} ended: WebSocket could not connect ($detail)")
                     break
                 }
                 val delayMs = minOf(10_000L, 1_000L shl (failures - 1).coerceAtMost(3))
@@ -227,6 +283,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             }
 
             share.ws = socket
+            share.readySignal.countDown()
             // Keep the socket alive across NATs; Cloudflare answers "ping" with "pong" without waking the Durable Object.
             while (share.running && now() < share.expires) {
                 if (closed.await(WS_PING_SECONDS, TimeUnit.SECONDS)) break
@@ -243,6 +300,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                 if (share.stopSignal.await(minOf(10_000L, 1_000L * failures), TimeUnit.MILLISECONDS)) break
             }
         }
+        share.readySignal.countDown()
         if (shares[share.id] === share) end(share, tell = share.running)
         share.running = false
     }
@@ -293,7 +351,8 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                             val id = call.id?.takeIf { CALL_ID.matches(it) } ?: continue
                             val data = decodeCallData(call.data) ?: continue
                             val clientIp = trustedRelayIp(relay, trustIp, call.ip)
-                            workers.execute { answer(relay, share, id, data, null, clientIp) }
+                            runCatching { callWorkers.execute { answer(relay, share, id, data, null, clientIp) } }
+                                .onFailure { plugin.logger.warning("Dropped relay poll call $id: worker queue is full (${it.message})") }
                         }
                     }
                     204 -> failures = 0
@@ -330,7 +389,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         }.onFailure { plugin.logger.warning("An answer could not be sent to the relay: ${it.message}") }
     }
 
-    /** The answer for the request in [data], or null when it is to be ignored (oversized, not made with the key, old, or already answered). */
+    /** The answer for the request in [data], or null when it is to be ignored (oversized, not made with the key, or already answered). */
     internal fun handle(share: Share, data: ByteArray, clientIp: String? = null): RelayReply? {
         if (data.size > MAX_RELAY_BODY) return null
         val plain = RelayCrypto.open(share.key, share.id, "q", data) ?: return null
@@ -338,7 +397,12 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         val rid = request.rid?.takeIf { it.length in 1..64 } ?: return null
         val time = request.t ?: return null
         val current = now()
-        if (abs(current - time) > FRESH) return null
+        val skewMs = abs(current - time)
+        if (skewMs > FRESH) {
+            val skewSec = skewMs / 1000
+            plugin.logger.warning("Rejected editor relay request for ${share.owner}: server and browser clocks differ by ${skewSec}s (max ${FRESH / 1000}s).")
+            return failure(rid, 400, "Server and browser clocks differ by ${skewSec}s (max ${FRESH / 1000}s); sync the system clock and retry.")
+        }
         synchronized(share.seen) {
             val iter = share.seen.entries.iterator()
             while (iter.hasNext()) {

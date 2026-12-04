@@ -78,9 +78,14 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         if (!waiting.remove(player.uniqueId, prompt)) return false
         dismiss(prompt)
         // From the event of a window closing, what the actions open can't be opened yet.
-        val runCancel = { if (player.isOnline && isCurrent(prompt)) prompt.ctx.run(prompt.cancelled) }
+        val runCancel = { if (player.isOnline && !player.isDead && isCurrent(prompt)) prompt.ctx.run(prompt.cancelled) }
         if (deferred) player.scheduler.run(plugin, { runCancel() }, null) else runCancel()
         return true
+    }
+
+    /** Drops any active prompt for [player] (for example on death) without running its actions. */
+    fun cancel(player: Player) {
+        waiting.remove(player.uniqueId)?.let { runCatching { dismiss(it) } }
     }
 
     /** Ends every prompt and takes away what they put on the players' screens, for when the plugin goes away. */
@@ -121,7 +126,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         if (verdict.retry || !waiting.remove(player.uniqueId, prompt)) return verdict
         player.scheduler.run(plugin, {
             if (prompt.channel == Prompt.Channel.ANVIL) plugin.anvils.close(player)
-            if (!player.isOnline || !isCurrent(prompt)) return@run
+            if (!player.isOnline || player.isDead || !isCurrent(prompt)) return@run
             if (verdict == Prompt.Verdict.CANCEL) prompt.ctx.run(prompt.cancelled)
             else prompt.ctx.with(mapOf("input" to reply.trim())).run(prompt.then)
         }, null)

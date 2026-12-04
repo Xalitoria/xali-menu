@@ -262,7 +262,7 @@ class XaliMenu : JavaPlugin() {
         // The questions that are open (a dialog, an anvil with its paper) are taken away rather than left to the server's shutdown.
         if (::inputs.isInitialized) inputs.stop()
         if (::screens.isInitialized) screens.stop()
-        if (::relay.isInitialized) relay.stop()
+        if (::relay.isInitialized) relay.close()
         if (::editor.isInitialized) editor.stop()
         expansion?.unregister()
         server.servicesManager.unregisterAll(this)
@@ -277,6 +277,7 @@ class XaliMenu : JavaPlugin() {
         loadMessages()
         applyDebug()
         heads.clear()
+        items.clearWarnings()
         server.onlinePlayers.forEach { player -> player.scheduler.run(this, { heads.remember(player) }, null) }
         startEditor()
         val before = OpenCommands.registered

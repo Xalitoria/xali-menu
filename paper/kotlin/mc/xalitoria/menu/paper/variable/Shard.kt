@@ -52,6 +52,7 @@ internal class Shard(
         private set
 
     private val cache = ConcurrentHashMap<Key, Entry>()
+    private val ownerCounts = ConcurrentHashMap<String, AtomicInteger>()
 
     /** Per variable, the changes queued or running; while there are any, what other servers wrote is not taken over it. */
     private val pending = ConcurrentHashMap<Key, Int>()
@@ -89,7 +90,9 @@ internal class Shard(
         return try {
             val sql = connect()
             val loaded = sql.load()
-            for (row in loaded.rows) cache[row.key] = Entry(row.variable(), row.rev)
+            for (row in loaded.rows) {
+                if (cache.put(row.key, Entry(row.variable(), row.rev)) == null) incOwner(row.key.owner)
+            }
             lastRev = loaded.rev
             backend = sql
             ready = true
@@ -135,6 +138,7 @@ internal class Shard(
             if (live != null && !replace) return@compute old
             if (live == null && !hasCapacityForNew(key)) return@compute old
             written = true
+            if (old == null) incOwner(key.owner)
             Entry(next, old?.rev ?: 0)
         }
         if (written) {
@@ -153,6 +157,7 @@ internal class Shard(
         track(key)
         val old = cache.remove(key)
         if (old != null) {
+            decOwner(key.owner)
             submit(Write.Remove(key))
         } else {
             untrack(key)
@@ -188,6 +193,7 @@ internal class Shard(
                 return@compute old
             }
             wrote = true
+            if (old == null) incOwner(key.owner)
             Entry(Variable(key.name, formatted, live?.expiry), old?.rev ?: 0)
         }
         if (wrote) {
@@ -200,15 +206,29 @@ internal class Shard(
         return ok
     }
 
+    private fun incOwner(owner: String) {
+        if (owner != VariableStore.GLOBAL) ownerCounts.computeIfAbsent(owner) { AtomicInteger() }.incrementAndGet()
+    }
+
+    private fun decOwner(owner: String) {
+        if (owner == VariableStore.GLOBAL) return
+        ownerCounts.computeIfPresent(owner) { _, count ->
+            if (count.decrementAndGet() <= 0) null else count
+        }
+    }
+
     private fun hasCapacityForNew(key: Key): Boolean {
         if (cache.size >= maxTotalEntries) {
             var liveTotal = 0
             for (entry in cache.values) if (!entry.variable.isExpired() && ++liveTotal >= maxTotalEntries) return false
         }
         if (key.owner != VariableStore.GLOBAL && maxEntriesPerOwner > 0) {
-            var owned = 0
-            for (entry in cache.entries) {
-                if (entry.key.owner == key.owner && !entry.value.variable.isExpired() && ++owned >= maxEntriesPerOwner) return false
+            val approx = ownerCounts[key.owner]?.get() ?: 0
+            if (approx >= maxEntriesPerOwner) {
+                var owned = 0
+                for (entry in cache.entries) {
+                    if (entry.key.owner == key.owner && !entry.value.variable.isExpired() && ++owned >= maxEntriesPerOwner) return false
+                }
             }
         }
         return true
@@ -253,7 +273,14 @@ internal class Shard(
 
     /** Drops what has expired from memory, and from the database for good. */
     fun sweep() {
-        cache.entries.removeIf { entry -> entry.value.variable.isExpired().also { if (it) changed.tryEmit(entry.key) } }
+        cache.entries.removeIf { entry ->
+            entry.value.variable.isExpired().also { expired ->
+                if (expired) {
+                    decOwner(entry.key.owner)
+                    changed.tryEmit(entry.key)
+                }
+            }
+        }
         val sql = backend ?: return
         try {
             sql.purge(System.currentTimeMillis(), REMOVALS_KEPT.inWholeMilliseconds)
@@ -333,7 +360,15 @@ internal class Shard(
                 val row = sql.execute(write)
                 if (outage) logger.info("The $name variable store can be written to again.")
                 outage = false
-                finish(write.key) { if (row == null) { if (cache.remove(write.key)?.variable?.isExpired() == false) changed.tryEmit(write.key) } else apply(row) }
+                finish(write.key) {
+                    if (row == null) {
+                        val removed = cache.remove(write.key)
+                        if (removed != null) {
+                            decOwner(write.key.owner)
+                            if (!removed.variable.isExpired()) changed.tryEmit(write.key)
+                        }
+                    } else apply(row)
+                }
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -343,7 +378,7 @@ internal class Shard(
                     finish(write.key) {
                         // What memory holds for it was never saved; the database says what is true.
                         try {
-                            sql.read(write.key)?.let(::apply) ?: cache.remove(write.key)
+                            sql.read(write.key)?.let(::apply) ?: run { if (cache.remove(write.key) != null) decOwner(write.key.owner) }
                         } catch (again: Exception) {
                             logger.fine("Could not read ${write.key} back: ${again.message}")
                         }
@@ -371,6 +406,8 @@ internal class Shard(
         cache.compute(row.key) { _, old ->
             before = old?.variable?.takeUnless { it.isExpired() }
             val next = if (old != null && old.rev > row.rev) old else if (row.isLive(now)) Entry(row.variable(), row.rev) else null
+            if (old == null && next != null) incOwner(row.key.owner)
+            else if (old != null && next == null) decOwner(row.key.owner)
             after = next?.variable?.takeUnless { it.isExpired() }
             next
         }

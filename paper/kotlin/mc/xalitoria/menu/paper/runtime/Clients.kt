@@ -10,8 +10,14 @@ import org.bukkit.entity.Player
  * can only join through ViaVersion, and Bedrock clients join through Floodgate or Geyser.
  */
 object Clients {
+    /** The oldest Minecraft protocol supported through ViaVersion/ViaBackwards (Minecraft 1.13). */
+    const val MIN_SUPPORTED_PROTOCOL = 393
+
     /** The protocol version of Minecraft 1.17, the first whose click packets carry changed slots and a state id. */
     const val LEGACY_CLICK_PROTOCOL = 755
+
+    /** The protocol version of Minecraft 1.21.5, the first whose click packets send component hashes instead of full item stacks. */
+    const val HASHED_CLICK_PROTOCOL = 770
 
     /** The protocol version of Minecraft 1.21.6, the first with dialogs. */
     const val DIALOGS = 771
@@ -28,10 +34,21 @@ object Clients {
     /** Whether [player] is connected from Minecraft: Bedrock Edition. */
     fun isBedrock(player: Player): Boolean = profileOf(player).isBedrock
 
-    /** Whether [player]'s client speaks a pre-1.17 protocol (< 755, such as 1.8.9–1.16.5 through ViaVersion/ViaBackwards/ViaRewind). */
+    /** Whether [player]'s client speaks a pre-1.17 protocol (< 755, such as 1.13–1.16.5 through ViaVersion/ViaBackwards). */
     fun isLegacyInventoryClient(player: Player): Boolean {
         val protocol = versionOf(player) ?: return false
         return protocol < LEGACY_CLICK_PROTOCOL
+    }
+
+    /**
+     * Whether [player]'s client speaks a pre-1.21.5 protocol (< 770, covering 1.13–1.21.4 through ViaVersion/ViaBackwards).
+     * Clients in this band either lack changed-slots click packets (< 1.17) or send full stacks translated to 26.x
+     * `HashedStack`s (1.17–1.21.4), where component translation differences on styled menu items can leave client-side ghosts
+     * unless a debounced next-tick resync is sent after cancelled clicks.
+     */
+    fun isPreHashedClickClient(player: Player): Boolean {
+        val protocol = versionOf(player) ?: return false
+        return protocol < HASHED_CLICK_PROTOCOL
     }
 
     /** Whether [player]'s client can show a Java 1.21.6+ dialog. Bedrock clients do not support Java dialogs. */

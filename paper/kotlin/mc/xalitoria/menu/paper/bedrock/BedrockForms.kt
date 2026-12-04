@@ -217,7 +217,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onSelect = { index ->
                 if (!answered.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (!player.isOnline || sessions[player.uniqueId] !== session) return@run
+                    if (!player.isOnline || player.isDead || sessions[player.uniqueId] !== session) return@run
                     if (!canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
                     val entry = entries.getOrNull(index) ?: return@run
                     when (entry) {
@@ -315,7 +315,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 if (!answered.compareAndSet(false, true)) return@sendModal
                 player.scheduler.run(plugin, {
                     if (!sessions.remove(player.uniqueId, session)) return@run
-                    if (!player.isOnline || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
                     val choice = if (first) confirm else cancel
                     if (choice != null && choice.require.passes(ctx, run = true)) {
                         plugin.actions.run(choice.actions, ctx)
@@ -385,7 +385,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 if (!answered.compareAndSet(false, true)) return@sendCustom
                 player.scheduler.run(plugin, {
                     if (!sessions.remove(player.uniqueId, session)) return@run
-                    if (!player.isOnline || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
                     if (!canSubmitCustom(menu, ctx)) {
                         menu.open?.let { plugin.actions.run(it.deny, ctx) }
                         return@run
@@ -430,7 +430,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onSelect = { index ->
                 if (!handled.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (!player.isOnline || !canClick(player)) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player)) return@run
                     val chosen = choices.getOrNull(index) ?: return@run
                     // The menu must still be loaded as it was when the picker was sent, and the slot must still show this item.
                     if (from == null || ctx.menu?.let { plugin.menus.menu(it) }?.menu != from) return@run
@@ -450,14 +450,15 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
      * Shows a native Bedrock `CustomForm` for an `input` action [prompt], with optional validation [error] above the
      * text field and [initial] pre-filled.
      */
-    fun showInput(prompt: Prompt, error: String? = null, initial: String = prompt.initial): Boolean {
+    fun showInput(prompt: Prompt, error: String? = null, initial: String = prompt.initial, parseInitial: Boolean = true): Boolean {
         val bridge = bridge ?: return false
         val ctx = prompt.ctx
         val player = ctx.player
         val stripPua = plugin.config.data.bedrock.stripPrivateUseTitle
+        val initialValue = (if (parseInitial) ctx.parse(initial) else initial).take(prompt.maxLength)
         val fields = buildList {
             if (!error.isNullOrBlank()) add(CustomFieldSpec.Label("§c${ctx.bedrockText(error, stripPua)}"))
-            add(CustomFieldSpec.Input(ctx.bedrockText(prompt.title, stripPua), "", ctx.parse(initial).take(prompt.maxLength)))
+            add(CustomFieldSpec.Input(ctx.bedrockText(prompt.title, stripPua), "", initialValue))
         }
         val answered = AtomicBoolean(false)
         return bridge.sendCustom(
@@ -471,7 +472,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                     player.scheduler.run(plugin, {
                         if (player.isOnline && plugin.inputs.waiting(prompt)) {
                             val reason = prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: plugin.messageConfig.data.input.notAccepted
-                            showInput(prompt, reason, reply)
+                            showInput(prompt, reason, reply, parseInitial = false)
                         }
                     }, null)
                 }

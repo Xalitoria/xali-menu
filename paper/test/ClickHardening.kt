@@ -10,6 +10,7 @@ import net.xalitoria.menu.model.Clicks
 import net.xalitoria.menu.model.Handler
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
+import org.bukkit.event.inventory.InventoryAction
 import java.lang.reflect.Proxy
 import java.math.BigDecimal
 import kotlin.test.AfterTest
@@ -87,6 +88,10 @@ class ClickHardening {
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = true, legacyClient = false))
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.MIDDLE, creative = true, legacyClient = false))
 
+        // Pre-1.21.5 ViaBackwards clients (1.13..1.21.4) also resync on every cancelled click to avoid HashedStack/component ghosts.
+        assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = false, legacyClient = false, preHashedClient = true))
+        assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.SHIFT_LEFT, creative = false, legacyClient = false, preHashedClient = true))
+
         // Modern survival clients skip redundant resyncs on plain left/right/shift clicks, but resync on swaps, drops and double-clicks.
         assertFalse(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = false, legacyClient = false))
         assertFalse(MenuClicks.needsResyncAfterCancel(ClickType.RIGHT, creative = false, legacyClient = false))
@@ -97,22 +102,62 @@ class ClickHardening {
     }
 
     @Test
-    fun legacyInventoryClientDetectsPre117Protocols() {
+    fun legacyAndPreHashedClientDetectionCovers113Through263Bands() {
         val player = proxyPlayer()
-        Clients.versionOf = { 47 } // 1.8.9
+        Clients.versionOf = { 393 } // 1.13 (oldest supported ViaBackwards version)
         assertTrue(Clients.isLegacyInventoryClient(player))
+        assertTrue(Clients.isPreHashedClickClient(player))
         Clients.versionOf = { 754 } // 1.16.5
         assertTrue(Clients.isLegacyInventoryClient(player))
+        assertTrue(Clients.isPreHashedClickClient(player))
         Clients.versionOf = { 755 } // 1.17
         assertFalse(Clients.isLegacyInventoryClient(player))
-        Clients.versionOf = { 775 } // 26.x
+        assertTrue(Clients.isPreHashedClickClient(player))
+        Clients.versionOf = { 769 } // 1.21.4 (last full-stack click protocol)
         assertFalse(Clients.isLegacyInventoryClient(player))
+        assertTrue(Clients.isPreHashedClickClient(player))
+        Clients.versionOf = { 770 } // 1.21.5 (first HashedStack click protocol)
+        assertFalse(Clients.isLegacyInventoryClient(player))
+        assertFalse(Clients.isPreHashedClickClient(player))
+        Clients.versionOf = { 777 } // 26.3
+        assertFalse(Clients.isLegacyInventoryClient(player))
+        assertFalse(Clients.isPreHashedClickClient(player))
         Clients.versionOf = { null } // native / no ViaVersion
         assertFalse(Clients.isLegacyInventoryClient(player))
+        assertFalse(Clients.isPreHashedClickClient(player))
     }
 
     @Test
-    fun positiveNumericParsersAndActionsRejectNegativeZeroAndNonFiniteAmounts() {
+    fun bottomDepositActionsAllowOnlyLocalInventoryMovesAndBlockCrossInventoryActions() {
+        for (allowed in listOf(
+            InventoryAction.PICKUP_ALL,
+            InventoryAction.PICKUP_HALF,
+            InventoryAction.PLACE_ALL,
+            InventoryAction.PLACE_ONE,
+            InventoryAction.SWAP_WITH_CURSOR,
+            InventoryAction.PICKUP_FROM_BUNDLE,
+            InventoryAction.PLACE_ALL_INTO_BUNDLE,
+            InventoryAction.NOTHING,
+        )) {
+            assertTrue(allowed in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$allowed should be allowed in bottom deposit area")
+        }
+        for (blocked in listOf(
+            InventoryAction.MOVE_TO_OTHER_INVENTORY,
+            InventoryAction.COLLECT_TO_CURSOR,
+            InventoryAction.HOTBAR_SWAP,
+            InventoryAction.CLONE_STACK,
+            InventoryAction.DROP_ALL_CURSOR,
+            InventoryAction.DROP_ONE_CURSOR,
+            InventoryAction.DROP_ALL_SLOT,
+            InventoryAction.DROP_ONE_SLOT,
+            InventoryAction.UNKNOWN,
+        )) {
+            assertFalse(blocked in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$blocked must never pass through in deposit menus")
+        }
+    }
+
+    @Test
+    fun positiveNumericParsersAndActionsRejectNegativeZeroScientificAndNonFiniteAmounts() {
         assertEquals(10, MenuClicks.positiveInt(" 10 "))
         assertNull(MenuClicks.positiveInt("0"))
         assertNull(MenuClicks.positiveInt("-50"))
@@ -121,7 +166,15 @@ class ClickHardening {
         assertEquals(BigDecimal("12.50"), MenuClicks.positiveDecimal("12.50"))
         assertNull(MenuClicks.positiveDecimal("0"))
         assertNull(MenuClicks.positiveDecimal("-100"))
+        assertNull(MenuClicks.positiveDecimal("1e-500"))
+        assertNull(MenuClicks.positiveDecimal("1e9999999"))
+        assertNull(MenuClicks.positiveDecimal("0.000000000000000000000000000000000000000000001"))
         assertNull(MenuClicks.positiveDecimal("not-a-number"))
+
+        assertEquals(BigDecimal("0"), MenuClicks.nonNegativeDecimal("0"))
+        assertEquals(BigDecimal("25.5"), MenuClicks.nonNegativeDecimal("25.5"))
+        assertNull(MenuClicks.nonNegativeDecimal("-1"))
+        assertNull(MenuClicks.nonNegativeDecimal("1e500"))
 
         assertEquals(0.0, MenuClicks.nonNegativeDouble("0"))
         assertEquals(5.5, MenuClicks.nonNegativeDouble("5.5"))

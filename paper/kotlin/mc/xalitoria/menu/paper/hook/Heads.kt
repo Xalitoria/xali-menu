@@ -94,8 +94,24 @@ class Heads internal constructor(
         val entry = Cached.Found(profile)
         val keys = listOf(player.name.lowercase(), player.uniqueId.toString().lowercase())
         for (key in keys) {
+            pruneProfilesIfFull(key)
             profiles[key] = entry
             pending.remove(key)?.let { notifyWaiters(player.name, it.drain()) }
+        }
+    }
+
+    private fun pruneProfilesIfFull(incomingKey: String) {
+        if (profiles.size < MAX_PROFILES || profiles.containsKey(incomingKey)) return
+        val current = now()
+        profiles.entries.removeIf { entry -> entry.value is Cached.Missing && current - (entry.value as Cached.Missing).since >= MISSING_FOR_MS }
+        if (profiles.size >= MAX_PROFILES) {
+            var toDrop = profiles.size - MAX_PROFILES + (MAX_PROFILES / 8)
+            val iter = profiles.entries.iterator()
+            while (iter.hasNext() && toDrop > 0) {
+                iter.next()
+                iter.remove()
+                toDrop--
+            }
         }
     }
 
@@ -168,11 +184,15 @@ class Heads internal constructor(
         }
     }
 
-    private fun texture(base64: String): PlayerProfile = (profiles.computeIfAbsent("texture:$base64") {
-        Cached.Found(plugin.server.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "").apply {
-            setProperty(ProfileProperty("textures", base64))
-        })
-    } as Cached.Found).profile
+    private fun texture(base64: String): PlayerProfile {
+        val key = "texture:$base64"
+        pruneProfilesIfFull(key)
+        return (profiles.computeIfAbsent(key) {
+            Cached.Found(plugin.server.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "").apply {
+                setProperty(ProfileProperty("textures", base64))
+            })
+        } as Cached.Found).profile
+    }
 
     internal fun named(name: String, loaded: () -> Unit): PlayerProfile? {
         if (name.isEmpty()) return null
@@ -250,6 +270,7 @@ class Heads internal constructor(
 
     /** Stores [candidate] at [key] only if [generation] still matches [startedGen] and [profiles]`[key]` is still [startedEntry]. */
     private fun publish(key: String, startedEntry: Cached?, startedGen: Long, candidate: Cached): Cached {
+        pruneProfilesIfFull(key)
         var result: Cached = candidate
         profiles.compute(key) { _, current ->
             if (generation.get() != startedGen || current !== startedEntry) {
@@ -372,6 +393,7 @@ class Heads internal constructor(
     companion object {
         internal const val MISSING_FOR_MS = 5 * 60_000L
         internal const val MOJANG_BACKOFF_MS = 60_000L
+        private const val MAX_PROFILES = 2048
         private val VALID_NAME = Regex("[A-Za-z0-9_.]{1,16}")
         private val COMPACT_UUID = Regex("[0-9a-fA-F]{32}")
         private val UUID_DASHES = Regex("(.{8})(.{4})(.{4})(.{4})(.{12})")

@@ -1,5 +1,5 @@
 {
-  "version": "0.11.0",
+  "version": "0.12.0",
   "root": "Menu",
   "types": {
     "Accept": {
@@ -232,7 +232,7 @@
       ]
     },
     "Action:clear-items": {
-      "doc": "Takes every item that matches from the viewer: with nothing to match on, the whole inventory.",
+      "doc": "Takes every item that matches from the viewer (including any item held on the cursor): with nothing to match on, the whole inventory.",
       "fields": [
         {
           "key": "material",

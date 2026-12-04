@@ -61,6 +61,9 @@ class MenuView(
     /** The [pageValues] the last [draw] drew with. */
     private var lastDrawn: Map<String, String> = emptyMap()
 
+    /** Precomputed page layout from [openTitle], consumed by the first [draw] so catalogs aren't evaluated twice on open. */
+    private var initialPlaced: Map<Int, Placed>? = null
+
     /** Set when the catalog of a paged menu failed, so the log gets it once and not on every refresh. */
     private var catalogFailed = false
 
@@ -107,7 +110,7 @@ class MenuView(
      * the title can already show it.
      */
     fun openTitle(): Component {
-        menu.pages?.let { layout(it) }
+        initialPlaced = menu.pages?.let { layout(it) }
         val comp = ctx.component(titleTemplate)
         if (!profile.isBedrock) fontTitle = comp.takeIf { it.hasFont() }
         shownTitle = renderTitle()
@@ -213,7 +216,9 @@ class MenuView(
         var rebuild = force
         var placed: Map<Int, Placed> = emptyMap()
         menu.pages?.let { pages ->
-            placed = layout(pages)
+            val precomputed = initialPlaced
+            initialPlaced = null
+            placed = precomputed ?: layout(pages)
             // The page, its count and the total are in the text of any item.
             if (pageValues != lastDrawn) {
                 rebuild = true
@@ -343,23 +348,24 @@ class MenuView(
         player.scheduler.run(plugin, { if (plugin.menus.view(player) === this) draw() }, null)
     }
 
-    /** Has [slot] built again at the next [draw], from the player's thread. */
+    /** Has [slot] rebuilt in place on the player's thread (e.g. once an async head skin arrives). */
     private fun invalidate(slot: Int) {
         player.scheduler.run(plugin, {
-            if (plugin.menus.view(player) === this) {
-                shown[slot] = null
-                draw()
-            }
+            if (plugin.menus.view(player) !== this) return@run
+            val item = shown.getOrNull(slot) ?: return@run
+            val slotCtx = contexts.getOrNull(slot) ?: ctx
+            inventory.setItem(slot, MenuClicks.markDisplayItem(plugin.items.build(item, slotCtx) { invalidate(slot) }))
         }, null)
     }
 
-    /** Has [slot] of the player's inventory built again at the next [draw], from the player's thread. */
+    /** Has [slot] of the player's inventory rebuilt in place on the player's thread. */
     private fun invalidateInventory(slot: Int) {
         player.scheduler.run(plugin, {
-            if (plugin.menus.view(player) === this) {
-                shownInventory[slot] = null
-                draw()
-            }
+            if (plugin.menus.view(player) !== this) return@run
+            if (!drawsInventory || !plugin.screens.available) return@run
+            val item = shownInventory.getOrNull(slot) ?: return@run
+            stacksInventory[slot] = MenuClicks.markDisplayItem(plugin.items.build(item, ctx) { invalidateInventory(slot) })
+            plugin.screens.show(player, stacksInventory.toMap())
         }, null)
     }
 
@@ -393,9 +399,11 @@ class MenuView(
         // A gate that fails only skips the frame; it is asked on every loop, so it runs no actions.
         if (frame.require.passes(ctx, run = false)) {
             plugin.actions.run(frame.onStart, ctx)
+            if (plugin.menus.view(player) !== this) return
             overlay = (if (frame.clear) emptyMap() else overlay) + slotted(frame.items)
             draw()
             plugin.actions.run(frame.onEnd, ctx)
+            if (plugin.menus.view(player) !== this) return
         }
         when (cursor.advance()) {
             FrameCursor.Step.ENDED -> {

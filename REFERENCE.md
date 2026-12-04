@@ -1,6 +1,6 @@
 # Menu file reference
 
-Every key of a menu file, XaliMenu 0.11.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
+Every key of a menu file, XaliMenu 0.12.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
 which comes from the plugin's classes and their comments, so it lists what the plugin reads. Do not edit it by hand: change the comment on
 the key, then run `./gradlew :menu:editor:schema` and the command above.
 
@@ -901,7 +901,7 @@ The viewer says `text` in chat.
 
 ### Action `clear-items`
 
-Takes every item that matches from the viewer: with nothing to match on, the whole inventory.
+Takes every item that matches from the viewer (including any item held on the cursor): with nothing to match on, the whole inventory.
 
 - `material`: text
 

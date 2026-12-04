@@ -178,11 +178,11 @@ export class App {
     this.build()
   }
 
-  /** Reads the address and loads what it points at, then clears secret session credentials from the URL bar. */
+  /** Reads the address and loads what it points at, then clears secret session credentials from the URL bar once connected. */
   async start() {
     const hash = fromHash(location.hash)
     await this.loadHash(hash)
-    if ((hash.code || hash.token) && typeof history?.replaceState === 'function') {
+    if ((hash.code || hash.token) && this.serverInfo && !this.serverOffline && typeof history?.replaceState === 'function') {
       history.replaceState(null, '', location.pathname + location.search)
     }
     this.build()
@@ -203,6 +203,7 @@ export class App {
         this.peerKey = ''
         this.serverOffline = false
         this.offlineMessage = ''
+        this.setStatus('Connecting to server…')
         this.server = hash.code
           ? RelayServer.fromCode(hash.relay || defaultRelay(), hash.code, '')
           : new Server(hash.server, hash.token)
@@ -507,6 +508,7 @@ export class App {
     const hashIndex = raw.indexOf('#')
     const fragment = hashIndex >= 0 ? raw.slice(hashIndex) : raw
     const parsed = fromHash(fragment)
+    if (parsed.code && !parsed.relay && /^https?:\/\//i.test(raw)) parsed.relay = defaultRelay(raw)
     if (!parsed.code && !(parsed.server && parsed.token)) {
       this.setStatus('That does not look like a /xmenu edit or /xmenu share link/code.', true)
       return
@@ -983,6 +985,7 @@ export class App {
     const hashIndex = raw.indexOf('#')
     const fragment = hashIndex >= 0 ? raw.slice(hashIndex) : raw
     const parsed = fromHash(fragment)
+    if (parsed.code && !parsed.relay && /^https?:\/\//i.test(raw)) parsed.relay = defaultRelay(raw)
     if (!parsed.code && !parsed.data && !parsed.server && !parsed.relay) {
       this.setStatus('That does not look like a XaliMenu editor link or 12-character code.', true)
       return

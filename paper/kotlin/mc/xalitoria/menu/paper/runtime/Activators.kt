@@ -62,13 +62,21 @@ fun Activator.HeldItem.matches(material: String, name: String?, model: Int?, lef
     return this.sneaking.accepts(sneaking)
 }
 
+private val chatRegexCache = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Regex>>()
+
 /** Whether what the player said matches; [message] is plain text. */
 fun Activator.Chat.matches(message: String): Boolean = when (match) {
     TextMatch.EQUALS -> message == text
     TextMatch.EQUALS_IGNORE_CASE -> message.equals(text, ignoreCase = true)
     TextMatch.CONTAINS -> message.contains(text, ignoreCase = true)
     TextMatch.STARTS_WITH -> message.startsWith(text, ignoreCase = true)
-    TextMatch.REGEX -> Regex(text).matches(message)
+    TextMatch.REGEX -> {
+        if (chatRegexCache.size > 512) chatRegexCache.clear()
+        val compiled = chatRegexCache.computeIfAbsent(text) { pattern ->
+            java.util.Optional.ofNullable(runCatching { Regex(pattern) }.getOrNull())
+        }
+        compiled.map { it.matches(message) }.orElse(false)
+    }
 }
 
 fun Activator.SwapHands.matches(sneaking: Boolean): Boolean = this.sneaking.accepts(sneaking)

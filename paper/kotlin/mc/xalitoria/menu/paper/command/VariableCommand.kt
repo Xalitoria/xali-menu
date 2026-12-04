@@ -40,21 +40,23 @@ object VariableCommand {
 
     private fun global(): LiteralArgumentBuilder<CommandSourceStack> = Commands
         .literal("xvar")
+        .requires { it.sender.hasPermission(Permissions.ADMIN) }
         .executes { ctx -> help(ctx.source.sender) }
-        .also { root -> operations { _ -> Scope.Global }.forEach(root::then) }
+        .also { root -> operations { _, _ -> Scope.Global }.forEach(root::then) }
 
     private fun personal(): LiteralArgumentBuilder<CommandSourceStack> = Commands
         .literal("xvarp")
+        .requires { it.sender.hasPermission(Permissions.ADMIN) }
         .executes { ctx -> help(ctx.source.sender) }
         .then(Commands
             .argument("player", StringArgumentType.word())
             .suggests { ctx, builder -> builder.suggestMatching(plugin.server.visiblePlayerNames(ctx.source.sender)) }
             .executes { ctx -> help(ctx.source.sender) }
             .also { node ->
-                operations { ctx ->
+                operations { ctx, notify ->
                     val name = StringArgumentType.getString(ctx, "player")
                     val id = plugin.server.getPlayerExact(name)?.uniqueId ?: plugin.server.getOfflinePlayerIfCached(name)?.uniqueId
-                    if (id == null) ctx.source.sender fail msg.unknownPlayer(plugin.filler, name)
+                    if (id == null && notify) ctx.source.sender fail msg.unknownPlayer(plugin.filler, name)
                     id?.let { Scope.Player(it) }
                 }.forEach(node::then)
             }
@@ -66,9 +68,9 @@ object VariableCommand {
     }
 
     /** The subcommands, which act on what [scope] says (null if it has already told the sender why there is none). */
-    private fun operations(scope: (CommandContext<CommandSourceStack>) -> Scope?): List<ArgumentBuilder<CommandSourceStack, *>> {
+    private fun operations(scope: (CommandContext<CommandSourceStack>, Boolean) -> Scope?): List<ArgumentBuilder<CommandSourceStack, *>> {
         fun name() = Commands.argument("name", StringArgumentType.word())
-        fun names(ctx: CommandContext<CommandSourceStack>) = scope(ctx)?.let(variables::names).orEmpty()
+        fun names(ctx: CommandContext<CommandSourceStack>) = scope(ctx, false)?.let(variables::names).orEmpty()
 
         /** Runs [action] on the variable [label] if the sender may, there is a scope, and the variable's store is ready. */
         fun run(ctx: CommandContext<CommandSourceStack>, label: String, action: (CommandSender, Scope) -> Unit): Int {
@@ -77,7 +79,7 @@ object VariableCommand {
                 sender fail noPermission
                 return Command.SINGLE_SUCCESS
             }
-            val owner = scope(ctx) ?: return Command.SINGLE_SUCCESS
+            val owner = scope(ctx, true) ?: return Command.SINGLE_SUCCESS
             if (!variables.isAvailable(label)) sender fail msg.unavailable(plugin.filler, label) else action(sender, owner)
             return Command.SINGLE_SUCCESS
         }
@@ -87,11 +89,16 @@ object VariableCommand {
                 .suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }
                 .then(Commands.argument("amount", StringArgumentType.word()).executes { ctx ->
                     val label = StringArgumentType.getString(ctx, "name")
-                    val amount = Variable.parseNumber(StringArgumentType.getString(ctx, "amount"))
+                    val rawAmount = StringArgumentType.getString(ctx, "amount")
+                    val amount = Variable.parseNumber(rawAmount)
                     run(ctx, label) { sender, owner ->
-                        if (amount != null && variables.change(owner, label) { change(it, amount) }) {
+                        if (amount == null) {
+                            sender fail msg.notANumber(plugin.filler, rawAmount)
+                        } else if (variables.change(owner, label) { change(it, amount) }) {
                             sender pass msg.changed(plugin.filler, label, variables[owner, label]?.value.orEmpty())
-                        } else sender fail msg.notANumber(plugin.filler, label)
+                        } else {
+                            sender fail msg.notANumber(plugin.filler, label)
+                        }
                     }
                 })
         )
@@ -149,7 +156,7 @@ object VariableCommand {
             numeric("inc") { a, b -> a + b },
             numeric("dec") { a, b -> a - b },
             numeric("mul") { a, b -> (a * b).setScale(8, RoundingMode.HALF_UP) },
-            numeric("div") { a, b -> if (b.signum() == 0) a else a.divide(b, 8, RoundingMode.HALF_UP) },
+            numeric("div") { a, b -> if (b.signum() == 0) throw ArithmeticException("division by zero") else a.divide(b, 8, RoundingMode.HALF_UP) },
         )
     }
 }

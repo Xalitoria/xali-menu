@@ -80,6 +80,17 @@ class MenuManager(private val plugin: XaliMenu) {
     @Volatile
     private var labelsOf: Map<String, Labels> = emptyMap()
 
+    @Volatile
+    private var labelsMap: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var registeredMap: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var interceptedMap: Map<String, String> = emptyMap()
+
+    private val reloadLock = Any()
+
     /** Why the menu files that could not be read were left out, by menu name, as of the last load. */
     @Volatile
     var failures: Map<String, String> = emptyMap()
@@ -160,7 +171,7 @@ class MenuManager(private val plugin: XaliMenu) {
      * Reads only the commands of every menu file. Commands must be registered when the server starts, before the
      * plugins that add actions and conditions have all enabled, which a full read needs.
      */
-    fun scan() {
+    fun scan() = synchronized(reloadLock) {
         val found = mutableMapOf<String, Labels>()
         val all = sources.all()
         sourceOf = all.associateBy { it.id }
@@ -177,10 +188,26 @@ class MenuManager(private val plugin: XaliMenu) {
         }
         sources.problems.forEach { plugin.logger warn it.verbatim() }
         labelsOf = found
+        val allLabels = LinkedHashMap<String, String>()
+        val reg = LinkedHashMap<String, String>()
+        val intercept = LinkedHashMap<String, String>()
+        for (entry in found) {
+            for (cmd in entry.value.commands) {
+                allLabels[cmd.lowercase()] = entry.key
+            }
+        }
+        for (entry in allLabels) {
+            val info = found[entry.value]
+            if (info != null && info.register && ' ' !in entry.key) reg[entry.key] = entry.value
+            else intercept[entry.key] = entry.value
+        }
+        labelsMap = allLabels
+        registeredMap = reg
+        interceptedMap = intercept
     }
 
     /** Reads every .conf file of the menus folder again. A file that cannot be read is reported and left out; the rest still load. */
-    fun load(): Int {
+    fun load(): Int = synchronized(reloadLock) {
         scan()
         val format = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
         val found = mutableMapOf<String, LoadedMenu>()
@@ -201,7 +228,7 @@ class MenuManager(private val plugin: XaliMenu) {
         activators = ActivatorIndex(found.mapValues { it.value.menu.openWith }, ::filterOf)
         isLoaded = true
         found.values.forEach(::check)
-        return found.size
+        found.size
     }
 
     /** What reading the file of one menu again came to. */
@@ -218,16 +245,16 @@ class MenuManager(private val plugin: XaliMenu) {
      * Reads the file of the menu [name] again and puts it in place of the one loaded, leaving the other menus alone. A file
      * that cannot be read leaves the menu as it was. Commands are registered at startup, so a changed `commands` needs a restart.
      */
-    fun reload(name: String): Reread {
+    fun reload(name: String): Reread = synchronized(reloadLock) {
         val all = sources.all()
-        val source = MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } } ?: return Reread.NoFile
+        val source = MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } } ?: return@synchronized Reread.NoFile
         val key = source.id
         val entry = try {
             val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).readChecked(source.file)
             LoadedMenu(key, read.menu, showsVariables(source.file), read.warnings.map { it.toString() })
         } catch (e: Exception) {
             failures += key to (e.message ?: e::class.simpleName.orEmpty())
-            return Reread.Failed(e.message ?: e::class.simpleName.orEmpty())
+            return@synchronized Reread.Failed(e.message ?: e::class.simpleName.orEmpty())
         }
         clearTextCache()
         failures -= key
@@ -235,7 +262,7 @@ class MenuManager(private val plugin: XaliMenu) {
         loaded = menus
         activators = ActivatorIndex(menus.mapValues { it.value.menu.openWith }, ::filterOf)
         scan()
-        return Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn "Menu '$key': $it" } })
+        Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn "Menu '$key': $it" } })
     }
 
     /** Notes in the console what is wrong with [entry], which would otherwise only show when a player opens it. */
@@ -437,7 +464,12 @@ class MenuManager(private val plugin: XaliMenu) {
             is Activator.Npc -> if (!Bukkit.getPluginManager().isPluginEnabled("FancyNpcs")) add("an npc activator needs FancyNpcs, which isn't installed")
             is Activator.RegionEnter, is Activator.RegionLeave ->
                 if (!Bukkit.getPluginManager().isPluginEnabled("WorldGuard")) add("a region activator needs WorldGuard, which isn't installed")
-            is Activator.Chat -> if (activator.text.isEmpty()) add("a chat activator with empty text")
+            is Activator.Chat -> {
+                if (activator.text.isEmpty()) add("a chat activator with empty text")
+                else if (activator.match == net.xalitoria.menu.model.TextMatch.REGEX) {
+                    runCatching { Regex(activator.text) }.onFailure { add("chat activator regex '${activator.text}' is invalid: ${it.message}") }
+                }
+            }
             is Activator.Addon -> {
                 val type = plugin.registry.activator(activator.name)
                 if (type == null) add("the activator '${activator.name}' isn't added by any plugin that is installed")
@@ -467,6 +499,7 @@ class MenuManager(private val plugin: XaliMenu) {
     }
 
     private fun open(player: Player, target: LoadedMenu, args: List<String>, depth: Int = 0) {
+        if (!player.isOnline || player.isDead) return
         val menu = target.menu
         val named = MenuArgs.bind(menu.args, args)
         if (named == null) {
@@ -526,6 +559,7 @@ class MenuManager(private val plugin: XaliMenu) {
             Bukkit.createInventory(view, type, title)
         }
         view.attach(inventory)
+        val hadOverlay = plugin.screens.hasOverlay(player)
         val drawOverlay = target.inventoryBySlot.isNotEmpty() && BedrockPlanner.shouldDrawInventoryOverlay(menu, profile, plugin.config.data.bedrock)
         if (!drawOverlay) plugin.screens.end(player, resync = false)
         else if (!plugin.screens.available) plugin.screens.unavailable(target.name)
@@ -533,11 +567,14 @@ class MenuManager(private val plugin: XaliMenu) {
         view.draw()
 
         // Registered first, so closing the menu this player had open is not taken for the end of this one.
-        views.put(player.uniqueId, view)?.stopTasks()
+        views.put(player.uniqueId, view)?.let { previous ->
+            previous.closing = true
+            previous.stopTasks()
+        }
         if (player.openInventory(inventory) == null) {
             // Another plugin canceled it.
             views.remove(player.uniqueId, view)
-            plugin.screens.end(player, resync = false)
+            plugin.screens.end(player, resync = hadOverlay || drawOverlay)
             return
         }
         menu.refresh?.let { view.startRefresh(ticks(it)) }
@@ -611,12 +648,9 @@ class MenuManager(private val plugin: XaliMenu) {
      * The labels players can type to open menus, with the menu each opens. A label of one word is registered as a command
      * unless its menu says `register = false`; [intercepted] are the rest.
      */
-    fun labels(): Map<String, String> = labelsOf.entries.flatMap { entry -> entry.value.commands.map { it.lowercase() to entry.key } }.toMap()
+    fun labels(): Map<String, String> = labelsMap
 
-    fun registered(): Map<String, String> {
-        val labels = labelsOf
-        return this.labels().filter { entry -> labels.getValue(entry.value).register && ' ' !in entry.key }
-    }
+    fun registered(): Map<String, String> = registeredMap
 
-    fun intercepted(): Map<String, String> = labels() - registered().keys
+    fun intercepted(): Map<String, String> = interceptedMap
 }

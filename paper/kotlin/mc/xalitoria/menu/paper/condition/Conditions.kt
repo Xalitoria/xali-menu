@@ -43,7 +43,7 @@ object Conditions {
     @Serializable @SerialName("money")
     data class Money(val amount: String, val currency: String? = null) : Condition {
         override fun test(ctx: MenuContext): Boolean {
-            val value = number(ctx, amount) ?: return false
+            val value = MenuClicks.nonNegativeDecimal(ctx.parse(amount)) ?: return false
             val economy = XaliMenu.economy
             if (economy?.available != true) {
                 debug("A money condition needs VaultUnlocked and an economy plugin")

@@ -17,10 +17,11 @@ import org.bukkit.event.Listener
 /** The text input of a client that has dialogs: a window with one text field, and a confirm and a cancel button. */
 class Dialogs(private val plugin: XaliMenu) : Listener {
     /** Shows the dialog of [prompt] to its viewer, with [error] above the field when the last reply was turned down, and [initial] in it. */
-    fun show(prompt: Prompt, error: String? = null, initial: String = prompt.initial) {
+    fun show(prompt: Prompt, error: String? = null, initial: String = prompt.initial, parseInitial: Boolean = true) {
         val ctx = prompt.ctx
+        val initialValue = (if (parseInitial) ctx.parse(initial) else initial).take(prompt.maxLength)
         val field = DialogInput.text(FIELD, ctx.component(prompt.title))
-            .width(WIDTH).labelVisible(false).initial(ctx.parse(initial).take(prompt.maxLength)).maxLength(prompt.maxLength).build()
+            .width(WIDTH).labelVisible(false).initial(initialValue).maxLength(prompt.maxLength).build()
         val confirm = ActionButton.builder(ctx.component(prompt.submit)).width(BUTTON).action(
             DialogAction.customClick(CONFIRM, null),
         ).build()
@@ -50,7 +51,7 @@ class Dialogs(private val plugin: XaliMenu) : Listener {
         val reply = if (key == CANCEL) prompt.cancelWord else event.dialogResponseView?.getText(FIELD).orEmpty()
         val verdict = plugin.inputs.submit(prompt, reply)
         if (!verdict.retry) return
-        player.scheduler.run(plugin, { if (plugin.inputs.waiting(prompt)) show(prompt, prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: plugin.messageConfig.data.input.notAccepted, reply) }, null)
+        player.scheduler.run(plugin, { if (plugin.inputs.waiting(prompt)) show(prompt, prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: plugin.messageConfig.data.input.notAccepted, reply, parseInitial = false) }, null)
     }
 
     private companion object {

@@ -3,7 +3,6 @@ package mc.xalitoria.menu.paper.runtime
 import mc.xalitoria.menu.paper.XaliMenu
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
-import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -35,9 +34,13 @@ class Anvils(private val plugin: XaliMenu) : Listener {
 
     private val open = ConcurrentHashMap<UUID, Open>()
 
+    /** Whether [player] currently has a XaliMenu text-input anvil open. */
+    fun hasOpen(player: Player): Boolean = open.containsKey(player.uniqueId)
+
     /** Opens the anvil of [prompt] for its viewer. */
     fun show(prompt: Prompt) {
         val player = prompt.ctx.player
+        if (!player.isOnline || player.isDead) return
         val view = MenuType.ANVIL.builder().title(prompt.ctx.component(prompt.title)).build(player)
         open.put(player.uniqueId, Open(view, prompt))?.let { clear(it.view) }
         view.setItem(INPUT, named(prompt.ctx.parse(prompt.initial).take(prompt.maxLength)))
@@ -62,12 +65,11 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     private fun named(text: String) = ItemStack(Material.PAPER).apply {
         editMeta {
             it.customName(Component.text(text))
-            it.persistentDataContainer.set(MARK, PersistentDataType.BYTE, 1)
+            it.persistentDataContainer.set(MenuClicks.ANVIL_ITEM_MARK, PersistentDataType.BYTE, 1)
         }
     }
 
-    private fun marked(stack: ItemStack?): Boolean =
-        stack != null && stack.type == Material.PAPER && stack.hasItemMeta() && stack.itemMeta.persistentDataContainer.has(MARK, PersistentDataType.BYTE)
+    private fun marked(stack: ItemStack?): Boolean = MenuClicks.isAnvilInputItem(stack)
 
     /**
      * Takes the papers of an anvil out of [player]'s hands: their inventory, cursor and ender chest. One gets there when a
@@ -84,13 +86,20 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     fun onJoin(event: PlayerJoinEvent) = sweep(event.player)
 
     /**
-     * Whichever anvil closes, its papers are looked for a tick later: a window of an instance of the plugin that has gone
-     * (a reload) returns its paper to the player when it closes, and nothing else notices.
+     * Whichever anvil closes, its papers are looked for and the client's inventory is resynced a tick later: a window of
+     * an instance of the plugin that has gone (a reload) returns its paper to the player when it closes, and a 1.13–1.21.5
+     * ViaVersion client pressing Escape right after clicking the paper can otherwise keep a ghost copy.
      */
     @EventHandler(priority = EventPriority.MONITOR)
     fun onAnvilClosed(event: InventoryCloseEvent) {
         val player = event.player as? Player ?: return
-        if (event.inventory.type == InventoryType.ANVIL) player.scheduler.runDelayed(plugin, { sweep(player) }, null, 1)
+        if (event.inventory.type == InventoryType.ANVIL) {
+            player.scheduler.runDelayed(plugin, {
+                if (!player.isOnline) return@runDelayed
+                sweep(player)
+                player.updateInventory()
+            }, null, 1)
+        }
     }
 
     /** A paper that is thrown away, or picked up, is gone. */
@@ -121,7 +130,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     fun onClick(event: InventoryClickEvent) {
         val shown = of(event.view)
         if (shown == null) {
-            if (marked(event.currentItem) || marked(event.cursor)) {
+            if (MenuClicks.hasMarkedInClick(event)) {
                 event.isCancelled = true
                 (event.whoClicked as? Player)?.let { player ->
                     player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
@@ -131,14 +140,30 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         }
         // Nothing is taken, put in or carried over, whichever inventory the click was in; only the result slot counts.
         event.isCancelled = true
-        val player = event.whoClicked as? Player
-        if (player != null && (Clients.isLegacyInventoryClient(player) || Clients.isBedrock(player) || player.gameMode == org.bukkit.GameMode.CREATIVE)) {
+        val player = event.whoClicked as? Player ?: return
+        val creative = player.gameMode == org.bukkit.GameMode.CREATIVE
+        val legacy = Clients.isLegacyInventoryClient(player)
+        val preHashed = Clients.isPreHashedClickClient(player)
+        val bedrock = Clients.isBedrock(player)
+        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) {
             player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
         }
-        if (event.rawSlot != RESULT || event.clickedInventory !== event.view.topInventory) return
+        if (!player.isOnline || player.isDead) {
+            close(player)
+            return
+        }
+        if (event.rawSlot != RESULT || event.clickedInventory !== event.view.topInventory || event.click !in MenuClicks.HANDLED_CLICKS) return
         val reply = shown.view.renameText.orEmpty()
         val verdict = plugin.inputs.submit(shown.prompt, reply)
         if (verdict.retry) plugin.inputs.reject(shown.prompt, verdict)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onClickMonitor(event: InventoryClickEvent) {
+        if (event.isCancelled || of(event.view) == null) return
+        val player = event.whoClicked as? Player ?: return
+        plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in an XaliMenu anvil prompt for ${player.name}; resyncing inventory.")
+        player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
     }
 
     /** Stops creative-mode clients from cloning or placing marked anvil-input papers into their inventory. */
@@ -156,7 +181,21 @@ class Anvils(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrag(event: InventoryDragEvent) {
-        if (of(event.view) != null) event.isCancelled = true
+        val inAnvil = of(event.view) != null
+        val hasMarked = marked(event.oldCursor) || marked(event.cursor)
+        if (!inAnvil && !hasMarked) return
+        event.isCancelled = true
+        (event.whoClicked as? Player)?.let { player ->
+            player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onDragMonitor(event: InventoryDragEvent) {
+        if (event.isCancelled || of(event.view) == null) return
+        val player = event.whoClicked as? Player ?: return
+        plugin.logger.warning("Another plugin un-cancelled an inventory drag in an XaliMenu anvil prompt for ${player.name}; resyncing inventory.")
+        player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
     }
 
     /** Leaving the anvil without taking the result cancels the prompt. */
@@ -170,7 +209,6 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     }
 
     private companion object {
-        val MARK = NamespacedKey("xalimenu", "anvil_input")
         const val INPUT = 0
         const val SECOND = 1
         const val RESULT = 2

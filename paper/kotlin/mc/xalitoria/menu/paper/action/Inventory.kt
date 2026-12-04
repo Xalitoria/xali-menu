@@ -110,15 +110,21 @@ object Inventory {
         }
     }
 
-    /** Takes every item that matches from the viewer: with nothing to match on, the whole inventory. */
+    /** Takes every item that matches from the viewer (including any item held on the cursor): with nothing to match on, the whole inventory. */
     @Serializable @SerialName("clear-items")
     data class ClearItems(val material: String? = null, val name: String? = null, @Within(min = 0) val model: Int? = null) : Action {
         override fun run(ctx: MenuContext) {
-            val inventory = ctx.player.inventory
-            if (material == null && name == null && model == null) return inventory.clear()
+            val player = ctx.player
+            val inventory = player.inventory
+            if (material == null && name == null && model == null) {
+                inventory.clear()
+                if (!player.itemOnCursor.isEmpty) player.setItemOnCursor(null)
+                return
+            }
             val filter = Filter(material, name, model)
             val contents = inventory.contents
             for (slot in contents.indices) if (filter.matches(contents[slot], ctx)) inventory.setItem(slot, null)
+            if (filter.matches(player.itemOnCursor, ctx)) player.setItemOnCursor(null)
         }
     }
 
