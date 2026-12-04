@@ -14,7 +14,7 @@ import { TEMPLATE, EMPTY, isPaged, listedSlots } from './pages.js'
 import { pagesView, valuesBar } from './pagesPanel.js'
 import { matrixEditor } from './layouteditor.js'
 import { DEVICES, deviceById, presentationFor, titleForDevice } from './bedrock.js'
-import { bedrockBanner, bedrockFormView } from './bedrockPreview.js'
+import { bedrockBanner, bedrockFormView, pocketInventoryView } from './bedrockPreview.js'
 import { evaluateItemMeta, itemPropertyGroup, GROUP_ORDER } from './itemMeta.js'
 
 const UNSAFE_KEY = 'xm-unsafe-mode'
@@ -23,10 +23,10 @@ function readUnsafeFlag() {
 }
 
 /** The first fields of an item's form. */
-const ITEM_FIRST = ['material', 'skull', 'name', 'lore', 'amount', 'slot', 'slots', 'inventory-slots', 'view', 'click', 'bedrock']
+const ITEM_FIRST = ['material', 'skull', 'name', 'lore', 'amount', 'slot', 'slots', 'inventory-slots', 'view', 'click', 'accept', 'bedrock']
 
 /** The inventory types the menu file accepts and the editor can draw. */
-export const TYPES = [['chest', 'Chest'], ['hopper', 'Hopper (5 slots)'], ['dispenser', 'Dispenser (9 slots)'], ['dropper', 'Dropper (9 slots)'], ['shulker_box', 'Shulker box (27 slots)']]
+export const TYPES = [['chest', 'Chest'], ['hopper', 'Hopper (5 slots)'], ['dispenser', 'Dispenser (9 slots)'], ['dropper', 'Dropper (9 slots)'], ['shulker_box', 'Shulker box (27 slots)'], ['barrel', 'Barrel (27 slots)']]
 
 /** The rows a chest can have, as the choices of `size`. */
 export const SIZES = [1, 2, 3, 4, 5, 6].map((rows) => [String(rows * 9), `${rows} ${rows === 1 ? 'row' : 'rows'} (${rows * 9} slots)`])
@@ -169,11 +169,12 @@ export class EditorTab {
     const device = deviceById(this.device)
     const presentation = presentationFor(this.menu, device, this.bedrockDefault)
     const isBedrock = device.edition === 'BEDROCK'
-    this.stage.classList.toggle('bedrock-stage', isBedrock && presentation.kind !== 'inventory')
-    if (isBedrock && presentation.kind !== 'inventory') {
+    const isPocketInventory = isBedrock && presentation.kind === 'inventory' && device.ui === 'POCKET'
+    this.stage.classList.toggle('bedrock-stage', isBedrock && (presentation.kind !== 'inventory' || isPocketInventory))
+    if (isBedrock && (presentation.kind !== 'inventory' || isPocketInventory)) {
       fill(this.stage,
         bedrockBanner(app, device, presentation, this.bedrockDefault),
-        h('div', { class: 'bedrock-canvas' }, bedrockFormView(app, device, presentation)))
+        h('div', { class: 'bedrock-canvas' }, isPocketInventory ? pocketInventoryView(app, device) : bedrockFormView(app, device, presentation)))
       this.pager?.replaceWith(this.pager = this.pagerView())
       return
     }

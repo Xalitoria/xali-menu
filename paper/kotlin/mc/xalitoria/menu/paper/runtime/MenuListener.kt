@@ -27,9 +27,6 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class MenuListener(private val plugin: XaliMenu) : Listener {
-    /** Per-player click timestamp (ns), so reopening a menu cannot reset `click-cooldown`. */
-    private val lastClick = ConcurrentHashMap<UUID, Long>()
-
     /** Players who already have a next-tick inventory resync scheduled, preventing packet-flood amplification. */
     private val resyncPending = ConcurrentHashMap.newKeySet<UUID>()
 
@@ -43,6 +40,26 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             if (sweep || player.gameMode == GameMode.CREATIVE) MenuClicks.sweepDisplayItems(player)
             player.updateInventory()
         }, { resyncPending.remove(id) }, 1)
+    }
+
+    /**
+     * Bedrock Pocket UI (mobile) has no visible cursor: Geyser executes taps as a synchronous same-tick `ClickPlan`.
+     * If a partial or rejected deposit leaves items on the server-side cursor after that tick, return them to the
+     * player's inventory so they are never stranded on an invisible cursor.
+     */
+    private fun schedulePocketCursorReturn(player: Player, view: MenuView) {
+        if (!view.profile.isPocket) return
+        player.scheduler.run(plugin, {
+            if (!player.isOnline || plugin.menus.view(player) !== view) return@run
+            val leftover = player.itemOnCursor
+            if (leftover.isEmpty) return@run
+            val copy = leftover.clone()
+            player.setItemOnCursor(null)
+            for (drop in player.inventory.addItem(copy).values) {
+                player.world.dropItemNaturally(player.location, drop)
+            }
+            player.updateInventory()
+        }, null)
     }
 
     private fun isDepositPassThrough(view: MenuView, top: Boolean, click: ClickType): Boolean =
@@ -77,6 +94,15 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             scheduleResync(player, sweep = creative)
             return
         }
+        // The file may have been read again since the window was opened, or the view is already closing/replaced:
+        // nothing (including deposit pass-through) may run on a stale window.
+        if (!plugin.menus.isCurrent(view)) {
+            scheduleResync(player, sweep = creative)
+            player.scheduler.run(plugin, {
+                if (player.isOnline && player.openInventory.topInventory === view.inventory) player.closeInventory()
+            }, null)
+            return
+        }
         // With a slot that takes the cursor's item, picking an item up and putting it down in the player's own inventory is
         // left alone: it only moves things within it, and it is how an item gets to the cursor. Nothing else is.
         if (isDepositPassThrough(view, top, event.click)) {
@@ -86,6 +112,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             }
             // Left as it was when it came, so what another plugin cancelled stays cancelled.
             event.result = resultBefore
+            schedulePocketCursorReturn(player, view)
             return
         }
 
@@ -93,18 +120,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             scheduleResync(player, sweep = creative)
         }
 
-        // The file may have been read again since the window was opened, and a client need never close it: what was changed
-        // or removed must not run from the old one.
-        if (!plugin.menus.isCurrent(view)) {
-            player.scheduler.run(plugin, { if (plugin.menus.view(player) === view) player.closeInventory() }, null)
-            return
-        }
-
-        val now = System.nanoTime()
-        val prev = lastClick[player.uniqueId]
-        val cooldownNs = plugin.config.data.clickCooldown * 1_000_000
-        if (prev != null && cooldownNs > 0 && now - prev < cooldownNs) return
-        lastClick[player.uniqueId] = now
+        if (!plugin.menus.allowClick(player)) return
 
         // A slot that takes an item: the one on the cursor, or the one shift-clicked in the player's inventory. Whatever is
         // offered is looked up on the server, and nothing leaves the player until the slot's actions have run.
@@ -113,6 +129,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             if (accept != null && !view.drawsInventory && event.click in OFFERING && !player.itemOnCursor.isEmpty) {
                 if (!view.stillShows(event.slot)) return view.draw()
                 plugin.deposits.offer(accept, CursorOffer(player), view.contextAt(event.slot))
+                schedulePocketCursorReturn(player, view)
                 return
             }
         } else if (event.click.isShiftClick && !view.drawsInventory && event.slot in 0..35) {
@@ -184,11 +201,17 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         choices: List<mc.xalitoria.menu.paper.bedrock.ClickChoice>,
         candidates: List<Pair<String, net.xalitoria.menu.model.Item>>?,
     ) {
+        view.closing = true
+        val token = plugin.menus.nextOpenToken(player)
         player.scheduler.run(plugin, {
-            if (!player.isOnline || plugin.menus.view(player) !== view) return@run
+            if (!player.isOnline || !plugin.menus.isCurrentToken(player, token)) return@run
+            if (plugin.menus.view(player) !== view) return@run
             player.closeInventory()
             player.scheduler.runDelayed(plugin, {
-                if (player.isOnline) plugin.bedrockForms.showActionPicker(player, item, ctx, choices, candidates)
+                if (!player.isOnline || !plugin.menus.isCurrentToken(player, token)) return@runDelayed
+                if (plugin.menus.view(player) != null || plugin.bedrockForms.session(player) != null) return@runDelayed
+                if (plugin.menus.menu(view.name)?.menu != view.menu) return@runDelayed
+                plugin.bedrockForms.showActionPicker(player, item, ctx, choices, candidates)
             }, null, 2)
         }, null)
     }
@@ -263,8 +286,8 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val view = event.inventory.getHolder(false) as? MenuView ?: return
         val player = event.player as? Player ?: return
         plugin.menus.closed(player, view)
-        // Resync on the next tick to repair any ghost item from a click right before Escape (and sweep leaked display stacks).
-        if (!view.drawsInventory) scheduleResync(player, sweep = true)
+        // Resync on the next tick to repair any ghost item from a click right before Escape and sweep leaked display stacks.
+        scheduleResync(player, sweep = true)
     }
 
     @EventHandler
@@ -275,9 +298,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
-        val id = event.player.uniqueId
-        lastClick.remove(id)
-        resyncPending.remove(id)
+        resyncPending.remove(event.player.uniqueId)
         plugin.heads.remember(event.player)
         plugin.menus.left(event.player)
     }

@@ -28,11 +28,11 @@ likely to matter in production: a menu cancels *every* click, and a cancelled cl
 
 ## Measured on a live server
 
-Run on 2026-12-02 (0.10.1) and 2026-12-03 (0.11.0). This section is newer than the rest of the page.
+Run on 2026-12-02 (0.10.1), 2026-12-03 (0.11.0), and 2026-12-04 (Paper standalone, Velocity, PacketEvents, ping spoofing). This section is newer than the rest of the page.
 
 ### Setup
 
-Folia 26.2-7, XaliMenu 0.10.1 / 0.11.0, ProtocolLib, mineflayer 4.39; for `legacy.js` also ViaVersion 5.12.3, ViaBackwards 5.12.3 and ViaRewind 4.2.0; for the Bedrock/Geyser run also Geyser-Spigot 2.12.1-SNAPSHOT and floodgate 2.2.5-SNAPSHOT. Every
+Folia 26.2-7, Paper 26.2-135, and Paper 26.3-273 (standalone and behind Velocity 4.2.0-30 / 4.3.2-SNAPSHOT with two backends), XaliMenu 0.10.1 / 0.11.0, ProtocolLib and PacketEvents 2.14.0, mineflayer 4.39; for `legacy.js` also ViaVersion 5.12.3, ViaBackwards 5.12.3 and ViaRewind 4.2.0 (and ViaVersion/ViaBackwards 5.12.4 on 26.3); for the Bedrock/Geyser runs Geyser-Spigot 2.12.1 + floodgate-spigot 2.2.5 (standalone, native 26.3) and Geyser-Velocity 2.12.1 + floodgate-velocity 2.2.5 + floodgate-spigot 2.2.5 (Velocity); for ping spoofing a local latency/Blink TCP proxy (200 ms RTT + TCP burst flushing) with delayed `keep_alive` responses (`player.ping` 1000–1700 ms). Every
 assertion is on what the server holds (`/xmdump` of `live/addon/XmDemo.java`: inventory, cursor, ender chest, items on the
 ground, and the display mark), never on what the bot believes.
 
@@ -42,6 +42,8 @@ ground, and the display mark), never on what the bot believes.
 | `live/bot/hacked.js` | What a [modified client](#modified-clients) does, failing/aborting deposit actions, offhand `clear-items`, `chance`-sibling gates, creative anvil paper, input prompt reloads | 8 holes found and fixed (3 in 0.10.1, 5 in 0.11.0), then all pass |
 | `live/bot/legacy.js` | Clients 1.8.9, 1.12.2, 1.16.5, 1.17.1, 1.21.4 and current on menus `dupe`, `dupea` and `p`: server unchanged, and the client's view equal to it after each gesture | 180 of 180 pass |
 | Round 2 probes (0.11.0) | 12 non-chest container types (`workbench` through `crafter`) + special packets, 6-region Folia race (`GLOBAL` cooldown & bounded `DEC`), Geyser-Spigot + Floodgate boot + 17 live Bedrock form/picker/overlay/deposit checks | Folia stock race reproduced (1/25 dual wins) and closed (0/25 with `min = "0"`); all 12 container types and all 17 Bedrock/Geyser checks pass |
+| Paper standalone + Velocity + ping-spoof probes | Paper 26.2 standalone (`Geyser-Spigot` + `floodgate-spigot` + `ProtocolLib`), Velocity 4.2.0 (`Geyser-Velocity` + `floodgate-velocity`) + 2 Paper backends (`lobby` ProtocolLib, `survival` PacketEvents 2.14.0), 1000–1700 ms KeepAlive ping spoofing + 200 ms RTT + Blink bursts, `connect` server-switch clicks, cursor-on-switch, dynamic-title overlays, Bedrock cross-cooldown & 2-tick deferred form/picker races | 5 issues found and fixed (see below), then 12/12 standalone + 26/26 Velocity pass |
+| Paper 26.3 + Velocity 4.3.2 + Mobile Pocket UI probes | Paper 26.3-273 standalone (native Geyser 2.12.1) and Velocity 4.3.2-SNAPSHOT + 2 Paper 26.3 backends (ProtocolLib vs PacketEvents 2.14.0), ping spoofing (1003–1123 ms), mobile auto-form `inventory-slots` & PUA-only lore lines, Pocket UI partial/rejected deposit cursor traps | Outdated ProtocolLib 5.5.0 breakage on 26.3 now degrades cleanly with 1 warning (PacketEvents 2.14.0 passes 10/10 with 0 errors); all 4 mobile Bedrock issues fixed and verified |
 
 ### Holes found
 
@@ -61,7 +63,14 @@ All eight were reproduced on a live Folia server, fixed in 0.10.1 or 0.11.0, and
 Also fixed in 0.10.1: the startup line left ViaBackwards out, since it enables after XaliMenu.
 Also fixed in 0.11.0:
 - **Folia multi-region races**: reproduced 1/25 dual wins across 6 Folia regions on `compare + variable DEC` stock; `cooldown` now defaults to `replace = false` (one-step atomic claim) and `variable` numeric ops accept atomic `min`/`max` bounds (0/25 dual wins with `min = "0"`).
-- **Bedrock / Geyser hardening**: `BedrockHooks.detect` uses a composite Floodgate + Geyser bridge when both are installed (detecting Java-account Bedrock players) and handles null APIs during post-world boot; `BedrockPlanner` keeps `accept` deposit menus as inventories under `touch-form`/`always-form`; `BedrockForms` uses per-player cooldown, per-form one-shot `AtomicBoolean` guards, online checks, and `stillPicksItem` sibling checks; `MenuClicks.needsResyncAfterCancel` and `Anvils` resync Bedrock players after cancelled clicks; `MenuManager`, `MenuListener`, and `Social.Input` defer Bedrock forms by 2 ticks after closing a chest inventory to avoid Geyser `USER_BUSY` drops.
+- **Bedrock / Geyser hardening**: `BedrockHooks.detect` uses a composite Floodgate + Geyser bridge when both are installed (detecting Java-account Bedrock players) and handles null APIs during post-world boot; `BedrockPlanner` keeps `accept` deposit menus as inventories under `touch-form`/`always-form`; `BedrockForms` uses per-form one-shot `AtomicBoolean` guards, online checks, and `stillPicksItem` sibling checks; `MenuClicks.needsResyncAfterCancel` and `Anvils` resync Bedrock players after cancelled clicks; `MenuManager`, `MenuListener`, and `Social.Input` defer Bedrock forms by 2 ticks after closing a chest inventory to avoid Geyser `USER_BUSY` drops.
+- **Paper standalone, Velocity, PacketEvents, and ping-spoofing fixes**:
+  - **Velocity `connect` transfer clicks**: `Actions.Connect` previously left the menu open while Velocity negotiated the backend transfer, letting a lagged or ping-spoofing client click reward/deposit buttons mid-handoff. `Actions.Connect` now calls `MenuManager.detachAndClose`, synchronously marking `MenuView.closing = true`, closing Bedrock forms, and closing the inventory window; `MenuListener.onClick` checks `isCurrent(view)` before deposit pass-through.
+  - **Unified inventory + Bedrock click cooldown**: `MenuListener` and `BedrockForms` now share `MenuManager.allowClick(player)` (cleared only on quit), and opening an inventory menu calls `bedrockForms.close(player)` instead of `left(player)` so switching between forms and chests cannot bypass `click-cooldown`.
+  - **Deferred Bedrock form and action-picker races**: `MenuManager` tracks a per-player monotonic open token (`nextOpenToken` / `isCurrentToken`); deferred 2-tick Bedrock form opens and action pickers abort if another menu opened, closed, transferred, or reloaded during the delay.
+  - **Overlay unbound by dynamic title updates (ProtocolLib & PacketEvents)**: `Overlay.onOtherWindowOpened` keeps the overlay bound when Paper's `InventoryView.setTitle` resends `OPEN_WINDOW` with the same `windowId`, and `MenuListener.onClose` always sweeps display items on close (including overlay menus).
+  - **Paper 26.3 packet-backend resilience**: outdated ProtocolLib builds (`5.5.0-SNAPSHOT`) fail with `NoSuchMethodException: CraftItemStack.asCraftMirror(ItemStack)` on 26.3; `Screens.backendFailed` catches rewrite failures, logs one actionable warning, and disables the broken backend instead of throwing on every packet (`PacketEvents 2.14.0` works cleanly on 26.3).
+  - **Mobile (Bedrock Touch / Pocket UI) parity**: `BedrockForms.showSimple` now includes `inventory-slots` buttons and strips PUA glyphs before choosing the first non-blank lore line; `MenuListener.schedulePocketCursorReturn` returns partial or rejected deposit stacks from Pocket UI's invisible server-side cursor back into `player.inventory` on the next tick.
 
 ### What held
 
@@ -106,7 +115,7 @@ it is the tool named in a reward-plugin duplication report ([NDailyRewards #174]
 - **`console`, `delay` and commands** run outside the list: a later abort or failure doesn't take them back (inside an `accept` slot's `then`, any committing action now keeps the offered item on a later abort or failure so it cannot duplicate).
 - **ViaVersion's own warning** (printed at start): the vanilla protocol of 1.20.5 to 1.21.4 is "easily exploitable", and it
   suggests `block-versions` for servers that don't need those.
-- **Not run**: a real Bedrock game client through Geyser (we tested Geyser-Spigot + Floodgate startup, real Cumulus form serialization, and all Bedrock form/picker/overlay/deposit paths live via a probe bridge on Folia), high latency (`tc netem`), Paper (only Folia), PacketEvents instead of ProtocolLib.
+- **Not run**: a real Bedrock game client over UDP through Geyser (we tested Geyser-Spigot + Floodgate standalone and Geyser-Velocity + Floodgate behind Velocity with real Cumulus form serialization and live Bedrock form/picker/overlay/deposit probes), and legacy ViaVersion styled items (I5) / anvil prompt (I6) / creative (I4).
 
 ## How far to trust this page
 

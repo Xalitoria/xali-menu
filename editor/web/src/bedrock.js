@@ -3,6 +3,8 @@
 
 import { bySlot } from './inventory.js'
 import { listedSlots } from './pages.js'
+import { slotCount } from './check.js'
+import { inventoryEntries } from './placement.js'
 
 /** Simulated client devices available in the editor's "View as" selector. */
 export const DEVICES = [
@@ -29,6 +31,14 @@ export function matchesBedrockFilter(device, cfg) {
   return true
 }
 
+/** Whether [menu] has any `accept` deposit slot (on regular items, paged element template, or paged matrix templates). */
+export function hasAcceptors(menu) {
+  if (Object.values(menu?.items ?? {}).some((it) => Boolean(it?.accept))) return true
+  if (menu?.pages?.item?.accept) return true
+  if (Object.values(menu?.pages?.matrix?.templates ?? {}).some((it) => Boolean(it?.accept))) return true
+  return false
+}
+
 /**
  * Decides how [menu] will be presented on [device] (`inventory`, `redirect`, `simple`, `modal`, or `custom`).
  * [defaultMode] mirrors `bedrock.default-mode` in `config.yml` (`inventory`, `touch-form`, `always-form`).
@@ -38,6 +48,8 @@ export function presentationFor(menu, device, defaultMode = 'inventory') {
   const cfg = menu?.bedrock
   const prefersForm = device.input === 'TOUCH' || device.input === 'CONTROLLER' || device.ui === 'POCKET'
   const fallback = () => {
+    // Mirrors `BedrockPlanner.defaultForm`: deposit menus stay in inventory mode unless explicitly overridden to a form.
+    if (hasAcceptors(menu)) return { kind: 'inventory' }
     if (defaultMode === 'always-form') return { kind: 'simple' }
     if (defaultMode === 'touch-form' && prefersForm) return { kind: 'simple' }
     return { kind: 'inventory' }
@@ -97,7 +109,7 @@ export function clickChoices(item) {
 export function isFiller(item) {
   if (!item) return true
   if (item.bedrock?.hidden) return true
-  if (clickChoices(item).length > 0) return false
+  if (item.accept || clickChoices(item).length > 0) return false
   const name = String(item.name ?? '').trim()
   const lore = Array.isArray(item.lore) ? item.lore : []
   return !name && lore.length === 0 && !item.bedrock?.text
@@ -156,7 +168,7 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
       sub = parts.slice(1).join('\n')
     } else {
       label = item.name?.trim() ? item.name : humanMaterial(item.material)
-      const firstLore = (Array.isArray(item.lore) ? item.lore : []).find((l) => String(l ?? '').trim())
+      const firstLore = (Array.isArray(item.lore) ? item.lore : []).find((l) => stripPrivateUse(l))
       if (includeLore && firstLore) sub = String(firstLore)
     }
     buttons.push({
@@ -170,11 +182,71 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
     })
   }
 
+  // Mirrors `BedrockForms.showSimple`: also include `inventory-slots` buttons so they remain reachable on mobile forms.
+  const invMap = inventoryEntries(shownMenu)
+  for (const invSlot of [...invMap.keys()].sort((a, b) => a - b)) {
+    const id = invMap.get(invSlot)?.[0]
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const item = shownMenu.items?.[id]
+    if (!item || item.bedrock?.hidden) continue
+    if (skipFillers && isFiller(item)) continue
+    const override = item.bedrock?.text
+    let label = ''
+    let sub = ''
+    if (override) {
+      const parts = String(override).split('\n')
+      label = parts[0] ?? ''
+      sub = parts.slice(1).join('\n')
+    } else {
+      label = item.name?.trim() ? item.name : humanMaterial(item.material)
+      const firstLore = (Array.isArray(item.lore) ? item.lore : []).find((l) => stripPrivateUse(l))
+      if (includeLore && firstLore) sub = String(firstLore)
+    }
+    buttons.push({
+      id,
+      paged: false,
+      label,
+      sub,
+      item,
+      image: item.bedrock?.image ?? null,
+      choices: clickChoices(item),
+    })
+  }
+
   if (menu?.pages && pages > 1) {
     if (page > 1) buttons.push({ id: null, label: cfg['prev-button'] ?? `&e« Previous (${page - 1}/${pages})`, sub: '', item: { material: 'arrow' }, image: null, choices: [], paging: -1 })
     if (page < pages) buttons.push({ id: null, label: cfg['next-button'] ?? `&eNext (${page + 1}/${pages}) »`, sub: '', item: { material: 'arrow' }, image: null, choices: [], paging: 1 })
   }
   return { explicit: false, buttons }
+}
+
+/**
+ * Computes the Bedrock Pocket UI (mobile) container grid for [menu]: chests/barrels/shulkers render in a 6-column
+ * scrollable grid side-by-side with the player's inventory instead of Java's 9-column stacked layout.
+ */
+export function pocketGrid(menu, shownMenu = menu) {
+  const type = String(menu?.type ?? 'chest').toLowerCase()
+  const total = slotCount(menu ?? {})
+  const columns = type === 'hopper' ? 5 : (type === 'dispenser' || type === 'dropper' || type === 'crafter') ? 3 : 6
+  const slotMap = bySlot(shownMenu ?? {})
+  const slots = []
+  for (let slot = 0; slot < total; slot++) {
+    const id = slotMap.get(slot)?.[0] ?? null
+    const item = id ? shownMenu?.items?.[id] ?? null : null
+    const paged = Boolean(id && (id.startsWith('@element') || id === '@empty'))
+    slots.push({
+      slot,
+      id: paged ? null : id,
+      paged,
+      item,
+      accept: Boolean(item?.accept),
+      choices: item ? clickChoices(item) : [],
+    })
+  }
+  const isNineColContainer = type === 'chest' || type === 'shulker_box' || type === 'barrel'
+  const wrapsNineCol = isNineColContainer && (total >= 18 || Boolean(menu?.matrix?.cells?.length))
+  return { columns, total, wrapsNineCol, slots }
 }
 
 /**
@@ -193,13 +265,30 @@ export function compatibilityNotes(menu, device, defaultMode = 'inventory') {
 
   const items = Object.entries(menu?.items ?? {})
   const invItems = items.filter(([, it]) => Array.isArray(it['inventory-slots']) && it['inventory-slots'].length > 0)
-  if (invItems.length > 0 && device.ui === 'POCKET' && !cfg['inventory-overlay']) {
+  if (invItems.length > 0 && device.ui === 'POCKET' && pres.kind === 'inventory' && !cfg['inventory-overlay']) {
     notes.push({ level: 'info', message: `${invItems.length} item(s) use inventory-slots, which are skipped on Pocket UI unless bedrock.inventory-overlay is on.` })
   }
 
-  const acceptors = items.filter(([, it]) => it.accept)
-  if (acceptors.length > 0 && pres.kind !== 'inventory') {
-    notes.push({ level: 'warn', message: `${acceptors.length} item(s) accept deposited items, which only works in INVENTORY mode.` })
+  if (device.ui === 'POCKET' && pres.kind === 'inventory') {
+    const grid = pocketGrid(menu)
+    if (grid.wrapsNineCol) {
+      notes.push({ level: 'warn', message: 'Pocket UI displays chests in a 6-column scrollable grid instead of 9 columns, so 9-column borders and centered layouts wrap on mobile.' })
+    }
+    const loreClickItems = items.filter(([, it]) => clickChoices(it).length === 1 && Array.isArray(it.lore) && it.lore.length > 0)
+    if (loreClickItems.length > 0) {
+      notes.push({ level: 'info', message: `Mobile touch players cannot hover over ${loreClickItems.length} inventory item(s) to read lore before tapping.` })
+    }
+  }
+
+  const acceptorCount = items.filter(([, it]) => Boolean(it?.accept)).length
+    + (menu?.pages?.item?.accept ? 1 : 0)
+    + Object.values(menu?.pages?.matrix?.templates ?? {}).filter((it) => Boolean(it?.accept)).length
+  const prefersForm = device.input === 'TOUCH' || device.input === 'CONTROLLER' || device.ui === 'POCKET'
+  const wouldAutoForm = defaultMode === 'always-form' || (defaultMode === 'touch-form' && prefersForm)
+  if (acceptorCount > 0 && pres.kind !== 'inventory') {
+    notes.push({ level: 'warn', message: `${acceptorCount} item(s) accept deposited items, which only works in INVENTORY mode.` })
+  } else if (acceptorCount > 0 && pres.kind === 'inventory' && wouldAutoForm && String(cfg.mode ?? 'AUTO').toUpperCase() === 'AUTO') {
+    notes.push({ level: 'info', message: `Kept in INVENTORY mode on ${device.label} because ${acceptorCount} item(s) accept deposited items.` })
   }
 
   const multiClick = items.filter(([, it]) => clickChoices(it).length > 1)

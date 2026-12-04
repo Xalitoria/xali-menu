@@ -29,7 +29,9 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryType
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -87,7 +89,29 @@ class MenuManager(private val plugin: XaliMenu) {
     @Volatile
     var isLoaded = false
         private set
-    private val views = ConcurrentHashMap<java.util.UUID, MenuView>()
+    private val views = ConcurrentHashMap<UUID, MenuView>()
+
+    /** Per-player click timestamp (ns), shared across inventory menus and Bedrock forms so switching views cannot bypass `click-cooldown`. */
+    private val lastClick = ConcurrentHashMap<UUID, Long>()
+
+    /** Per-player monotonic menu-transition counter, so a deferred Bedrock form or action picker cannot open after a newer menu, close, or transfer. */
+    private val openTokens = ConcurrentHashMap<UUID, AtomicLong>()
+
+    /** Checks and updates the per-player `click-cooldown` across both inventory clicks and Bedrock form submissions. */
+    fun allowClick(player: Player): Boolean {
+        val now = System.nanoTime()
+        val cooldownNs = plugin.config.data.clickCooldown * 1_000_000
+        val prev = lastClick[player.uniqueId]
+        if (prev != null && cooldownNs > 0 && now - prev < cooldownNs) return false
+        lastClick[player.uniqueId] = now
+        return true
+    }
+
+    /** Advances [player]'s menu-transition token and returns the new value, invalidating any earlier deferred Bedrock opens. */
+    fun nextOpenToken(player: Player): Long = openTokens.computeIfAbsent(player.uniqueId) { AtomicLong(0) }.incrementAndGet()
+
+    /** Whether [token] is still the latest menu transition for [player]. */
+    fun isCurrentToken(player: Player, token: Long): Boolean = openTokens[player.uniqueId]?.get() == token
 
     /** What the players can do to open the loaded menus: their `open-with`. */
     @Volatile
@@ -453,6 +477,7 @@ class MenuManager(private val plugin: XaliMenu) {
 
         if (!menu.open.passes(ctx, run = true)) return
 
+        val token = nextOpenToken(player)
         val profile = Clients.profile(player)
         when (val presentation = BedrockPlanner.plan(menu, profile, plugin.config.data.bedrock)) {
             is Presentation.Redirect -> {
@@ -470,13 +495,17 @@ class MenuManager(private val plugin: XaliMenu) {
             Presentation.SimpleForm, Presentation.ModalForm, Presentation.CustomForm -> {
                 if (plugin.bedrockForms.available) {
                     val hadInventory = views.remove(player.uniqueId)
+                    hadInventory?.closing = true
                     hadInventory?.stopTasks()
                     plugin.screens.end(player, resync = hadInventory != null)
                     if (hadInventory != null) {
                         player.closeInventory()
                         // Give Geyser a moment to close the chest screen on Bedrock before sending the form (otherwise Bedrock drops it as USER_BUSY).
                         player.scheduler.runDelayed(plugin, {
-                            if (player.isOnline) plugin.bedrockForms.open(player, target, ctx, presentation)
+                            if (!player.isOnline || !isCurrentToken(player, token)) return@runDelayed
+                            if (views[player.uniqueId] != null || plugin.bedrockForms.session(player) != null) return@runDelayed
+                            if (menu(target.name)?.menu != menu) return@runDelayed
+                            plugin.bedrockForms.open(player, target, ctx, presentation)
                         }, null, 2)
                         return
                     }
@@ -486,7 +515,7 @@ class MenuManager(private val plugin: XaliMenu) {
             Presentation.Inventory -> Unit
         }
 
-        plugin.bedrockForms.left(player)
+        plugin.bedrockForms.close(player)
         val view = MenuView(plugin, target.name, menu, ctx, target.bySlot, target.inventoryBySlot, profile)
         val title = view.openTitle()
         val inventory = if (menu.type == "chest") {
@@ -517,12 +546,32 @@ class MenuManager(private val plugin: XaliMenu) {
         plugin.actions.run(menu.onOpen, view.ctx)
     }
 
-    /** Whether [view] shows the menu as it is loaded now: false once its file was read again and differs, or is gone. */
-    fun isCurrent(view: MenuView): Boolean = loaded[view.name]?.menu.let { it === view.menu || it == view.menu }
+    /**
+     * Immediately marks any open menu as closing, cancels deferred Bedrock opens, closes any Bedrock form, and closes
+     * the inventory window on the player's scheduler. Used before proxy transfers (`connect`) so in-flight clicks
+     * cannot execute during handoff.
+     */
+    fun detachAndClose(player: Player) {
+        nextOpenToken(player)
+        val active = views[player.uniqueId]
+        active?.closing = true
+        plugin.bedrockForms.close(player)
+        player.scheduler.run(plugin, {
+            if (!player.isOnline) return@run
+            if (active == null || player.openInventory.topInventory === active.inventory) {
+                player.closeInventory()
+            }
+        }, null)
+    }
+
+    /** Whether [view] is still the player's active menu and matches the menu definition currently loaded. */
+    fun isCurrent(view: MenuView): Boolean =
+        !view.closing && views[view.player.uniqueId] === view && loaded[view.name]?.menu.let { it === view.menu || it == view.menu }
 
     /** The player closed [view], rather than it being replaced by another menu. */
     fun closed(player: Player, view: MenuView) {
         if (!views.remove(player.uniqueId, view)) return
+        view.closing = true
         view.stopTasks()
         plugin.screens.end(player)
         plugin.actions.run(view.menu.onClose, view.ctx)
@@ -530,15 +579,24 @@ class MenuManager(private val plugin: XaliMenu) {
 
     /** The player left; there is nobody to run the close actions for. */
     fun left(player: Player) {
-        views.remove(player.uniqueId)?.stopTasks()
+        val id = player.uniqueId
+        lastClick.remove(id)
+        openTokens.remove(id)
+        views.remove(id)?.let {
+            it.closing = true
+            it.stopTasks()
+        }
         plugin.bedrockForms.left(player)
         plugin.screens.end(player, resync = false)
     }
 
     /** Closes every open menu, for when the plugin goes away. */
     fun closeAll() {
+        lastClick.clear()
+        openTokens.clear()
         for (id in views.keys.toList()) {
             val view = views.remove(id) ?: continue
+            view.closing = true
             view.stopTasks()
             runCatching { view.player.closeInventory() }
             runCatching { plugin.screens.end(view.player) }

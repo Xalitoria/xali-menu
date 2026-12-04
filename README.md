@@ -313,7 +313,7 @@ go on, and one that cannot do what the next depends on (`take-item` without enou
 | `experience`, `level` | Points or levels; `take` charges, and aborts if they have too few | `amount`, `take` |
 | `money`, `permission`, `group` | Through Vault: pay or charge, give or take a node or a group | `amount`, `take`, `currency`; `node`, `take`; `name`, `take` |
 | `meta` | A LuckPerms meta value (LuckPerms is needed); no `value` removes it | `key`, `value` |
-| `input` | Close the menu and ask for text, which runs `then` as `{input}` | `prompt`, `then`, `mode` (`AUTO`, `DIALOG`, `ANVIL`, `CHAT`, `FORM`), `title`, `initial`, `submit`, `max-length`, `cancel` (word and button label, default `cancel`), `on-cancel`, `timeout`, `match` (regex the reply must fit), `invalid` |
+| `input` | Close the menu and ask for text, which runs `then` as `{input}` | `prompt`, `then`, `mode` (`AUTO`, `DIALOG`, `ANVIL`, `CHAT`, `FORM`), `title`, `initial`, `submit`, `max-length`, `cancel` (button label and the word to type, matched ignoring case; default `Cancel`), `on-cancel`, `timeout`, `match` (regex the reply must fit), `invalid` |
 | `all`, `random` | Run actions as a unit, or pick `count` of them at random | `actions`, `count` |
 | `run-for` | Run actions for each element of a catalog, with `{index}` and its values | `catalog`, `actions`, `limit` (default 100) |
 | `delay`, `chance`, `stop` | Later, by chance, end the list | `ticks`, `action`; `percent`, `action` |

@@ -24,7 +24,7 @@ dependencies {
     implementation(sibling("api"))
     // Libraries the server downloads when the plugin loads (see loader.json); nothing declared here is shaded.
     // util brings kotlinx.serialization, the legacy color codes and MiniMessage, and adventure-nbt.
-    api(libs.xalicraft.util)
+    api(libs.xalicraft.util.paper)
     api(libs.kotlinx.serialization.hocon)
     api(libs.bundles.database)
     api(libs.bundles.exposed)
@@ -47,7 +47,7 @@ dependencies {
     compileOnly("org.geysermc.floodgate:api:2.2.5-SNAPSHOT")
     compileOnly("org.geysermc.geyser:api:2.12.1-SNAPSHOT")
 
-    testImplementation(libs.xalicraft.util)
+    testImplementation(libs.xalicraft.util.paper)
     testImplementation(libs.kotlinx.serialization.hocon)
     testImplementation(libs.bundles.database)
     testImplementation(libs.bundles.exposed)

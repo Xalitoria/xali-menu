@@ -69,6 +69,10 @@ class MenuView(
     var pageValues: Map<String, String> = emptyMap()
         private set
 
+    /** Set when this view is closing (e.g. proxy transfer or Bedrock picker handoff) so in-flight clicks cannot run on it. */
+    @Volatile
+    var closing: Boolean = false
+
     /** Raw title template for this viewer (uses `bedrock.title` on Bedrock when configured). */
     private val titleTemplate = BedrockPlanner.titleTemplate(menu, profile)
 

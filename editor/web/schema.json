@@ -263,7 +263,7 @@
       "fields": []
     },
     "Action:connect": {
-      "doc": "Sends the viewer to another server of the proxy.",
+      "doc": "Sends the viewer to another server of the proxy, closing any open menu first so in-flight clicks cannot run during the transfer.",
       "fields": [
         {
           "key": "server",
@@ -554,7 +554,7 @@
             "kind": "string"
           },
           "required": false,
-          "default": "cancel"
+          "default": "Cancel"
         },
         {
           "key": "on-cancel",

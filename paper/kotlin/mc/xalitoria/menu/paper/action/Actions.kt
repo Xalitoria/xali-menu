@@ -143,10 +143,11 @@ object Actions {
         }
     }
 
-    /** Sends the viewer to another server of the proxy. */
+    /** Sends the viewer to another server of the proxy, closing any open menu first so in-flight clicks cannot run during the transfer. */
     @Serializable @SerialName("connect")
     data class Connect(val server: String) : Action {
         override fun run(ctx: MenuContext) {
+            XaliMenu.INSTANCE.menus.detachAndClose(ctx.player)
             val bytes = ByteArrayOutputStream().also {
                 DataOutputStream(it).apply {
                     writeUTF("Connect")

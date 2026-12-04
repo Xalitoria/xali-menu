@@ -42,7 +42,7 @@ export function action(a) {
     case 'close': return 'Closes the menu'
     case 'connect': return `Sends the player to the server ${a.server ?? '?'}`
     case 'console': return `Runs /${String(a.command ?? '').replace(/^\//, '')} as the console`
-    case 'cooldown': return `Starts a ${a.duration ?? ''} cooldown ${text(a.key)}${a.scope === 'GLOBAL' ? ' for everyone' : ''}`.replace('a  cooldown', 'a cooldown')
+    case 'cooldown': return `${a.replace ? 'Resets' : 'Starts'} a ${a.duration ?? ''} cooldown ${text(a.key)}${a.scope === 'GLOBAL' ? ' for everyone' : ''}`.replace('a  cooldown', 'a cooldown')
     case 'delay': return `After ${ticks(a.ticks)}: ${nested(a.action, action)}`
     case 'experience': return `${gives(a, `${a.amount ?? '?'} experience points`)}`
     case 'food': return `${a.change === 'ADD' ? 'Adds' : a.change === 'TAKE' ? 'Takes' : 'Sets the food to'} ${a.amount ?? '?'}${a.change === 'ADD' ? ' food' : a.change === 'TAKE' ? ' food' : ''}`
@@ -85,13 +85,16 @@ export function action(a) {
 function variable(a) {
   const name = a.name ?? '?'
   const value = has(a.value) ? a.value : '?'
+  const bounds = has(a.min) && has(a.max) ? ` (keeping it between ${a.min} and ${a.max})`
+    : has(a.min) ? ` (at least ${a.min})`
+    : has(a.max) ? ` (at most ${a.max})` : ''
   switch (a.op) {
     case 'REMOVE': return `Removes the variable ${name}`
-    case 'INC': return `Adds ${value} to the variable ${name}`
-    case 'DEC': return `Takes ${value} from the variable ${name}`
-    case 'MUL': return `Multiplies the variable ${name} by ${value}`
-    case 'DIV': return `Divides the variable ${name} by ${value}`
-    default: return `Sets the variable ${name} to ${value}`
+    case 'INC': return `Adds ${value} to the variable ${name}${bounds}`
+    case 'DEC': return `Takes ${value} from the variable ${name}${bounds}`
+    case 'MUL': return `Multiplies the variable ${name} by ${value}${bounds}`
+    case 'DIV': return `Divides the variable ${name} by ${value}${bounds}`
+    default: return `Sets the variable ${name} to ${value}${a.replace === false ? ' if unset' : ''}`
   }
 }
 

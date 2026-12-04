@@ -14,10 +14,10 @@ port=${XM_PORT:-25599}
 [ -x "${JAVA_HOME:-}/bin/java" ] || export JAVA_HOME=/opt/openjdk-bin-25
 
 echo "== building the plugin and the libraries it loads at start"
-(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:jar :util:color:jar :util:generatePomFileForMavenJavaPublication :util:color:generatePomFileForMavenJavaPublication)
+(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:paper:jar :util:common:jar :util:color:jar :util:paper:generatePomFileForMavenJavaPublication :util:common:generatePomFileForMavenJavaPublication :util:color:generatePomFileForMavenJavaPublication)
 # The newest jar: older versions may still be there from earlier builds.
 plugin=$(ls -t "$ws"/build/libs/menu/xali-menu-*-paper.jar | head -1)
-util_version=$(unzip -p "$plugin" loader.json | grep -o 'com.xalitoria:util:[0-9.]*' | cut -d: -f3)
+util_version=$(unzip -p "$plugin" loader.json | grep -o 'com.xalitoria.util:paper:[0-9.]*' | cut -d: -f3)
 echo "plugin: $plugin (loads util $util_version)"
 
 echo "== the bot"
@@ -123,25 +123,26 @@ fi
 if [ -n "${XM_GLYPHS:-}" ]; then mkdir -p "$server/plugins/Nexo" && cp -r "$XM_GLYPHS" "$server/plugins/Nexo/glyphs"; fi
 cp -r "$here"/menus/. "$server/plugins/XaliMenu/menus/"
 
-# The plugin asks for util $util_version, which is only published once released; give the server the one just built.
-lib="$server/libraries/com/xalitoria"
-for module in util color; do
-  if [ "$module" = util ]; then
-    version=$util_version
-  else
-    # The version of color that util's own pom asks for.
-    version=$(python3 - "$ws/util/build/publications/mavenJava/pom-default.xml" <<'PY'
+# The plugin asks for util $util_version, which is only published once released; give the server the ones just built.
+for entry in "com/xalitoria/util:paper" "com/xalitoria/util:common" "com/xalitoria:color"; do
+  group_path=${entry%%:*}
+  module=${entry#*:}
+  if [ "$module" = color ]; then
+    # The version of color that util:common's own pom asks for.
+    version=$(python3 - "$ws/util/common/build/publications/mavenJava/pom-default.xml" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 print(re.search(r'<artifactId>color</artifactId>\s*<version>([^<]+)</version>', text).group(1))
 PY
 )
+  else
+    version=$util_version
   fi
-  # color is a part of the util repository: its project, and its jar in the workspace's build/libs/util, are below util's.
-  if [ "$module" = util ]; then project="util"; jar="$ws/build/libs/util/xali-util-$version.jar"; else project="util/$module"; jar="$ws/build/libs/util/xali-util-$module-$version.jar"; fi
+  project="util/$module"
+  jar="$ws/build/libs/util/xali-util-$module-$version.jar"
   # The jars of the modules are collected in build/libs/<repository> of the workspace, not in the module's own build folder.
   [ -f "$jar" ] || { echo "no $jar: the workspace did not build $module $version" >&2; exit 1; }
-  target="$lib/$module/$version"
+  target="$server/libraries/$group_path/$module/$version"
   mkdir -p "$target"
   cp "$jar" "$target/$module-$version.jar"
   # Only the artifact's own <version> (the first one) is renamed; the dependencies keep theirs.

@@ -6,7 +6,12 @@ import { numberOf, flagOf } from './dynamic.js'
 import { closest, hint } from './suggest.js'
 import { normalize } from './normalize.js'
 
-const SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27 }
+const SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27, barrel: 27 }
+
+/** Plain storage container types without vanilla recipe, crafting or result-slot logic (mirrors `MenuClicks.SAFE_CONTAINER_TYPES`). */
+const SAFE_CONTAINER_TYPES = new Set(['chest', 'hopper', 'dispenser', 'dropper', 'shulker_box', 'barrel'])
+
+const NUMERIC_VARIABLE_OPS = new Set(['INC', 'DEC', 'MUL', 'DIV'])
 
 /** Keys that were renamed or moved in the schema, mirroring `ConfigChecker.RENAMED`. */
 const RENAMED = {
@@ -37,6 +42,7 @@ export function check(schema, menu, known = null) {
   const normalized = normalize(schema, menu)
   slots(normalized, problems)
   bedrock(normalized, problems)
+  safety(normalized, problems)
   return problems
 }
 
@@ -176,6 +182,11 @@ function slots(menu, problems) {
   }
   if (chest) {
     if (count % 9 !== 0 || count < 9 || count > 54) problems.push({ path: ['size'], message: `size ${count} is not 9, 18, … 54` })
+  } else {
+    const type = String(menu.type ?? '').trim().toLowerCase()
+    if (type && !SAFE_CONTAINER_TYPES.has(type)) {
+      problems.push({ path: ['type'], message: `inventory type '${menu.type}' has vanilla slot/recipe logic; prefer chest, hopper, dispenser, dropper, shulker_box or barrel` })
+    }
   }
 }
 
@@ -247,5 +258,180 @@ function materials(menu, known, problems) {
     else if (known.custom.has(prefix)) { pool = known.custom.get(prefix); what = `an item of ${prefix}`; word = name }
     else continue
     if (!pool.has(word)) problems.push({ path: ['items', id, 'material'], message: `'${text}' isn't ${what}${hint(word, [...pool])}` })
+  }
+}
+
+/** Whether [a] can hand out a reward or cause an irreversible side effect (mirrors `ActionRunner.commitsDeposit`). */
+function commitsDeposit(a) {
+  if (!isObject(a)) return false
+  switch (a.type) {
+    case 'message': case 'broadcast': case 'actionbar': case 'json': case 'sound':
+    case 'open': case 'close': case 'refresh': case 'page': case 'stop':
+    case 'title': case 'boss-bar': case 'book': case 'particle':
+    case 'log': case 'take-item': case 'clear-items': case 'cooldown':
+      return false
+    case 'money': case 'experience': case 'level': case 'permission': case 'group':
+      return !a.take
+    case 'chance': case 'delay':
+      return commitsDeposit(a.action)
+    case 'all': case 'random': case 'run-for':
+      return Array.isArray(a.actions) && a.actions.some(commitsDeposit)
+    default:
+      return true
+  }
+}
+
+/** Whether [a] is a charge, limit, or stop that can abort an action list. */
+function canAbortCharge(a) {
+  if (!isObject(a)) return false
+  switch (a.type) {
+    case 'take-item': case 'cooldown': case 'stop':
+      return true
+    case 'money': case 'experience': case 'level': case 'permission': case 'group':
+      return Boolean(a.take)
+    case 'variable':
+      return a.replace === false || a.min !== undefined || a.max !== undefined
+    default:
+      return false
+  }
+}
+
+const isPlaceholder = (v) => typeof v === 'string' && /[%{]/.test(v)
+
+/** Checks deposit safety, action bounds (`variable.min/max`), and positive-only amounts across the menu. */
+function safety(menu, problems) {
+  const hasOverlay = Object.values(menu.items ?? {}).some((it) => Array.isArray(it?.['inventory-slots']) && it['inventory-slots'].length > 0)
+
+  const checkAction = (a, path) => {
+    if (!isObject(a)) return
+    if (a.type === 'variable') {
+      const op = String(a.op ?? 'SET').toUpperCase()
+      const hasMin = a.min !== undefined && a.min !== null && String(a.min).trim() !== ''
+      const hasMax = a.max !== undefined && a.max !== null && String(a.max).trim() !== ''
+      if ((hasMin || hasMax) && !NUMERIC_VARIABLE_OPS.has(op)) {
+        problems.push({ path: [...path, hasMin ? 'min' : 'max'], message: `min and max bounds only apply to numeric variable ops (INC, DEC, MUL, DIV), not ${op}` })
+      } else if (hasMin && hasMax && !isPlaceholder(a.min) && !isPlaceholder(a.max)) {
+        const min = numberOf(a.min, null)
+        const max = numberOf(a.max, null)
+        if (min !== null && max !== null && min > max) {
+          problems.push({ path: [...path, 'min'], message: `min (${a.min}) can't be above max (${a.max})` })
+        }
+      }
+    }
+    if (a.type === 'money' || a.type === 'experience' || a.type === 'level') {
+      const raw = a.amount
+      if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !isPlaceholder(raw)) {
+        const n = numberOf(raw, null)
+        if (n === null || n <= 0) {
+          problems.push({ path: [...path, 'amount'], message: `amount must be positive, not '${raw}'` })
+        } else if ((a.type === 'experience' || a.type === 'level') && !Number.isInteger(n)) {
+          problems.push({ path: [...path, 'amount'], message: `amount must be a positive whole number, not '${raw}'` })
+        }
+      }
+    }
+    if ((a.type === 'delay' || a.type === 'chance') && isObject(a.action)) checkAction(a.action, [...path, 'action'])
+    if ((a.type === 'all' || a.type === 'random' || a.type === 'run-for') && Array.isArray(a.actions)) {
+      a.actions.forEach((child, i) => checkAction(child, [...path, 'actions', i]))
+    }
+    if (a.type === 'input') {
+      if (Array.isArray(a.then)) a.then.forEach((child, i) => checkAction(child, [...path, 'then', i]))
+      if (Array.isArray(a['on-cancel'])) a['on-cancel'].forEach((child, i) => checkAction(child, [...path, 'on-cancel', i]))
+    }
+  }
+
+  const checkActionList = (list, path) => {
+    if (!Array.isArray(list)) return
+    list.forEach((a, i) => checkAction(a, [...path, i]))
+  }
+
+  const checkGate = (gate, path) => {
+    if (!isObject(gate)) return
+    checkActionList(gate.deny, [...path, 'deny'])
+    if (Array.isArray(gate.require)) {
+      gate.require.forEach((entry, i) => {
+        if (isObject(entry)) checkActionList(entry.deny, [...path, 'require', i, 'deny'])
+      })
+    }
+  }
+
+  const checkItem = (item, path) => {
+    if (!isObject(item)) return
+    checkGate(item.view, [...path, 'view'])
+    if (isObject(item.click)) {
+      for (const kind of ['any', 'left', 'right', 'shift-left', 'shift-right', 'middle']) {
+        const handler = item.click[kind]
+        if (!isObject(handler)) continue
+        checkGate(handler.require, [...path, 'click', kind, 'require'])
+        checkActionList(handler.actions, [...path, 'click', kind, 'actions'])
+      }
+    }
+    if (isObject(item.accept)) {
+      if (hasOverlay) {
+        problems.push({ path: [...path, 'accept'], message: "accepts items, which can't work in a menu that draws in the player's inventory" })
+      }
+      const thenList = Array.isArray(item.accept.then) ? item.accept.then : []
+      checkActionList(thenList, [...path, 'accept', 'then'])
+      checkActionList(item.accept.reject, [...path, 'accept', 'reject'])
+      let sawCommit = false
+      for (let i = 0; i < thenList.length; i++) {
+        const a = thenList[i]
+        if (sawCommit && canAbortCharge(a)) {
+          problems.push({
+            path: [...path, 'accept', 'then', i],
+            message: 'a charge or aborting check after a reward keeps the offered item if it aborts; put charges and checks before rewards',
+          })
+          break
+        }
+        if (commitsDeposit(a)) sawCommit = true
+      }
+    }
+  }
+
+  checkGate(menu.open, ['open'])
+  checkActionList(menu['on-open'], ['on-open'])
+  checkActionList(menu['on-close'], ['on-close'])
+  if (Array.isArray(menu['open-with'])) {
+    menu['open-with'].forEach((act, i) => { if (isObject(act)) checkGate(act.require, ['open-with', i, 'require']) })
+  }
+  for (const [id, item] of Object.entries(menu.items ?? {})) checkItem(item, ['items', id])
+  if (isObject(menu.pages)) {
+    if (isObject(menu.pages.item)) checkItem(menu.pages.item, ['pages', 'item'])
+    if (isObject(menu.pages.empty)) checkItem(menu.pages.empty, ['pages', 'empty'])
+    if (isObject(menu.pages.matrix?.templates)) {
+      for (const [ch, tmpl] of Object.entries(menu.pages.matrix.templates)) checkItem(tmpl, ['pages', 'matrix', 'templates', ch])
+    }
+  }
+  if (isObject(menu.animation)) {
+    checkActionList(menu.animation['on-start'], ['animation', 'on-start'])
+    checkActionList(menu.animation['on-end'], ['animation', 'on-end'])
+    if (Array.isArray(menu.animation.frames)) {
+      menu.animation.frames.forEach((frame, fi) => {
+        if (!isObject(frame)) return
+        checkGate(frame.require, ['animation', 'frames', fi, 'require'])
+        checkActionList(frame['on-start'], ['animation', 'frames', fi, 'on-start'])
+        checkActionList(frame['on-end'], ['animation', 'frames', fi, 'on-end'])
+        for (const [id, item] of Object.entries(frame.items ?? {})) checkItem(item, ['animation', 'frames', fi, 'items', id])
+      })
+    }
+  }
+  if (isObject(menu.bedrock)) {
+    if (Array.isArray(menu.bedrock.buttons)) {
+      menu.bedrock.buttons.forEach((b, i) => {
+        if (!isObject(b)) return
+        checkGate(b.view, ['bedrock', 'buttons', i, 'view'])
+        checkGate(b.require, ['bedrock', 'buttons', i, 'require'])
+        checkActionList(b.actions, ['bedrock', 'buttons', i, 'actions'])
+      })
+    }
+    if (isObject(menu.bedrock.confirm)) {
+      checkGate(menu.bedrock.confirm.require, ['bedrock', 'confirm', 'require'])
+      checkActionList(menu.bedrock.confirm.actions, ['bedrock', 'confirm', 'actions'])
+    }
+    if (isObject(menu.bedrock.cancel)) {
+      checkGate(menu.bedrock.cancel.require, ['bedrock', 'cancel', 'require'])
+      checkActionList(menu.bedrock.cancel.actions, ['bedrock', 'cancel', 'actions'])
+    }
+    checkActionList(menu.bedrock['on-submit'], ['bedrock', 'on-submit'])
+    checkActionList(menu.bedrock['on-close'], ['bedrock', 'on-close'])
   }
 }

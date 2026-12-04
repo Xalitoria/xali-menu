@@ -53,6 +53,7 @@ class ActionRunner(private val plugin: XaliMenu) : Host {
     }
 
     override fun close(player: Player) {
+        plugin.menus.nextOpenToken(player)
         player.scheduler.run(plugin, {
             plugin.bedrockForms.close(player)
             player.closeInventory()

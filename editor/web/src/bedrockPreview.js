@@ -7,30 +7,102 @@ import { services } from './services.js'
 import { mcTextCanvas } from './textpreview.js'
 import { viewOf } from './scale.js'
 import { TEMPLATE } from './pages.js'
-import { titleForDevice, simpleFormButtons, compatibilityNotes } from './bedrock.js'
+import { titleForDevice, simpleFormButtons, pocketGrid, compatibilityNotes } from './bedrock.js'
+import { inventoryEntries } from './placement.js'
+
+const DEFAULT_MODES = [
+  ['touch-form', 'Default: Touch → Form'],
+  ['inventory', 'Default: Inventory'],
+  ['always-form', 'Default: Always Form'],
+]
 
 const mcText = (text, options = {}) => mcTextCanvas(services.text, text, options)
 
 /**
  * Compatibility strip shown above the stage whenever the editor previews a Bedrock device.
- * Lists the resolved presentation mode and any compatibility notes, with a button to open the Bedrock settings popover.
+ * Lists the resolved presentation mode and any compatibility notes, with a default-mode toggle and Bedrock settings button.
  */
 export function bedrockBanner(app, device, presentation, defaultMode) {
   const menu = app.store.value
   const notes = compatibilityNotes(menu, device, defaultMode)
   const label = {
-    inventory: `Inventory (${device.ui === 'POCKET' ? 'Pocket UI' : 'Classic UI'})`,
+    inventory: `Inventory (${device.ui === 'POCKET' ? 'Pocket UI · 6-col' : 'Classic UI · 9-col'})`,
     redirect: `Redirects to ${presentation.menu}`,
     simple: menu.bedrock?.buttons?.length ? 'Bedrock SimpleForm (custom buttons)' : 'Bedrock SimpleForm (auto-converted)',
     modal: 'Bedrock ModalForm',
     custom: 'Bedrock CustomForm',
   }[presentation.kind] ?? presentation.kind
+  const modeSelect = h('select', {
+    class: 'small bedrock-mode-select',
+    title: 'Simulated config.yml bedrock.default-mode',
+    onchange: () => { app.editor.bedrockDefault = modeSelect.value; app.editor.drawStage() },
+  }, DEFAULT_MODES.map(([value, text]) => h('option', { value, selected: value === defaultMode }, text)))
   return h('div', { class: 'bedrock-banner' },
     h('div', { class: 'bedrock-banner-head' },
       h('span', { class: 'bedrock-pill' }, `${device.label} · ${label}`),
-      h('button', { class: 'small', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, 'Bedrock settings')),
+      h('div', { class: 'bedrock-banner-actions' },
+        modeSelect,
+        h('button', { class: 'small', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, 'Bedrock settings'))),
     notes.length > 0 && h('ul', { class: 'bedrock-notes' },
       notes.map((n) => h('li', { class: n.level }, n.message))))
+}
+
+/**
+ * Interactive preview of Minecraft: Bedrock Edition's Pocket UI (mobile) split inventory screen:
+ * a 6-column player inventory on the left and a 6-column scrollable chest grid on the right.
+ */
+export function pocketInventoryView(app, device) {
+  const menu = app.store.value
+  const shown = app.shownMenu()
+  const title = titleForDevice(shown, device)
+  const grid = pocketGrid(menu, shown)
+  const view = viewOf(2)
+  const drawOverlay = Boolean(menu?.bedrock?.['inventory-overlay'])
+  const invMap = drawOverlay ? inventoryEntries(shown) : new Map()
+  const titleOpts = { scale: 1.5, color: '#1f1f1f', shadow: false, maxWidth: 168 }
+
+  const slotButton = (entry, area) => {
+    const picked = entry.id && entry.id === app.picked.item
+    const thumb = entry.item ? icon(entry.item, view.device, view.ratio, { contain: true }) : null
+    const tipParts = [`Slot ${entry.slot}`]
+    if (entry.id) tipParts.push(entry.id)
+    if (entry.accept) tipParts.push('accepts deposits (no cursor on Pocket UI)')
+    if (entry.choices?.length > 1) tipParts.push(`${entry.choices.length} actions (opens choice form)`)
+    return h('button', {
+      class: `pocket-slot ${picked ? 'active' : ''} ${entry.accept ? 'accept' : ''} ${entry.item ? 'filled' : ''}`,
+      title: tipParts.join(' · '),
+      onclick: () => {
+        if (entry.id) app.pickItem(entry.id)
+        else if (entry.paged) app.pickItem(TEMPLATE)
+        else app.pickSlot(entry.slot, [], area)
+      },
+    },
+    thumb,
+    h('span', { class: 'pocket-slot-num' }, String(entry.slot)),
+    entry.accept && h('span', { class: 'pocket-tag' }, 'IN'))
+  }
+
+  const playerSlots = Array.from({ length: 36 }, (_, slot) => {
+    const id = invMap.get(slot)?.[0] ?? null
+    const item = id ? shown.items?.[id] ?? null : null
+    return { slot, id, paged: false, item, accept: false, choices: [] }
+  })
+
+  return h('div', { class: 'bedrock-frame pocket-frame' },
+    h('div', { class: 'bedrock-header' },
+      h('span', { class: 'bedrock-title' }, mcText(title, titleOpts)),
+      h('span', { class: 'bedrock-x' }, '×')),
+    h('div', { class: 'pocket-panes' },
+      h('div', { class: 'pocket-pane' },
+        h('div', { class: 'pocket-pane-head' },
+          h('b', null, 'Inventory'),
+          h('small', { class: 'muted' }, drawOverlay ? '6-col · overlay ON' : '6-col · overlay hidden')),
+        h('div', { class: 'pocket-grid', style: '--pocket-cols:6' }, playerSlots.map((s) => slotButton(s, 'inventory')))),
+      h('div', { class: 'pocket-pane' },
+        h('div', { class: 'pocket-pane-head' },
+          h('b', null, 'Container'),
+          h('small', { class: 'muted' }, `${grid.columns}-col · ${grid.total} slots${grid.wrapsNineCol ? ' (wraps 9-col)' : ''}`)),
+        h('div', { class: 'pocket-grid', style: `--pocket-cols:${grid.columns}` }, grid.slots.map((s) => slotButton(s, 'items'))))))
 }
 
 /**

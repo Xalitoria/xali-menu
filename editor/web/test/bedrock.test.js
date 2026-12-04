@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import { Schema } from '../src/schema.js'
 import { check } from '../src/check.js'
 import {
-  DEVICES, deviceById, matchesBedrockFilter, presentationFor, stripPrivateUse,
-  titleForDevice, clickChoices, isFiller, simpleFormButtons, compatibilityNotes,
+  DEVICES, deviceById, matchesBedrockFilter, hasAcceptors, presentationFor, stripPrivateUse,
+  titleForDevice, clickChoices, isFiller, simpleFormButtons, pocketGrid, compatibilityNotes,
 } from '../src/bedrock.js'
 
 const schema = new Schema(JSON.parse(readFileSync(new URL('../schema.json', import.meta.url))))
@@ -44,6 +44,15 @@ test('presentationFor mirrors device filters, explicit modes and auto-inference'
   assert.deepEqual(presentationFor({ title: 'T', bedrock: { fields: [{ type: 'input', id: 'a', text: 'A' }] } }, bedrockPc), { kind: 'custom' })
   assert.deepEqual(presentationFor({ title: 'T', bedrock: { confirm: { text: 'Yes' } } }, bedrockPc), { kind: 'modal' })
   assert.deepEqual(presentationFor({ title: 'T', bedrock: { buttons: [{ text: 'Go' }] } }, bedrockPc), { kind: 'simple' })
+
+  const depositMenu = { title: 'Sell', size: 27, items: { drop: { material: 'hopper', slot: 4, accept: { then: [{ type: 'close' }] } } } }
+  assert.equal(hasAcceptors(depositMenu), true)
+  assert.equal(isFiller(depositMenu.items.drop), false)
+  assert.deepEqual(presentationFor(depositMenu, bedrockMobile, 'touch-form'), { kind: 'inventory' })
+  assert.deepEqual(presentationFor(depositMenu, bedrockPc, 'always-form'), { kind: 'inventory' })
+  assert.ok(compatibilityNotes(depositMenu, bedrockMobile, 'touch-form').some((n) => n.level === 'info' && n.message.includes('Kept in INVENTORY mode')))
+  const forcedSimple = { ...depositMenu, bedrock: { mode: 'SIMPLE' } }
+  assert.deepEqual(presentationFor(forcedSimple, bedrockMobile, 'touch-form'), { kind: 'simple' })
 })
 
 test('simpleFormButtons skips fillers, deduplicates multi-slot items and keeps multi-click choices', () => {
@@ -97,9 +106,37 @@ test('compatibilityNotes flags Java glyphs, Pocket inventory overlays, accept sl
   assert.equal(compatibilityNotes(menu, javaPc).length, 0)
   const notes = compatibilityNotes(menu, bedrockMobile)
   assert.ok(notes.some((n) => n.level === 'warn' && n.message.includes('bedrock.title')))
-  assert.ok(notes.some((n) => n.level === 'info' && n.message.includes('inventory-slots')))
   assert.ok(notes.some((n) => n.level === 'warn' && n.message.includes('deposited items')))
   assert.ok(notes.some((n) => n.level === 'info' && n.message.includes('multi-click')))
+
+  const invMenu = { ...menu, bedrock: { mode: 'INVENTORY' } }
+  const invNotes = compatibilityNotes(invMenu, bedrockMobile)
+  assert.ok(invNotes.some((n) => n.level === 'info' && n.message.includes('inventory-slots')))
+  assert.ok(invNotes.some((n) => n.level === 'warn' && n.message.includes('6-column scrollable grid')))
+})
+
+test('simpleFormButtons includes inventory-slots buttons and skips PUA-only lore lines; pocketGrid models 6-column mobile chests', () => {
+  const menu = {
+    title: '\uE001&8Shop',
+    size: 27,
+    items: {
+      buy: { material: 'diamond', slot: 11, name: '&bDiamond', lore: ['\uE002', '&7Cost: 100'], click: { any: { actions: [{ type: 'close' }] } } },
+      back: { material: 'arrow', 'inventory-slots': [4], name: '&eBack', click: { any: { actions: [{ type: 'close' }] } } },
+    },
+  }
+  const { buttons } = simpleFormButtons(menu)
+  assert.equal(buttons.length, 2)
+  assert.equal(buttons[0].id, 'buy')
+  assert.equal(buttons[0].sub, '&7Cost: 100')
+  assert.equal(buttons[1].id, 'back')
+
+  const grid = pocketGrid(menu)
+  assert.equal(grid.columns, 6)
+  assert.equal(grid.total, 27)
+  assert.equal(grid.wrapsNineCol, true)
+  assert.equal(grid.slots[11].id, 'buy')
+  assert.equal(pocketGrid({ title: 'H', type: 'hopper', items: {} }).columns, 5)
+  assert.equal(pocketGrid({ title: 'D', type: 'dispenser', items: {} }).columns, 3)
 })
 
 test('check validates Bedrock modal buttons, custom fields, duplicate ids and bounds', () => {

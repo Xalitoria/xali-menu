@@ -20,24 +20,28 @@ class PacketEventsBackend(plugin: XaliMenu, private val screens: Screens) : Scre
 
     private val listener: PacketListenerCommon = PacketEvents.getAPI().eventManager.registerListener(object : PacketListenerAbstract(PacketListenerPriority.NORMAL) {
         override fun onPacketSend(event: PacketSendEvent) {
-            val id = event.user.uuid ?: return
-            when (event.packetType) {
-                PacketType.Play.Server.OPEN_WINDOW -> screens.opened(id, WrapperPlayServerOpenWindow(event).containerId)
-                PacketType.Play.Server.WINDOW_ITEMS -> {
-                    val packet = WrapperPlayServerWindowItems(event)
-                    val overlay = screens.overlay(id, packet.windowId) ?: return
-                    val items = packet.items.toMutableList()
-                    overlay.rewrite(items)
-                    packet.items = items
-                    event.markForReEncode(true)
+            try {
+                val id = event.user.uuid ?: return
+                when (event.packetType) {
+                    PacketType.Play.Server.OPEN_WINDOW -> screens.opened(id, WrapperPlayServerOpenWindow(event).containerId)
+                    PacketType.Play.Server.WINDOW_ITEMS -> {
+                        val packet = WrapperPlayServerWindowItems(event)
+                        val overlay = screens.overlay(id, packet.windowId) ?: return
+                        val items = packet.items.toMutableList()
+                        overlay.rewrite(items)
+                        packet.items = items
+                        event.markForReEncode(true)
+                    }
+                    PacketType.Play.Server.SET_SLOT -> {
+                        val packet = WrapperPlayServerSetSlot(event)
+                        val overlay = screens.overlay(id, packet.windowId) ?: return
+                        val replacement = overlay.replacement<PacketStack>(packet.slot) ?: return
+                        packet.item = replacement
+                        event.markForReEncode(true)
+                    }
                 }
-                PacketType.Play.Server.SET_SLOT -> {
-                    val packet = WrapperPlayServerSetSlot(event)
-                    val overlay = screens.overlay(id, packet.windowId) ?: return
-                    val replacement = overlay.replacement<PacketStack>(packet.slot) ?: return
-                    packet.item = replacement
-                    event.markForReEncode(true)
-                }
+            } catch (t: Throwable) {
+                screens.backendFailed(this@PacketEventsBackend, t)
             }
         }
     })

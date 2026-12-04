@@ -917,7 +917,7 @@ It has no keys of its own.
 
 ### Action `connect`
 
-Sends the viewer to another server of the proxy.
+Sends the viewer to another server of the proxy, closing any open menu first so in-flight clicks cannot run during the transfer.
 
 - `server`: text; required
 
@@ -1013,7 +1013,7 @@ Closes the menu and asks the viewer to type something. `mode` says where: a dial
 
 - `max-length`: whole number; default `256`; at least 1
 
-- `cancel`: text; default `"cancel"`
+- `cancel`: text; default `"Cancel"`
 
 - `on-cancel`: list of [an action](#actions); default `[]`
 

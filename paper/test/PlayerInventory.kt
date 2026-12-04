@@ -104,4 +104,14 @@ class PlayerInventory {
         overlay.rewrite(contents)
         assertTrue(contents.all { it.startsWith("real") })
     }
+
+    @Test
+    fun dynamicRetitleWithSameWindowIdKeepsOverlayBoundWhileNewWindowUnbindsIt() {
+        val overlay = Overlay(9)
+        overlay.windowId = 6
+        overlay.onOtherWindowOpened(6)
+        assertEquals(6, overlay.windowId)
+        overlay.onOtherWindowOpened(7)
+        assertEquals(Overlay.UNBOUND, overlay.windowId)
+    }
 }

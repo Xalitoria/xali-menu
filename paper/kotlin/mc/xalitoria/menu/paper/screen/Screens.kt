@@ -5,6 +5,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The index in a window of [slot] of a player's inventory (0 to 8 the hotbar, 9 to 35 the rows above it), when the window's own slots are [top]. */
 fun windowIndex(top: Int, slot: Int): Int = top + if (slot >= 9) slot - 9 else 27 + slot
@@ -36,6 +37,15 @@ class Overlay(val top: Int) {
     @Suppress("UNCHECKED_CAST")
     fun <T> replacement(index: Int): T? = packed[index] as T?
 
+    /**
+     * Handles an unexpected `OPEN_WINDOW` for [openedWindowId] while this overlay is already bound.
+     * Paper's `InventoryView.setTitle` resends `OPEN_WINDOW` with the same id to update a dynamic title, so only a
+     * different window id means another screen replaced the overlay's menu.
+     */
+    fun onOtherWindowOpened(openedWindowId: Int) {
+        if (windowId != openedWindowId) windowId = UNBOUND
+    }
+
     companion object {
         const val UNBOUND = -1
     }
@@ -63,6 +73,7 @@ class Screens(private val plugin: XaliMenu) {
     /** Overlays of menus that are opening, until the packet that opens their window says which window it is. */
     private val pending = ConcurrentHashMap<UUID, Overlay>()
     private val bound = ConcurrentHashMap<UUID, Overlay>()
+    private val failed = AtomicBoolean(false)
     private var warned = false
 
     val available: Boolean get() = backend != null
@@ -90,6 +101,24 @@ class Screens(private val plugin: XaliMenu) {
         backend = null
         pending.clear()
         bound.clear()
+        failed.set(false)
+    }
+
+    /**
+     * Disables [source] cleanly after a runtime packet-rewrite error (for example, an outdated ProtocolLib build on a
+     * newer Minecraft release such as 26.3), logging one actionable warning instead of throwing on every packet.
+     */
+    fun backendFailed(source: ScreenBackend, error: Throwable) {
+        if (!failed.compareAndSet(false, true)) return
+        if (backend === source) backend = null
+        pending.clear()
+        bound.clear()
+        runCatching { source.stop() }
+        val detail = generateSequence(error) { it.cause }.last().let { it.message ?: it::class.simpleName }
+        plugin.logger.warning(
+            "${source.name} failed to rewrite inventory packets on Minecraft ${plugin.server.minecraftVersion} ($detail); " +
+                "disabling player-inventory overlays. Update ${source.name} or install PacketEvents.",
+        )
     }
 
     /** Says once that a menu wants to draw in the inventory and nothing can. */
@@ -121,7 +150,7 @@ class Screens(private val plugin: XaliMenu) {
      */
     fun end(player: Player, resync: Boolean = true) {
         val had = bound.remove(player.uniqueId) != null || pending.remove(player.uniqueId) != null
-        if (had && resync) player.scheduler.runDelayed(plugin, { player.updateInventory() }, null, 1)
+        if (had && resync) player.scheduler.runDelayed(plugin, { if (player.isOnline) player.updateInventory() }, null, 1)
     }
 
     // ---- what the libraries call, from the network threads
@@ -133,7 +162,7 @@ class Screens(private val plugin: XaliMenu) {
             own.windowId = windowId
             bound[id] = own
         } else {
-            bound[id]?.windowId = Overlay.UNBOUND
+            bound[id]?.onOtherWindowOpened(windowId)
         }
     }
 

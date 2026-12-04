@@ -131,3 +131,80 @@ test('a material that the game or the server\'s plugin does not have is told, wi
   assert.equal(knownItems(entries(['diamond'], {})), null, 'a short list is not taken for all the items')
   assert.deepEqual(check(schema, { title: 'T', items }, null).filter((p) => p.path[2] === 'material'), [], 'with no list nothing is said')
 })
+
+test('reports unsafe container types, deposit ordering hazards, variable bounds and non-positive amounts', () => {
+  const unsafeType = messages({ title: 'T', type: 'anvil', items: { a: { material: 'stone', slot: 0 } } })
+  assert.ok(unsafeType.some((m) => m.includes('vanilla slot/recipe logic')), unsafeType.join('; '))
+  assert.deepEqual(messages({ title: 'T', type: 'barrel', items: { a: { material: 'stone', slot: 0 } } }), [])
+
+  const badDepositOrder = messages({
+    title: 'T',
+    size: 27,
+    items: {
+      drop: {
+        material: 'hopper',
+        slot: 4,
+        accept: {
+          then: [
+            { type: 'give-item', item: { material: 'emerald' } },
+            { type: 'take-item', material: 'gold_ingot', amount: 1 },
+          ],
+        },
+      },
+    },
+  })
+  assert.ok(badDepositOrder.some((m) => m.includes('put charges and checks before rewards')), badDepositOrder.join('; '))
+
+  const goodDepositOrder = messages({
+    title: 'T',
+    size: 27,
+    items: {
+      drop: {
+        material: 'hopper',
+        slot: 4,
+        accept: {
+          then: [
+            { type: 'take-item', material: 'gold_ingot', amount: 1 },
+            { type: 'give-item', item: { material: 'emerald' } },
+          ],
+        },
+      },
+    },
+  })
+  assert.deepEqual(goodDepositOrder, [])
+
+  const badBounds = messages({
+    title: 'T',
+    size: 9,
+    items: {
+      a: {
+        material: 'stone',
+        slot: 0,
+        click: {
+          any: {
+            actions: [
+              { type: 'variable', name: 'x', op: 'DEC', value: '1', min: '10', max: '5' },
+              { type: 'variable', name: 'y', op: 'SET', value: '1', min: '0' },
+              { type: 'money', amount: '-5' },
+              { type: 'experience', amount: '1.5' },
+            ],
+          },
+        },
+      },
+    },
+  })
+  assert.ok(badBounds.some((m) => m.includes("min (10) can't be above max (5)")), badBounds.join('; '))
+  assert.ok(badBounds.some((m) => m.includes('only apply to numeric variable ops')), badBounds.join('; '))
+  assert.ok(badBounds.some((m) => m.includes("amount must be positive, not '-5'")), badBounds.join('; '))
+  assert.ok(badBounds.some((m) => m.includes("positive whole number, not '1.5'")), badBounds.join('; '))
+
+  const acceptWithOverlay = messages({
+    title: 'T',
+    size: 9,
+    items: {
+      drop: { material: 'hopper', slot: 0, accept: { then: [{ type: 'close' }] } },
+      bar: { material: 'stone', 'inventory-slots': [0] },
+    },
+  })
+  assert.ok(acceptWithOverlay.some((m) => m.includes("can't work in a menu that draws in the player's inventory")), acceptWithOverlay.join('; '))
+})

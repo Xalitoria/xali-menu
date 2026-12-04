@@ -41,9 +41,6 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
 
     private val sessions = ConcurrentHashMap<UUID, Session>()
 
-    /** Per-player click timestamp (ns), so reopening a Bedrock form cannot reset `click-cooldown`. */
-    private val lastClick = ConcurrentHashMap<UUID, Long>()
-
     val available: Boolean get() = bridge != null
 
     val name: String? get() = bridge?.name
@@ -52,7 +49,6 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
 
     fun left(player: Player) {
         sessions.remove(player.uniqueId)
-        lastClick.remove(player.uniqueId)
     }
 
     fun close(player: Player) {
@@ -65,7 +61,6 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             sessions.remove(id)
             plugin.server.getPlayer(id)?.let { runCatching { bridge?.closeForm(it) } }
         }
-        lastClick.clear()
     }
 
     /** Re-opens the active Bedrock form for [player] so updated placeholders or gates take effect. */
@@ -192,6 +187,17 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 entries += entryForItem(item, pageCtx, cfg, iconTemplate, stripPua, candidates)
             }
 
+            // Include `inventory-slots` buttons too: Pocket UI skips inventory overlays, so exposing them in auto-forms
+            // ensures navigation/utility buttons placed in the player's inventory rows remain reachable on mobile.
+            for (slot in session.target.inventoryBySlot.keys.sorted()) {
+                val candidates = session.target.inventoryBySlot[slot] ?: continue
+                val item = candidates.firstOrNull { it.second.view.passes(pageCtx, run = false) }?.second ?: continue
+                if (!seen.add(item)) continue
+                if (cfg.skipFillers && BedrockPlanner.isFiller(item)) continue
+                if (item.bedrock?.hidden == true) continue
+                entries += entryForItem(item, pageCtx, cfg, iconTemplate, stripPua, candidates)
+            }
+
             if (hasPrev) {
                 entries += Entry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(cfg.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
             }
@@ -275,7 +281,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
     ): Entry.MenuItem {
         val rawOverride = item.bedrock?.text?.let { ctx.bedrockText(it, stripPua) }
         val rawName = item.name?.let { ctx.bedrockText(it, stripPua) }
-        val firstLore = item.lore.firstOrNull { it.isNotBlank() }?.let { ctx.bedrockText(it, stripPua) }
+        // Strip Java PUA glyphs before selecting the first non-blank lore line so a glyph-only divider does not hide the subtitle.
+        val firstLore = item.lore.asSequence().map { ctx.bedrockText(it, stripPua) }.firstOrNull { it.isNotBlank() }
         val material = ctx.parse(item.material)
         val label = BedrockPlanner.buttonLabel(rawOverride, rawName, material, firstLore, cfg.includeLore)
         val icon = BedrockIcons.resolve(material, item.bedrock?.image?.let(ctx::parse), iconTemplate)
@@ -476,14 +483,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         )
     }
 
-    private fun canClick(player: Player): Boolean {
-        val now = System.nanoTime()
-        val cooldownNs = plugin.config.data.clickCooldown * 1_000_000
-        val prev = lastClick[player.uniqueId]
-        if (prev != null && cooldownNs > 0 && now - prev < cooldownNs) return false
-        lastClick[player.uniqueId] = now
-        return true
-    }
+    private fun canClick(player: Player): Boolean = plugin.menus.allowClick(player)
 
     companion object {
         /** Re-checks the menu's opening authorization gate before running `CUSTOM` form `on-submit` actions. */

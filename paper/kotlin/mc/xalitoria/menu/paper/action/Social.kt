@@ -47,7 +47,7 @@ object Social {
         val submit: String = "Confirm",
         @Within(min = 1, strict = true)
         val maxLength: Int = 256,
-        val cancel: String = "cancel",
+        val cancel: String = "Cancel",
         val onCancel: List<Action> = [],
         @Serializable(with = DurationAsString::class)
         val timeout: Duration = 30.seconds,
