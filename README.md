@@ -89,6 +89,15 @@ until you add it yourself; to get a fresh file with everything in it, rename you
 Both configuration files are YAML, like XaliChat's. `/xmenu reload` reads configuration, language and menus again.
 Messages and menu text accept `&` codes, `&#RRGGBB`, CMI gradients (`{#a0a>}text{#fff<}`) and MiniMessage.
 
+A message of the language file names its values: `No menu named '{menu}'.` The comment above it lists the names it takes, and a
+translation can use them in any order, more than once, or not at all. `{count|number}` writes a number in the language's digits and
+`{count|plural:menu,menus}` picks a form, see "Filling a message" in the [util README](../util/README.md). Text that players typed cannot
+add formatting or click actions of its own.
+
+> [!IMPORTANT]
+> Up to 0.11 messages were filled by position (`{0}`, `{1}`). Such a placeholder now shows as written. Edit the language file, or
+> rename it and reload to get a fresh one.
+
 ### Menu files
 
 The schema is the classes in `net.xalitoria.menu.model`, with keys in kebab-case (`max-stack-size`, `shift-left`,

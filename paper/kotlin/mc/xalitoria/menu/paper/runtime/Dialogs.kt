@@ -50,7 +50,7 @@ class Dialogs(private val plugin: XaliMenu) : Listener {
         val reply = if (key == CANCEL) prompt.cancelWord else event.dialogResponseView?.getText(FIELD).orEmpty()
         val verdict = plugin.inputs.submit(prompt, reply)
         if (!verdict.retry) return
-        player.scheduler.run(plugin, { if (plugin.inputs.waiting(prompt)) show(prompt, prompt.complaint(verdict, plugin.messageConfig.data.input) ?: plugin.messageConfig.data.input.notAccepted, reply) }, null)
+        player.scheduler.run(plugin, { if (plugin.inputs.waiting(prompt)) show(prompt, prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: plugin.messageConfig.data.input.notAccepted, reply) }, null)
     }
 
     private companion object {

@@ -470,7 +470,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 if (verdict.retry) {
                     player.scheduler.run(plugin, {
                         if (player.isOnline && plugin.inputs.waiting(prompt)) {
-                            val reason = prompt.complaint(verdict, plugin.messageConfig.data.input) ?: plugin.messageConfig.data.input.notAccepted
+                            val reason = prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: plugin.messageConfig.data.input.notAccepted
                             showInput(prompt, reason, reply)
                         }
                     }, null)

@@ -1,5 +1,7 @@
 package mc.xalitoria.menu.paper
 
+import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.message.localeOf
 import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.*
@@ -62,6 +64,9 @@ class XaliMenu : JavaPlugin() {
 
     lateinit var messageConfig: YamlFile<MessageConfig>
         private set
+
+    /** Fills the `{name}`s of the language file's messages, writing numbers the way its language does. */
+    val filler: SafeFiller get() = SafeFiller(localeOf(config.data.language))
 
     lateinit var scope: CoroutineScope
         private set
@@ -211,12 +216,12 @@ class XaliMenu : JavaPlugin() {
         editor.api.onHeld = { edit ->
             val editMsg = messageConfig.data.commands.edit
             val isShared = edit.reason == "shared link"
-            val message = if (isShared) editMsg.heldNotice(edit.from.verbatim(), edit.name.verbatim(), edit.id)
-            else editMsg.heldIpNotice(edit.from.verbatim(), edit.name.verbatim(), edit.id, edit.reason.verbatim())
+            val message = if (isShared) editMsg.heldNotice(filler, edit.from, edit.name, edit.id)
+            else editMsg.heldIpNotice(filler, edit.from, edit.name, edit.id, edit.reason)
             val privWarning = if (edit.privilegedTotal > 0 || edit.privilegedTruncated) {
                 val preview = edit.privileged.take(5).joinToString("; ")
                 val suffix = if (edit.privilegedTotal > 5) "; ... (+${edit.privilegedTotal - 5} more)" else ""
-                editMsg.editsPrivileged(edit.privilegedTotal, "$preview$suffix".verbatim())
+                editMsg.editsPrivileged(filler, edit.privilegedTotal, "$preview$suffix")
             } else null
             server.onlinePlayers.filter { runCatching { it.hasPermission(Permissions.ADMIN) }.getOrDefault(false) }.forEach { admin ->
                 admin info message
@@ -229,12 +234,12 @@ class XaliMenu : JavaPlugin() {
         }
         editor.api.onSaved = { owner, name, reloaded, problems ->
             val editMsg = messageConfig.data.commands.edit
-            val text = if (reloaded) editMsg.savedReloadedNotice(name.verbatim()) else editMsg.savedNotice(name.verbatim())
+            val text = if (reloaded) editMsg.savedReloadedNotice(filler, name) else editMsg.savedNotice(filler, name)
             server.getPlayerExact(owner)?.let { player ->
                 player.scheduler.run(this, {
                     player pass text
                     if (problems.isNotEmpty()) {
-                        player warn messageConfig.data.commands.tools.problems(name.verbatim(), problems.size)
+                        player warn messageConfig.data.commands.tools.problems(filler, name, problems.size)
                         problems.forEach { player info it.verbatim() }
                     }
                 }, null)
@@ -275,9 +280,9 @@ class XaliMenu : JavaPlugin() {
         server.onlinePlayers.forEach { player -> player.scheduler.run(this, { heads.remember(player) }, null) }
         startEditor()
         val before = OpenCommands.registered
-        logger pass messageConfig.data.commands.menu.loaded(menus.load())
+        logger pass messageConfig.data.commands.menu.loaded(filler, menus.load())
         val changed = menus.registered().keys.symmetricDifference(before)
-        if (changed.isNotEmpty()) logger warn messageConfig.data.commands.menu.commandsChanged(changed.joinToString { "/$it" })
+        if (changed.isNotEmpty()) logger warn messageConfig.data.commands.menu.commandsChanged(filler, changed.joinToString { "/$it" })
         debug("Reloaded: language={0}", config.data.language)
         logger.pass(messageConfig.data.commands.reload.pass)
     }
@@ -288,7 +293,7 @@ class XaliMenu : JavaPlugin() {
         if (!config.data.editor.enabled) return
         val settings = config.data.editor
         val failure = editor.start()
-        if (failure != null) logger warn messageConfig.data.commands.edit.notListening("${settings.host}:${settings.port}", failure)
+        if (failure != null) logger warn messageConfig.data.commands.edit.notListening(filler, "${settings.host}:${settings.port}", failure)
         else logger info "The menu editor listens on ${settings.host}:${settings.port}; /xmenu edit prints a link for it."
     }
 

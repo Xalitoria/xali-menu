@@ -1,5 +1,6 @@
 package mc.xalitoria.menu.paper.command
 
+import com.xalitoria.util.message.verbatim
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
@@ -99,7 +100,7 @@ object MenuCommand {
                 if (!sender.allowed()) return@executes Command.SINGLE_SUCCESS
                 val names = plugin.menus.names
                 if (names.isEmpty()) sender info menuMsg.listEmpty
-                else sender info menuMsg.list(names.size, names.joinToString().verbatim())
+                else sender info menuMsg.list(plugin.filler, names.size, names.joinToString())
                 Command.SINGLE_SUCCESS
             }
         )
@@ -192,9 +193,9 @@ object MenuCommand {
 
     private fun stateText(state: Extensions.State): String = when (state) {
         Extensions.State.Registered -> extensionMsg.stateRegistered
-        is Extensions.State.Waiting -> extensionMsg.stateWaiting(state.plugins.joinToString().verbatim())
+        is Extensions.State.Waiting -> extensionMsg.stateWaiting(plugin.filler, state.plugins.joinToString())
         Extensions.State.Skipped -> extensionMsg.stateSkipped
-        is Extensions.State.Failed -> extensionMsg.stateFailed(state.reason.verbatim())
+        is Extensions.State.Failed -> extensionMsg.stateFailed(plugin.filler, state.reason)
     }
 
     private fun listExtensions(ctx: CommandContext<CommandSourceStack>): Int {
@@ -206,9 +207,9 @@ object MenuCommand {
             sender info extensionMsg.none
             return Command.SINGLE_SUCCESS
         }
-        sender info extensionMsg.header(entries.size)
-        for (entry in entries) sender info extensionMsg.line(entry.identifier.verbatim(), entry.version.verbatim(), entry.author.verbatim(), stateText(entry.state))
-        for ([file, reason] in problems) sender warn extensionMsg.problem(file.verbatim(), reason.verbatim())
+        sender info extensionMsg.header(plugin.filler, entries.size)
+        for (entry in entries) sender info extensionMsg.line(plugin.filler, entry.identifier, entry.version, entry.author, stateText(entry.state))
+        for ([file, reason] in problems) sender warn extensionMsg.problem(plugin.filler, file, reason)
         return Command.SINGLE_SUCCESS
     }
 
@@ -217,16 +218,16 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val entry = plugin.extensions.find(id)
         if (entry == null) {
-            sender fail extensionMsg.unknown(id.verbatim())
+            sender fail extensionMsg.unknown(plugin.filler, id)
             return Command.SINGLE_SUCCESS
         }
-        sender info extensionMsg.infoHeader(entry.identifier.verbatim(), entry.version.verbatim(), entry.author.verbatim())
-        sender info extensionMsg.infoLine("file", entry.file.fileName.toString().verbatim())
-        sender info extensionMsg.infoLine("state", stateText(entry.state))
+        sender info extensionMsg.infoHeader(plugin.filler, entry.identifier, entry.version, entry.author)
+        sender info extensionMsg.infoLine(plugin.filler, "file", entry.file.fileName.toString().verbatim())
+        sender info extensionMsg.infoLine(plugin.filler, "state", stateText(entry.state))
         val required = runCatching { entry.extension?.requiredPlugins.orEmpty() }.getOrDefault(emptyList())
-        if (required.isNotEmpty()) sender info extensionMsg.infoLine("requires", required.joinToString().verbatim())
+        if (required.isNotEmpty()) sender info extensionMsg.infoLine(plugin.filler, "requires", required.joinToString().verbatim())
         val added = plugin.extensions.added(entry)
-        sender info extensionMsg.infoLine("adds", if (added.isEmpty()) extensionMsg.addedNone else added.joinToString().verbatim())
+        sender info extensionMsg.infoLine(plugin.filler, "adds", if (added.isEmpty()) extensionMsg.addedNone else added.joinToString().verbatim())
         return Command.SINGLE_SUCCESS
     }
 
@@ -239,7 +240,7 @@ object MenuCommand {
             plugin.extensions.unload()
             val registered = plugin.extensions.load()
             plugin.menus.load()
-            sender pass extensionMsg.reloaded(registered, plugin.extensions.entries.size, plugin.extensions.problems.size)
+            sender pass extensionMsg.reloaded(plugin.filler, registered, plugin.extensions.entries.size, plugin.extensions.problems.size)
         }
         return Command.SINGLE_SUCCESS
     }
@@ -252,10 +253,10 @@ object MenuCommand {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         when (val result = plugin.menus.reload(name)) {
-            MenuManager.Reread.NoFile -> sender fail toolMsg.noFile(name.verbatim())
-            is MenuManager.Reread.Failed -> sender fail toolMsg.unreadable(name.verbatim(), result.reason.verbatim())
+            MenuManager.Reread.NoFile -> sender fail toolMsg.noFile(plugin.filler, name)
+            is MenuManager.Reread.Failed -> sender fail toolMsg.unreadable(plugin.filler, name, result.reason)
             is MenuManager.Reread.Done -> {
-                sender pass toolMsg.reloadedOne(name.verbatim())
+                sender pass toolMsg.reloadedOne(plugin.filler, name)
                 sender.problems(name, result.problems)
             }
         }
@@ -264,7 +265,7 @@ object MenuCommand {
 
     private fun CommandSender.problems(name: String, problems: List<String>) {
         if (problems.isEmpty()) return
-        this warn toolMsg.problems(name.verbatim(), problems.size)
+        this warn toolMsg.problems(plugin.filler, name, problems.size)
         problems.forEach { this info it.verbatim() }
     }
 
@@ -273,15 +274,15 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val entry = plugin.menus.menu(name)
         if (entry == null) {
-            sender fail menuMsg.unknown(name.verbatim())
+            sender fail menuMsg.unknown(plugin.filler, name)
             return Command.SINGLE_SUCCESS
         }
         val menu = entry.menu
         val frames = menu.animation?.frames?.size
         val kind = listOfNotNull("paged".takeIf { menu.pages != null }, "animated".takeIf { frames != null }, "bedrock".takeIf { menu.bedrock != null }).ifEmpty { listOf("simple") }.joinToString(", ")
-        sender info toolMsg.infoHeader(entry.name.verbatim(), kind)
+        sender info toolMsg.infoHeader(plugin.filler, entry.name, kind)
         fun line(label: String, value: Any?) {
-            if (value != null) sender info toolMsg.infoLine(label, value.toString().verbatim())
+            if (value != null) sender info toolMsg.infoLine(plugin.filler, label, value.toString())
         }
         line("title", menu.title)
         line("size", if (menu.type == "chest") "${menu.size} slots" else menu.type)
@@ -314,10 +315,10 @@ object MenuCommand {
             val entry = manager.menu(name)
             val failure = manager.failures.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }
             when {
-                failure != null -> sender fail toolMsg.unreadable(failure.key.verbatim(), failure.value.verbatim())
-                entry == null -> sender fail menuMsg.unknown(name.verbatim())
+                failure != null -> sender fail toolMsg.unreadable(plugin.filler, failure.key, failure.value)
+                entry == null -> sender fail menuMsg.unknown(plugin.filler, name)
                 else -> manager.problemsOf(entry).let { found ->
-                    if (found.isEmpty()) sender pass toolMsg.noProblems(entry.name.verbatim()) else sender.problems(entry.name, found)
+                    if (found.isEmpty()) sender pass toolMsg.noProblems(plugin.filler, entry.name) else sender.problems(entry.name, found)
                 }
             }
             return Command.SINGLE_SUCCESS
@@ -325,14 +326,14 @@ object MenuCommand {
         var bad = 0
         for ([failed, reason] in manager.failures) {
             bad++
-            sender fail toolMsg.unreadable(failed.verbatim(), reason.verbatim())
+            sender fail toolMsg.unreadable(plugin.filler, failed, reason)
         }
         for (entry in manager.menus.sortedBy { it.name }) {
             val found = manager.problemsOf(entry)
             if (found.isNotEmpty()) bad++
             sender.problems(entry.name, found)
         }
-        sender info toolMsg.validated(manager.menus.size + manager.failures.size, bad)
+        sender info toolMsg.validated(plugin.filler, manager.menus.size + manager.failures.size, bad)
         return Command.SINGLE_SUCCESS
     }
 
@@ -346,12 +347,12 @@ object MenuCommand {
         val view = plugin.menus.view(target)
         val bedrockSession = if (view == null) plugin.bedrockForms.session(target) else null
         if (view == null && bedrockSession == null) {
-            sender fail toolMsg.inspectClosed(target.name)
+            sender fail toolMsg.inspectClosed(plugin.filler, target.name)
             return Command.SINGLE_SUCCESS
         }
         if (bedrockSession != null) {
             val profile = Clients.profile(target)
-            sender info toolMsg.inspectHeader(target.name, bedrockSession.name.verbatim())
+            sender info toolMsg.inspectHeader(plugin.filler, target.name, bedrockSession.name)
             sender info "client: ${profile.edition.name.lowercase()} (${profile.os.name.lowercase()}, ${profile.input.name.lowercase()}, ${profile.ui.name.lowercase()})".verbatim()
             sender info "bedrock form: ${bedrockSession.presentation::class.simpleName}, page ${bedrockSession.page + 1}".verbatim()
             return Command.SINGLE_SUCCESS
@@ -363,10 +364,10 @@ object MenuCommand {
                 add("client: ${p.edition.name.lowercase()} (${p.os.name.lowercase()}, ${p.input.name.lowercase()}, ${p.ui.name.lowercase()})")
                 addAll(view.inspect())
             }
-            sender info toolMsg.inspectHeader(target.name, view!!.name.verbatim())
+            sender info toolMsg.inspectHeader(plugin.filler, target.name, view!!.name)
             lines.take(toolMsg.inspectShown).forEach { sender info it.verbatim() }
             if (lines.size > toolMsg.inspectShown) {
-                sender info toolMsg.inspectMore(lines.size - toolMsg.inspectShown)
+                sender info toolMsg.inspectMore(plugin.filler, lines.size - toolMsg.inspectShown)
                 plugin.logger.info(lines.joinToString("\n"))
             }
         }, null)
@@ -382,7 +383,7 @@ object MenuCommand {
         }
         val profile = Clients.profile(target)
         val dialogs = if (Clients.dialogs(target)) "yes" else if (profile.isBedrock && plugin.bedrockForms.available) "bedrock form" else "no"
-        sender info toolMsg.clientInfo(
+        sender info toolMsg.clientInfo(plugin.filler,
             target.name,
             profile.edition.name.lowercase(),
             "${profile.os.name.lowercase()}/${profile.device.name.lowercase()}",
@@ -420,7 +421,7 @@ object MenuCommand {
         if (settings.relay.url.isNotBlank()) {
             plugin.server.asyncScheduler.runNow(plugin) {
                 when (val started = plugin.relay.start(sender.name, menu, readOnly = false, shared = false, autoReload = autoReload, ownerIp = ownerIp, ownerUuid = ownerUuid)) {
-                    is EditorRelay.Started.Failed -> sender fail messages.shareFailed(started.reason)
+                    is EditorRelay.Started.Failed -> sender fail messages.shareFailed(plugin.filler, started.reason)
                     is EditorRelay.Started.Ok -> sender.sendMessage(linkMessage(template.replace("{minutes}", settings.sessionMinutes.toString()), started.link))
                 }
             }
@@ -432,12 +433,12 @@ object MenuCommand {
         }
         val json = plugin.editor.menus.read(menu)?.render(ConfigRenderOptions.concise())
         if (json == null) {
-            sender fail menuMsg.unknown(menu.verbatim())
+            sender fail menuMsg.unknown(plugin.filler, menu)
             return Command.SINGLE_SUCCESS
         }
         val link = EditorLink.data(settings.site, menu, json)
         if (link == null) {
-            sender fail messages.tooBig(menu.verbatim())
+            sender fail messages.tooBig(plugin.filler, menu)
             return Command.SINGLE_SUCCESS
         }
         sender.sendMessage(linkMessage(messages.linkData.replace("{menu}", menu.verbatim()), link))
@@ -450,7 +451,7 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val owner = sender.name.takeIf { sender is Player }
         val direct = plugin.editor.sessions.clearEdit(owner)
-        plugin.server.asyncScheduler.runNow(plugin) { sender info cmdMsg.edit.editStopped(direct + plugin.relay.stop(owner, shared = false)) }
+        plugin.server.asyncScheduler.runNow(plugin) { sender info cmdMsg.edit.editStopped(plugin.filler, direct + plugin.relay.stop(owner, shared = false)) }
         return Command.SINGLE_SUCCESS
     }
 
@@ -469,7 +470,7 @@ object MenuCommand {
             // Opening a session is a request to the relay, which waits for an answer, so it is not made on the server's thread.
             plugin.server.asyncScheduler.runNow(plugin) {
                 when (val started = plugin.relay.start(sender.name, menu, readOnly = readOnly, shared = true, ownerIp = ownerIp, ownerUuid = ownerUuid)) {
-                    is EditorRelay.Started.Failed -> sender fail messages.shareFailed(started.reason)
+                    is EditorRelay.Started.Failed -> sender fail messages.shareFailed(plugin.filler, started.reason)
                     is EditorRelay.Started.Ok -> sender.sendMessage(linkMessage(template.replace("{minutes}", settings.sessionMinutes.toString()), started.link))
                 }
             }
@@ -491,7 +492,7 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val owner = sender.name.takeIf { sender is Player }
         val direct = plugin.editor.sessions.clearShared(owner)
-        plugin.server.asyncScheduler.runNow(plugin) { sender info cmdMsg.edit.shareStopped(direct + plugin.relay.stop(owner, shared = true)) }
+        plugin.server.asyncScheduler.runNow(plugin) { sender info cmdMsg.edit.shareStopped(plugin.filler, direct + plugin.relay.stop(owner, shared = true)) }
         return Command.SINGLE_SUCCESS
     }
 
@@ -502,19 +503,19 @@ object MenuCommand {
         val messages = cmdMsg.edit
         val waiting = plugin.editor.pending.list()
         if (waiting.isEmpty()) { sender info messages.editsNone; return Command.SINGLE_SUCCESS }
-        sender info messages.editsHeader(waiting.size)
+        sender info messages.editsHeader(plugin.filler, waiting.size)
         val now = System.currentTimeMillis()
         for (edit in waiting) {
             val mins = (now - edit.at) / 60_000
             if (edit.reason == "shared link") {
-                sender info messages.editsLine(edit.id, edit.from.verbatim(), edit.name.verbatim(), edit.problems.size, mins)
+                sender info messages.editsLine(plugin.filler, edit.id, edit.from, edit.name, edit.problems.size, mins)
             } else {
-                sender info messages.editsLineReason(edit.id, edit.from.verbatim(), edit.name.verbatim(), edit.problems.size, mins, edit.reason.verbatim())
+                sender info messages.editsLineReason(plugin.filler, edit.id, edit.from, edit.name, edit.problems.size, mins, edit.reason)
             }
             if (edit.privilegedTotal > 0 || edit.privilegedTruncated) {
                 val preview = edit.privileged.take(5).joinToString("; ")
                 val suffix = if (edit.privilegedTotal > 5) "; ... (+${edit.privilegedTotal - 5} more)" else ""
-                sender warn messages.editsPrivileged(edit.privilegedTotal, "$preview$suffix".verbatim())
+                sender warn messages.editsPrivileged(plugin.filler, edit.privilegedTotal, "$preview$suffix")
             }
         }
         return Command.SINGLE_SUCCESS
@@ -526,10 +527,10 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val messages = cmdMsg.edit
         val edit = plugin.editor.pending.get(id)
-        if (edit == null) { sender fail messages.editsUnknown(id); return Command.SINGLE_SUCCESS }
+        if (edit == null) { sender fail messages.editsUnknown(plugin.filler, id); return Command.SINGLE_SUCCESS }
         val mins = (System.currentTimeMillis() - edit.at) / 60_000
-        sender info messages.editsInspectHeader(edit.id, edit.name.verbatim(), edit.from.verbatim(), edit.reason.verbatim(), mins)
-        edit.clientIp?.let { sender info messages.editsInspectIp(it.verbatim()) }
+        sender info messages.editsInspectHeader(plugin.filler, edit.id, edit.name, edit.from, edit.reason, mins)
+        edit.clientIp?.let { sender info messages.editsInspectIp(plugin.filler, it) }
         val scan = mc.xalitoria.menu.paper.editor.EditorGuard.scanPrivilegedActions(edit.menu, limit = 50)
         if (!scan.scannedAll) {
             sender warn "Scan could not inspect the entire menu (nesting or size limit reached); review the file manually before applying.".verbatim()
@@ -538,7 +539,7 @@ object MenuCommand {
         } else {
             val preview = scan.actions.take(10).joinToString("; ")
             val suffix = if (scan.totalFound > 10) "; ... (+${scan.totalFound - 10} more)" else ""
-            sender warn messages.editsPrivileged(scan.totalFound, "$preview$suffix".verbatim())
+            sender warn messages.editsPrivileged(plugin.filler, scan.totalFound, "$preview$suffix")
             for (action in scan.actions) sender info "  - $action".verbatim()
             if (scan.truncated) {
                 sender warn "  ...and ${scan.totalFound - scan.actions.size} more privileged action(s) not shown.".verbatim()
@@ -554,18 +555,18 @@ object MenuCommand {
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val messages = cmdMsg.edit
         val edit = plugin.editor.pending.take(id)
-        if (edit == null) { sender fail messages.editsUnknown(id); return Command.SINGLE_SUCCESS }
+        if (edit == null) { sender fail messages.editsUnknown(plugin.filler, id); return Command.SINGLE_SUCCESS }
         val scan = mc.xalitoria.menu.paper.editor.EditorGuard.scanPrivilegedActions(edit.menu)
         if (!scan.scannedAll) {
-            sender fail messages.editsRefused(id, "menu structure is too complex to verify privileged actions")
+            sender fail messages.editsRefused(plugin.filler, id, "menu structure is too complex to verify privileged actions")
             return Command.SINGLE_SUCCESS
         }
         when (val result = plugin.editor.menus.save(edit.name, edit.menu, reload = true)) {
-            is EditorMenus.Result.Refused -> { sender fail messages.editsRefused(id, result.reason.verbatim()); return Command.SINGLE_SUCCESS }
+            is EditorMenus.Result.Refused -> { sender fail messages.editsRefused(plugin.filler, id, result.reason); return Command.SINGLE_SUCCESS }
             is EditorMenus.Result.Ok -> {
                 val ipNote = edit.clientIp?.let { " (ip=$it)" }.orEmpty()
                 plugin.logger.info("${sender.name} applied edit #$id of '${edit.name}' by ${edit.from} [${edit.reason}]$ipNote")
-                sender pass messages.editsApplied(id, edit.name.verbatim(), "")
+                sender pass messages.editsApplied(plugin.filler, id, edit.name, "")
                 if (result.problems.isNotEmpty()) sender.problems(edit.name, result.problems)
             }
         }
@@ -576,7 +577,7 @@ object MenuCommand {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         val edit = plugin.editor.pending.take(id)
-        sender info (if (edit == null) cmdMsg.edit.editsUnknown(id) else cmdMsg.edit.editsDropped(id))
+        sender info (if (edit == null) cmdMsg.edit.editsUnknown(plugin.filler, id) else cmdMsg.edit.editsDropped(plugin.filler, id))
         return Command.SINGLE_SUCCESS
     }
 
@@ -587,7 +588,7 @@ object MenuCommand {
         val messages = cmdMsg.edit
         val menu = plugin.editor.menus.read(requested)
         if (menu == null) {
-            sender fail menuMsg.unknown(requested.verbatim())
+            sender fail menuMsg.unknown(plugin.filler, requested)
             return Command.SINGLE_SUCCESS
         }
         // The other server has its own folders and plugins: the menu goes there under its name, in the root, and not under a namespace.
@@ -602,14 +603,14 @@ object MenuCommand {
         plugin.server.asyncScheduler.runNow(plugin) {
             when (val res = EditorPush.push(target, name, menu, sender.name)) {
                 is EditorPush.Result.Saved -> {
-                    sender pass (if (res.reloaded) messages.pushSavedReloaded(name.verbatim()) else messages.pushSaved(name.verbatim()))
+                    sender pass (if (res.reloaded) messages.pushSavedReloaded(plugin.filler, name) else messages.pushSaved(plugin.filler, name))
                     if (res.problems.isNotEmpty()) sender.problems(name, res.problems)
                 }
                 is EditorPush.Result.Held -> {
-                    sender info messages.pushHeld(name.verbatim(), res.id, (res.reason ?: "approval required").verbatim())
+                    sender info messages.pushHeld(plugin.filler, name, res.id, (res.reason ?: "approval required"))
                     if (res.problems.isNotEmpty()) sender.problems(name, res.problems)
                 }
-                is EditorPush.Result.Failed -> sender fail messages.pushFailed(name.verbatim(), res.reason.verbatim())
+                is EditorPush.Result.Failed -> sender fail messages.pushFailed(plugin.filler, name, res.reason)
             }
         }
         return Command.SINGLE_SUCCESS
@@ -633,7 +634,7 @@ object MenuCommand {
         val sender = ctx.source.sender
         if (!sender.allowed()) return Command.SINGLE_SUCCESS
         if (plugin.menus.menu(menu) == null) {
-            sender fail menuMsg.unknown(menu.verbatim())
+            sender fail menuMsg.unknown(plugin.filler, menu)
             return Command.SINGLE_SUCCESS
         }
         val player = target ?: sender as? Player
@@ -642,7 +643,7 @@ object MenuCommand {
             return Command.SINGLE_SUCCESS
         }
         plugin.menus.open(player, menu, args)
-        if (player !== sender) sender pass menuMsg.opened(menu.verbatim(), player.name)
+        if (player !== sender) sender pass menuMsg.opened(plugin.filler, menu, player.name)
         return Command.SINGLE_SUCCESS
     }
 
@@ -652,7 +653,7 @@ object MenuCommand {
         .executes { import(it, StringArgumentType.getString(it, "folder"), overwrite) }
 
     private fun CommandSender.help() {
-        if (allowed()) this send cmdMsg.help("xalimenu")
+        if (allowed()) this send cmdMsg.help(plugin.filler, "xalimenu")
     }
 
     /** Whether this sender may use the subcommands, telling them if not. */
@@ -669,7 +670,7 @@ object MenuCommand {
 
         val source = folder?.let(Path::of) ?: plugin.server.pluginsFolder.toPath().resolve("DeluxeMenus")
         if (!source.isDirectory()) {
-            sender fail msg.notAFolder(source.toString().verbatim())
+            sender fail msg.notAFolder(plugin.filler, source.toString())
             return Command.SINGLE_SUCCESS
         }
 
@@ -680,7 +681,7 @@ object MenuCommand {
                 import(sender, source, overwrite)
             } catch (e: Exception) {
                 plugin.logger.fail("Importing from ${source.toString().verbatim()} failed", e)
-                sender fail msg.failed((e.message ?: e::class.simpleName.orEmpty()).verbatim())
+                sender fail msg.failed(plugin.filler, (e.message ?: e::class.simpleName.orEmpty()))
             }
         }
         return Command.SINGLE_SUCCESS
@@ -694,21 +695,21 @@ object MenuCommand {
 
         report.failures.forEach { sender fail it.verbatim() }
         if (report.menus.isEmpty()) {
-            sender warn msg.nothing(source.toString().verbatim())
+            sender warn msg.nothing(plugin.filler, source.toString())
             return@withContext
         }
-        sender pass msg.imported(written.written.size, report.menus.size, target.toString().verbatim())
+        sender pass msg.imported(plugin.filler, written.written.size, report.menus.size, target.toString())
         if (written.written.isNotEmpty()) plugin.menus.load()
         if (written.skipped.isNotEmpty()) {
-            sender warn msg.kept(written.skipped.size, written.skipped.joinToString { it.fileName.toString() }.verbatim())
+            sender warn msg.kept(plugin.filler, written.skipped.size, written.skipped.joinToString { it.fileName.toString() })
         }
 
         val notes = report.menus.flatMap { imported -> imported.warnings.map { "${imported.name}: $it" } }
         if (notes.isNotEmpty()) {
-            sender warn msg.notes(notes.size)
+            sender warn msg.notes(plugin.filler, notes.size)
             notes.take(msg.notesShown).forEach { sender info it.verbatim() }
-            if (notes.size > msg.notesShown) sender info msg.more(notes.size - msg.notesShown)
-            plugin.logger.warn(msg.notes(notes.size) + "\n" + notes.joinToString("\n") { "- ${it.verbatim()}" })
+            if (notes.size > msg.notesShown) sender info msg.more(plugin.filler, notes.size - msg.notesShown)
+            plugin.logger.warn(msg.notes(plugin.filler, notes.size) + "\n" + notes.joinToString("\n") { "- ${it.verbatim()}" })
         }
     }
 }

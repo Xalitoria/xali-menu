@@ -54,7 +54,7 @@ object VariableCommand {
                 operations { ctx ->
                     val name = StringArgumentType.getString(ctx, "player")
                     val id = plugin.server.getPlayerExact(name)?.uniqueId ?: plugin.server.getOfflinePlayerIfCached(name)?.uniqueId
-                    if (id == null) ctx.source.sender fail msg.unknownPlayer(name.verbatim())
+                    if (id == null) ctx.source.sender fail msg.unknownPlayer(plugin.filler, name)
                     id?.let { Scope.Player(it) }
                 }.forEach(node::then)
             }
@@ -78,7 +78,7 @@ object VariableCommand {
                 return Command.SINGLE_SUCCESS
             }
             val owner = scope(ctx) ?: return Command.SINGLE_SUCCESS
-            if (!variables.isAvailable(label)) sender fail msg.unavailable(label.verbatim()) else action(sender, owner)
+            if (!variables.isAvailable(label)) sender fail msg.unavailable(plugin.filler, label) else action(sender, owner)
             return Command.SINGLE_SUCCESS
         }
 
@@ -90,8 +90,8 @@ object VariableCommand {
                     val amount = Variable.parseNumber(StringArgumentType.getString(ctx, "amount"))
                     run(ctx, label) { sender, owner ->
                         if (amount != null && variables.change(owner, label) { change(it, amount) }) {
-                            sender pass msg.changed(label.verbatim(), variables[owner, label]?.value.orEmpty().verbatim())
-                        } else sender fail msg.notANumber(label.verbatim())
+                            sender pass msg.changed(plugin.filler, label, variables[owner, label]?.value.orEmpty())
+                        } else sender fail msg.notANumber(plugin.filler, label)
                     }
                 })
         )
@@ -101,7 +101,7 @@ object VariableCommand {
                 val label = StringArgumentType.getString(ctx, "name")
                 run(ctx, label) { sender, owner ->
                     val value = variables[owner, label]?.value
-                    if (value == null) sender warn msg.unset(label.verbatim()) else sender info msg.got(label.verbatim(), value.verbatim())
+                    if (value == null) sender warn msg.unset(plugin.filler, label) else sender info msg.got(plugin.filler, label, value)
                 }
             }
         )
@@ -111,14 +111,14 @@ object VariableCommand {
             val value = StringArgumentType.getString(ctx, "value")
             val duration = time?.let { Duration.parseOrNull(it) }
             if (time != null && (duration == null || !duration.isPositive())) {
-                ctx.source.sender fail msg.invalidTime(time.verbatim())
+                ctx.source.sender fail msg.invalidTime(plugin.filler, time)
                 return Command.SINGLE_SUCCESS
             }
             debug("{0} sets {1} to '{2}' (expiry {3}, replace {4})", ctx.source.sender.name, label, value, time, replace)
             return run(ctx, label) { sender, owner ->
                 val expiry = duration?.let { Instant.now().plusMillis(it.inWholeMilliseconds) }
-                if (variables.set(owner, label, value, expiry, replace)) sender pass msg.set(label.verbatim(), value.verbatim())
-                else sender warn msg.kept(label.verbatim())
+                if (variables.set(owner, label, value, expiry, replace)) sender pass msg.set(plugin.filler, label, value)
+                else sender warn msg.kept(plugin.filler, label)
             }
         }
 
@@ -139,7 +139,7 @@ object VariableCommand {
             name().suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }.executes { ctx ->
                 val label = StringArgumentType.getString(ctx, "name")
                 run(ctx, label) { sender, owner ->
-                    if (variables.remove(owner, label)) sender pass msg.removed(label.verbatim()) else sender warn msg.missing(label.verbatim())
+                    if (variables.remove(owner, label)) sender pass msg.removed(plugin.filler, label) else sender warn msg.missing(plugin.filler, label)
                 }
             }
         )

@@ -1,5 +1,7 @@
 package mc.xalitoria.menu.paper.runtime
 
+import com.xalitoria.util.message.SafeFiller
+import java.util.Locale
 import com.xalitoria.util.message.PLAIN
 import io.papermc.paper.event.player.AsyncChatEvent
 import mc.xalitoria.menu.paper.XaliMenu
@@ -43,8 +45,8 @@ class Prompt(
     enum class Channel { CHAT, DIALOG, ANVIL, FORM }
 
     /** What to tell the player about a reply turned down with [verdict], or null for nothing. */
-    fun complaint(verdict: Verdict, messages: MessageConfig.Input = MessageConfig.Input()): String? = when (verdict) {
-        Verdict.TOO_LONG -> messages.tooLong(maxLength)
+    fun complaint(verdict: Verdict, messages: MessageConfig.Input = MessageConfig.Input(), filler: SafeFiller = SafeFiller(Locale.ROOT)): String? = when (verdict) {
+        Verdict.TOO_LONG -> messages.tooLong(filler, maxLength)
         Verdict.INVALID -> invalid
         else -> null
     }
@@ -129,7 +131,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
     /** Tells the viewer of [prompt] that their reply was turned down, if there is anything to tell them. */
     fun reject(prompt: Prompt, verdict: Prompt.Verdict) {
         val player = prompt.ctx.player
-        val text = prompt.complaint(verdict, plugin.messageConfig.data.input) ?: return
+        val text = prompt.complaint(verdict, plugin.messageConfig.data.input, plugin.filler) ?: return
         player.scheduler.run(plugin, { player.sendMessage(prompt.ctx.component(text)) }, null)
     }
 

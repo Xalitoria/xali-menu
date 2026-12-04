@@ -460,7 +460,7 @@ class MenuManager(private val plugin: XaliMenu) {
     fun open(player: Player, name: String, args: List<String> = emptyList()) {
         val target = menu(name)
         if (target == null) {
-            player fail plugin.messageConfig.data.commands.menu.unknown(name)
+            player fail plugin.messageConfig.data.commands.menu.unknown(plugin.filler, name)
             return
         }
         player.scheduler.run(plugin, { open(player, target, args) }, null)
@@ -470,7 +470,7 @@ class MenuManager(private val plugin: XaliMenu) {
         val menu = target.menu
         val named = MenuArgs.bind(menu.args, args)
         if (named == null) {
-            player fail plugin.messageConfig.data.commands.menu.usage(menu.commands.firstOrNull() ?: target.name, menu.argsUsage ?: MenuArgs.usage(menu.args))
+            player fail plugin.messageConfig.data.commands.menu.usage(plugin.filler, menu.commands.firstOrNull() ?: target.name, menu.argsUsage ?: MenuArgs.usage(menu.args))
             return
         }
         val ctx = Context(player, target.name, named, plugin.actions)

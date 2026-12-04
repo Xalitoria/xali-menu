@@ -3,7 +3,6 @@ package mc.xalitoria.menu.paper.action
 import net.xalitoria.menu.model.Within
 import net.xalitoria.menu.model.WithinRange
 import com.xalitoria.util.message.fail
-import com.xalitoria.util.message.verbatim
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.menu.paper.XaliMenu
@@ -298,7 +297,7 @@ object Actions {
         override fun run(ctx: MenuContext) {
             val plugin = XaliMenu.INSTANCE
             execute(ctx, plugin.variables) { key ->
-                ctx.player fail plugin.messageConfig.data.commands.variable.unavailable(key.verbatim())
+                ctx.player fail plugin.messageConfig.data.commands.variable.unavailable(plugin.filler, key)
             }
         }
 

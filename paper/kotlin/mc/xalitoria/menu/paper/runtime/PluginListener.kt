@@ -48,6 +48,6 @@ class PluginListener(private val plugin: XaliMenu) : Listener {
     }
 
     fun loadMenus() {
-        plugin.logger pass plugin.messageConfig.data.commands.menu.loaded(plugin.menus.load())
+        plugin.logger pass plugin.messageConfig.data.commands.menu.loaded(plugin.filler, plugin.menus.load())
     }
 }
