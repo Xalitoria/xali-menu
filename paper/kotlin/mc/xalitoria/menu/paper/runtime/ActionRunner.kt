@@ -35,7 +35,10 @@ class ActionRunner(private val plugin: XaliMenu) : Host {
     }
 
     override fun runLater(player: Player, ticks: Long, task: () -> Unit) {
-        player.scheduler.runDelayed(plugin, { task() }, null, ticks.coerceAtLeast(1))
+        player.scheduler.runDelayed(plugin, {
+            if (!player.isOnline || player.isDead) return@runDelayed
+            task()
+        }, null, ticks.coerceAtLeast(1))
     }
 
     /** Folia has no main thread to run the console on; the global region is where console commands go. */

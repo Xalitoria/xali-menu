@@ -46,6 +46,10 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         view.setItem(INPUT, named(prompt.ctx.parse(prompt.initial).take(prompt.maxLength)))
         view.maximumRepairCost = 0
         player.openInventory(view)
+        if (player.openInventory !== view) {
+            open.remove(player.uniqueId)?.let { clear(it.view) }
+            clear(view)
+        }
     }
 
     /** Closes the anvil [player] has open for a prompt, if any; nothing in it is kept. */

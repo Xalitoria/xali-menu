@@ -57,19 +57,39 @@ object Inventory {
     data class GiveItem(val item: Item, val overflow: Overflow = Overflow.DROP) : Action {
         override fun run(ctx: MenuContext) {
             val player = ctx.player
+            if (!player.isOnline || player.isDead) ctx.abort()
             val stack = XaliMenu.INSTANCE.items.build(item, ctx as Context)
-            if (overflow == Overflow.ABORT && !fits(player, stack)) {
+            val stacks = splitLegal(stack)
+            if (overflow == Overflow.ABORT && !fits(player, stacks)) {
                 debug("{0} has no room for {1}", player.name, stack.type)
                 ctx.abort()
             }
-            player.inventory.addItem(stack).values.forEach { player.world.dropItem(player.location, it) }
+            for (part in stacks) {
+                player.inventory.addItem(part).values.forEach { player.world.dropItem(player.location, it) }
+            }
         }
 
-        /** Whether [stack] fits whole, tried on a copy of the inventory so the real one is left alone. */
-        private fun fits(player: Player, stack: ItemStack): Boolean {
+        private fun splitLegal(stack: ItemStack): List<ItemStack> {
+            val max = stack.maxStackSize.coerceAtLeast(1)
+            if (stack.amount <= max) return listOf(stack)
+            val out = ArrayList<ItemStack>((stack.amount + max - 1) / max)
+            var remaining = stack.amount
+            while (remaining > 0) {
+                val part = minOf(remaining, max)
+                out.add(stack.clone().also { it.amount = part })
+                remaining -= part
+            }
+            return out
+        }
+
+        /** Whether all [stacks] fit whole, tried on a copy of the inventory so the real one is left alone. */
+        private fun fits(player: Player, stacks: List<ItemStack>): Boolean {
             val copy = Bukkit.createInventory(null, 36)
             copy.contents = player.inventory.storageContents.map { it?.clone() }.toTypedArray()
-            return copy.addItem(stack.clone()).isEmpty()
+            for (part in stacks) {
+                if (copy.addItem(part.clone()).isNotEmpty()) return false
+            }
+            return true
         }
     }
 

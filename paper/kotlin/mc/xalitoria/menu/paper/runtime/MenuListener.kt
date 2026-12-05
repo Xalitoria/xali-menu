@@ -8,10 +8,13 @@ import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
+import org.bukkit.event.block.BlockDispenseEvent
 import org.bukkit.event.block.BlockPlaceEvent
+import org.bukkit.event.block.CrafterCraftEvent
 import org.bukkit.event.enchantment.EnchantItemEvent
 import org.bukkit.event.enchantment.PrepareItemEnchantEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
+import org.bukkit.event.entity.ItemMergeEvent
 import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.CraftItemEvent
@@ -20,6 +23,8 @@ import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.inventory.InventoryMoveItemEvent
+import org.bukkit.event.inventory.InventoryPickupItemEvent
 import org.bukkit.event.inventory.PrepareAnvilEvent
 import org.bukkit.event.inventory.PrepareGrindstoneEvent
 import org.bukkit.event.inventory.PrepareItemCraftEvent
@@ -282,57 +287,81 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareCraft(event: PrepareItemCraftEvent) {
-        if (event.inventory.getHolder(false) is MenuView) event.inventory.result = null
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.matrix.any(MenuClicks::isMenuDisplayItem)) {
+            event.inventory.result = null
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onCraft(event: CraftItemEvent) {
-        if (event.inventory.getHolder(false) !is MenuView) return
+        if (event.inventory.getHolder(false) !is MenuView &&
+            !event.inventory.matrix.any(MenuClicks::isMenuDisplayItem) &&
+            !MenuClicks.isMenuDisplayItem(event.currentItem)
+        ) return
         event.isCancelled = true
         (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onCrafterCraft(event: CrafterCraftEvent) {
+        val crafter = event.block.state as? org.bukkit.block.Crafter ?: return
+        if (crafter.inventory.contents.any(MenuClicks::isMenuDisplayItem) || MenuClicks.isMenuDisplayItem(event.result)) {
+            event.isCancelled = true
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareAnvil(event: PrepareAnvilEvent) {
-        if (event.inventory.getHolder(false) is MenuView) event.result = null
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
+            event.result = null
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareSmithing(event: PrepareSmithingEvent) {
-        if (event.inventory.getHolder(false) is MenuView) event.result = null
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
+            event.result = null
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onSmith(event: SmithItemEvent) {
-        if (event.inventory.getHolder(false) !is MenuView) return
+        if (event.inventory.getHolder(false) !is MenuView && !event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) return
         event.isCancelled = true
         (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareGrindstone(event: PrepareGrindstoneEvent) {
-        if (event.inventory.getHolder(false) is MenuView) event.result = null
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
+            event.result = null
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareEnchant(event: PrepareItemEnchantEvent) {
-        if (event.inventory.getHolder(false) is MenuView || plugin.menus.view(event.enchanter) != null) {
+        if (event.inventory.getHolder(false) is MenuView || plugin.menus.view(event.enchanter) != null || MenuClicks.isMenuDisplayItem(event.item)) {
             event.isCancelled = true
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onEnchant(event: EnchantItemEvent) {
-        if (event.inventory.getHolder(false) !is MenuView && plugin.menus.view(event.enchanter) == null) return
+        if (event.inventory.getHolder(false) !is MenuView && plugin.menus.view(event.enchanter) == null && !MenuClicks.isMenuDisplayItem(event.item)) return
         event.isCancelled = true
         scheduleResync(event.enchanter, sweep = true)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onTakeLecternBook(event: PlayerTakeLecternBookEvent) {
-        if (plugin.menus.view(event.player) == null) return
+        if (plugin.menus.view(event.player) == null && !MenuClicks.isMenuDisplayItem(event.book)) return
         event.isCancelled = true
         scheduleResync(event.player, sweep = true)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onDispense(event: BlockDispenseEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.item)) event.isCancelled = true
     }
 
     /** Stops leaked menu display or anvil-input blocks from being placed in the world (where placing strips PDC). */
@@ -390,7 +419,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         plugin.inputs.cancel(player)
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrop(event: PlayerDropItemEvent) {
         if (MenuClicks.isMenuDisplayItem(event.itemDrop.itemStack)) {
             event.itemDrop.remove()
@@ -398,12 +427,34 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         }
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onPickup(event: EntityPickupItemEvent) {
         if (MenuClicks.isMenuDisplayItem(event.item.itemStack)) {
             event.isCancelled = true
             event.item.remove()
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onHopperPickup(event: InventoryPickupItemEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.item.itemStack)) {
+            event.isCancelled = true
+            event.item.remove()
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onItemMerge(event: ItemMergeEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.entity.itemStack) || MenuClicks.isMenuDisplayItem(event.target.itemStack)) {
+            event.isCancelled = true
+            if (MenuClicks.isMenuDisplayItem(event.entity.itemStack)) event.entity.remove()
+            if (MenuClicks.isMenuDisplayItem(event.target.itemStack)) event.target.remove()
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInventoryMove(event: InventoryMoveItemEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.item)) event.isCancelled = true
     }
 
     @EventHandler
