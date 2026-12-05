@@ -21,8 +21,8 @@ class PluginListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler
     fun onPluginEnable(event: PluginEnableEvent) {
-        if (event.plugin === plugin || !plugin.menus.isLoaded) return
-        if (plugin.extensions.pluginEnabled(event.plugin.name)) {
+        if (event.plugin === plugin) return
+        if (plugin.extensions.pluginEnabled(event.plugin.name) && plugin.menus.isLoaded) {
             plugin.logger info "${event.plugin.name} was enabled; its extensions are registered and the menus are read again."
             loadMenus()
         }
@@ -43,7 +43,7 @@ class PluginListener(private val plugin: XaliMenu) : Listener {
 
     /** The first reading: the extensions first, then the menus that use what they added. */
     fun start() {
-        plugin.extensions.load()
+        plugin.extensions.ensureLoaded()
         loadMenus()
     }
 

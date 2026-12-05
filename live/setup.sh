@@ -105,7 +105,6 @@ if [ -n "${XM_ESSENTIALS:-}" ]; then
   cp "$XM_ESSENTIALS" "$server/plugins/"
   rm -f "$server/plugins/XaliMenu/extensions/"{essentials,kits,kitpreview,kiteditor}.jar
   cp "$ess_jar" "$server/plugins/XaliMenu/extensions/essentials.jar"
-  cp "$ess_module"/menus/*.conf "$server/plugins/XaliMenu/menus/"
   cp "$ess_module"/live/bot/* "$dir/bot/"
 fi
 # XM_EDITOR=1 turns the web editor's endpoint on (port XM_EDITOR_PORT, default 8123; XM_EDITOR_PACK is the pack zip to show).

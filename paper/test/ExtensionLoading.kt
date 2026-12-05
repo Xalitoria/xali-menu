@@ -206,8 +206,13 @@ class ExtensionLoading {
     @Test
     fun loadingTwiceWithoutUnloadingIsAMistake() {
         jar("plain", "fixture/ext/plain")
+        assertFalse(extensions.isLoaded)
         extensions.load()
+        assertTrue(extensions.isLoaded)
+        assertEquals(1, extensions.ensureLoaded(), "ensureLoaded is idempotent once loaded")
         assertFailsWith<IllegalStateException> { extensions.load() }
+        extensions.unload()
+        assertFalse(extensions.isLoaded)
     }
 
     @Test

@@ -28,7 +28,9 @@ object OpenCommands {
         private set
 
     fun register(registrar: Commands) {
-        // Plugins may have registered folders of menus since the labels were first read.
+        // Load extensions whose required plugins are already enabled so their shipped menus can claim Brigadier commands too.
+        plugin.extensions.ensureLoaded()
+        // Plugins and extensions may have registered folders of menus since the labels were first read.
         plugin.menus.scan()
         val labels = plugin.menus.registered()
         claim(labels.keys)

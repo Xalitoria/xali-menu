@@ -99,10 +99,16 @@ class Extensions(
     private val lock = Any()
 
     @Volatile
+    private var loaded = false
+
+    @Volatile
     private var found: List<Entry> = emptyList()
 
     @Volatile
     private var broken: Map<String, String> = emptyMap()
+
+    /** Whether [load] has run since the last [unload]. */
+    val isLoaded: Boolean get() = loaded
 
     /** The extensions that were found, in the order of their jars. */
     val entries: List<Entry> get() = found
@@ -115,12 +121,18 @@ class Extensions(
     /** What [entry] added, as `kind name`. */
     fun added(entry: Entry): List<String> = registry.addedBy(entry.owner)
 
+    /** Loads the extensions if they have not been loaded yet, returning how many are registered. */
+    fun ensureLoaded(): Int = synchronized(lock) {
+        if (loaded) found.count { it.state == State.Registered } else load()
+    }
+
     /**
      * Reads the jars of the folder and registers what can be registered now. The folder is made when it is not there. Call [unload]
      * first when there are extensions already. @return how many are registered
      */
     fun load(): Int = synchronized(lock) {
-        check(found.isEmpty() && broken.isEmpty()) { "The extensions are loaded; unload them first" }
+        check(!loaded && found.isEmpty() && broken.isEmpty()) { "The extensions are loaded; unload them first" }
+        loaded = true
         if (!host.folder.isDirectory()) {
             runCatching { Files.createDirectories(host.folder) }
             return 0
@@ -157,6 +169,7 @@ class Extensions(
     fun unload() = synchronized(lock) {
         for (entry in found.asReversed()) retire(entry)
         val loaders = found.map { it.loader }.distinct()
+        loaded = false
         found = emptyList()
         broken = emptyMap()
         loaders.forEach(host::release)

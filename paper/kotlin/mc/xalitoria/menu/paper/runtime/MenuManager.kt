@@ -653,4 +653,17 @@ class MenuManager(private val plugin: XaliMenu) {
     fun registered(): Map<String, String> = registeredMap
 
     fun intercepted(): Map<String, String> = interceptedMap
+
+    /**
+     * Commands [MenuListener] intercepts: [intercepted] plus any single-word command in [registered] that was not
+     * registered with Brigadier at startup (such as a menu added by an extension after startup or via `/xmenu reload`).
+     */
+    fun commandsToIntercept(alreadyRegistered: Set<String>): Map<String, String> {
+        val extra = registeredMap.filterKeys { it !in alreadyRegistered }
+        if (extra.isEmpty()) return interceptedMap
+        return LinkedHashMap<String, String>(interceptedMap.size + extra.size).apply {
+            putAll(extra)
+            putAll(interceptedMap)
+        }
+    }
 }

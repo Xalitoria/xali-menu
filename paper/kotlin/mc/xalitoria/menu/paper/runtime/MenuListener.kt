@@ -3,6 +3,7 @@ package mc.xalitoria.menu.paper.runtime
 import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.bedrock.BedrockPlanner
+import mc.xalitoria.menu.paper.command.OpenCommands
 import org.bukkit.GameMode
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
@@ -480,14 +481,15 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     }
 
     /**
-     * Opens a menu for commands that cannot be registered as commands: the ones of several words, and the ones of menus
-     * that ask not to be registered. A command that is registered runs normally.
+     * Opens a menu for commands that cannot be registered as commands (multi-word labels or `register = false`), and
+     * for single-word menu commands that were loaded after startup (e.g. from an extension whose plugin enabled later
+     * or via `/xmenu extensions reload`) and therefore were not registered with Brigadier.
      */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     fun onCommand(event: PlayerCommandPreprocessEvent) {
         val typed = event.message.removePrefix("/").trim()
         val lower = typed.lowercase()
-        val match = plugin.menus.intercepted().entries
+        val match = plugin.menus.commandsToIntercept(OpenCommands.registered).entries
             .filter { lower == it.key || lower.startsWith("${it.key} ") }
             .maxByOrNull { it.key.length } ?: return
         event.isCancelled = true
