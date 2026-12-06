@@ -19,6 +19,10 @@ class Overlay(val top: Int) {
     @Volatile
     var windowId = UNBOUND
 
+    /** Last container state id sent by the server for this window, echoed on incremental `SET_SLOT` packets. */
+    @Volatile
+    var stateId = 0
+
     /** What goes in each slot of the player's inventory, as the stacks of the server. */
     @Volatile
     var items: Map<Int, ItemStack> = emptyMap()
@@ -57,6 +61,9 @@ interface ScreenBackend {
 
     /** The form in which the library's packets carry [stack]. */
     fun pack(stack: ItemStack): Any
+
+    /** Sends a single `SET_SLOT` packet directly when supported; returns false to fall back to `updateInventory()`. */
+    fun sendSlot(player: Player, windowId: Int, stateId: Int, slot: Int, packed: Any): Boolean = false
 
     /** Stops listening. */
     fun stop()
@@ -130,7 +137,14 @@ class Screens(private val plugin: XaliMenu) {
     }
 
     /** Whether [player] currently has a bound or pending inventory overlay. */
-    fun hasOverlay(player: Player): Boolean = bound.containsKey(player.uniqueId) || pending.containsKey(player.uniqueId)
+    fun hasOverlay(player: Player): Boolean = hasPendingOrBound(player.uniqueId)
+
+    /** Fast O(1) guard for Netty packet threads before decoding WINDOW_ITEMS / SET_SLOT packets. */
+    fun hasBound(id: UUID): Boolean = bound.isNotEmpty() && bound.containsKey(id)
+
+    /** Fast O(1) guard for Netty packet threads before decoding OPEN_WINDOW packets. */
+    fun hasPendingOrBound(id: UUID): Boolean =
+        (pending.isNotEmpty() && pending.containsKey(id)) || (bound.isNotEmpty() && bound.containsKey(id))
 
     /** The menu of [player] is about to open a window of [top] slots of its own: its overlay is ready for the packet that opens it. */
     fun expect(player: Player, top: Int) {
@@ -142,10 +156,54 @@ class Screens(private val plugin: XaliMenu) {
     fun show(player: Player, items: Map<Int, ItemStack>) {
         val backend = backend ?: return
         val overlay = pending[player.uniqueId] ?: bound[player.uniqueId] ?: return
+        val prevItems = overlay.items
+        val prevPacked = overlay.packed
+        val nextPacked = HashMap<Int, Any>(items.size * 2)
+        val dirtySlots = ArrayList<Pair<Int, Any>>()
+        var removedAny = false
+        for (entry in items) {
+            val idx = windowIndex(overlay.top, entry.key)
+            val prevStack = prevItems[entry.key]
+            val reused = if (prevStack != null && prevStack == entry.value) prevPacked[idx] else null
+            val packed = reused ?: backend.pack(entry.value).also { dirtySlots.add(idx to it) }
+            nextPacked[idx] = packed
+        }
+        if (prevItems.isNotEmpty() && prevItems.keys.any { it !in items }) removedAny = true
         overlay.items = items
-        overlay.packed = items.entries.associate { windowIndex(overlay.top, it.key) to backend.pack(it.value) }
-        // A window the client has is sent its contents again, through the rewrite; one that is opening gets them with it.
-        if (overlay.windowId != Overlay.UNBOUND) player.updateInventory()
+        overlay.packed = nextPacked
+        val wid = overlay.windowId
+        // A window the client has is updated incrementally via SET_SLOT when only overlay items changed (none removed).
+        if (wid != Overlay.UNBOUND) {
+            if (!removedAny && dirtySlots.isNotEmpty()) {
+                val stateId = overlay.stateId
+                var allSent = true
+                for ([idx, packed] in dirtySlots) {
+                    if (!backend.sendSlot(player, wid, stateId, idx, packed)) {
+                        allSent = false
+                        break
+                    }
+                }
+                if (!allSent) player.updateInventory()
+            } else if (removedAny) {
+                player.updateInventory()
+            }
+        }
+    }
+
+    /** Updates one already-shown overlay [slot] in place without repacking other slots or resending the full window. */
+    fun showSlot(player: Player, slot: Int, stack: ItemStack) {
+        val backend = backend ?: return
+        val overlay = pending[player.uniqueId] ?: bound[player.uniqueId] ?: return
+        val idx = windowIndex(overlay.top, slot)
+        val packed = backend.pack(stack)
+        val nextItems = HashMap(overlay.items).apply { put(slot, stack) }
+        val nextPacked = HashMap(overlay.packed).apply { put(idx, packed) }
+        overlay.items = nextItems
+        overlay.packed = nextPacked
+        val wid = overlay.windowId
+        if (wid != Overlay.UNBOUND && !backend.sendSlot(player, wid, overlay.stateId, idx, packed)) {
+            player.updateInventory()
+        }
     }
 
     /**

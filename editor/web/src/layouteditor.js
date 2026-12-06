@@ -11,7 +11,12 @@ import { COLUMNS, grid, paint, rowsOf, counts, strays } from './layout.js'
 
 /** What to do when the pointer is let go after painting (write the grid to the menu), set by the grid being painted; one listener serves every grid. */
 let finishPainting = null
-if (typeof window !== 'undefined') window.addEventListener('pointerup', () => { const finish = finishPainting; finishPainting = null; finish?.() })
+const endStroke = () => { const finish = finishPainting; finishPainting = null; finish?.() }
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerup', endStroke)
+  window.addEventListener('pointercancel', endStroke)
+  window.addEventListener('blur', endStroke)
+}
 
 /** The tool that is painting: a character of the matrix map, or a space (erase). It stays when the panel is drawn again. */
 let chosen = ' '
@@ -81,19 +86,20 @@ export function matrixEditor(store, path = ['matrix'], value = null, menu = null
   }
 
   const commit = () => writeMatrix(cells, liveMatrix().map ?? {})
+  let strokeChar = chosen
 
   // Painting: the pointer down on a cell paints it, and so does entering another while it is down; the menu is written when it is let go.
   const at = (event) => { const cell = event.target.closest?.('.layout-cell'); return cell && !cell.disabled ? [Number(cell.dataset.row), Number(cell.dataset.column)] : null }
-  const put = (place) => {
+  const put = (place, char = strokeChar) => {
     if (!place) return
-    const next = paint(cells, rowsOfMenu(), place[0], place[1], chosen)
+    const next = paint(cells, rowsOfMenu(), place[0], place[1], char)
     if (JSON.stringify(next) === JSON.stringify(cells)) return
     cells = next
     drawBoard()
   }
-  board.addEventListener('pointerdown', (event) => { const place = at(event); if (!place || event.button > 2) return; event.preventDefault(); finishPainting = commit; if (event.button === 2) chosen = ' '; put(place) })
+  board.addEventListener('pointerdown', (event) => { const place = at(event); if (!place || event.button > 2) return; event.preventDefault(); strokeChar = event.button === 2 ? ' ' : chosen; finishPainting = commit; put(place, strokeChar) })
   board.addEventListener('contextmenu', (event) => event.preventDefault())
-  board.addEventListener('pointerover', (event) => { if (finishPainting === commit) put(at(event)) })
+  board.addEventListener('pointerover', (event) => { if (finishPainting === commit) put(at(event), strokeChar) })
 
   // The palette: `matrix.map`, a single character and the item it names.
   const drawPalette = () => {

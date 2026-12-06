@@ -31,6 +31,7 @@ interface XaliMenuApi {
      */
     fun open(player: Player, menu: String, args: List<String>)
 
+    /** Opens [menu] for [player] on the next tick of their region with no command arguments. */
     fun open(player: Player, menu: String)
 
     /**
@@ -95,6 +96,7 @@ interface XaliMenuApi {
      */
     fun registerActivator(owner: Plugin, name: String, type: ActivatorType): ActivatorSource
 
+    /** Registers an [ItemSource] owned by [owner] for resolving custom prefixed item identifiers in menus. */
     fun registerItemSource(owner: Plugin, source: ItemSource)
 
     /**

@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  * are only kept as hashes, and are found by hash, so a token cannot be guessed from how long a comparison takes.
  */
 internal class EditorSessions(private val minutes: () -> Int, private val now: () -> Long = System::currentTimeMillis) {
+    /** Active direct-HTTP web editor session metadata. */
     data class Session(
         val owner: String,
         var expires: Long,

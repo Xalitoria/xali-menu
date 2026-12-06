@@ -49,7 +49,7 @@ object PlayerConditions {
      * limit. A limit that is not a number never lets anything through.
      */
     fun within(ctx: MenuContext, value: Double, min: String?, max: String?): Boolean {
-        fun limit(text: String?): BigDecimal? = text?.let { ctx.parse(it).trim().toBigDecimalOrNull() }
+        fun limit(text: String?): BigDecimal? = text?.let { net.xalitoria.menu.Variable.parseNumber(ctx.parse(it)) }
         val low = limit(min)
         val high = limit(max)
         if (min != null && low == null || max != null && high == null) return false
@@ -206,6 +206,7 @@ object PlayerConditions {
     /** A variable called [name] exists (and has not expired), a global one or, with [scope] `PLAYER`, the viewer's own. */
     @Serializable @SerialName("variable-exists")
     data class VariableExists(val name: String, val scope: Scope = Scope.GLOBAL) : Condition {
+        /** Variable store scope checked by [VariableExists] and [Cooldown]. */
         enum class Scope { GLOBAL, PLAYER }
 
         override fun test(ctx: MenuContext): Boolean = XaliMenu.INSTANCE.variables[owner(ctx, scope), ctx.parse(name)] != null
@@ -225,8 +226,10 @@ object PlayerConditions {
         }
     }
 
+    private val NON_COOLDOWN_CHAR = Regex("[^A-Za-z0-9_]")
+
     /** The name of the variable that holds the cooldown [key]. */
-    fun variable(key: String): String = "cooldown_" + key.trim().replace(Regex("[^A-Za-z0-9_]"), "_")
+    fun variable(key: String): String = "cooldown_" + key.trim().replace(NON_COOLDOWN_CHAR, "_")
 
     /**
      * Holds when the viewer's client matches every given filter: [edition] (`JAVA` or `BEDROCK`), [devices] (`PC`,

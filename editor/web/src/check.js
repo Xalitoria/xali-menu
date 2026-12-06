@@ -31,18 +31,20 @@ export function slotCount(menu) {
 /**
  * @param {import('./schema.js').Schema} schema
  * @param {object} menu
+ * @param {object|null} [known]
+ * @param {{normalized?: boolean}} [options]
  * @returns {{path: Array, message: string}[]}
  */
-export function check(schema, menu, known = null) {
+export function check(schema, menu, known = null, { normalized: alreadyNormalized = false } = {}) {
   const problems = []
   const walk = new Walker(schema, problems)
   walk.object(schema.root, menu, [])
   if (known) materials(menu, known, problems)
   // The rest looks at the menu as the editor holds it, with what is written the easy way written the one way.
-  const normalized = normalize(schema, menu)
+  const normalized = alreadyNormalized ? menu : normalize(schema, menu)
   slots(normalized, problems)
   bedrock(normalized, problems)
-  safety(normalized, problems)
+  safety(normalized, problems, known)
   return problems
 }
 
@@ -172,7 +174,8 @@ function slots(menu, problems) {
       else if (!(name in (menu.items ?? {}))) problems.push({ path: ['matrix', 'map', character], message: `the item '${name}' is not in items` })
     }
   }
-  for (const [name, item] of Object.entries(menu.items ?? {})) {
+  for (const [name, item] of Object.entries(isObject(menu.items) ? menu.items : {})) {
+    if (!isObject(item)) continue
     const claimed = [item.slot, ...(item.slots ?? [])].filter((n) => typeof n === 'number')
     // A negative slot is told by the limits the model gives; here is what the size of this menu adds.
     for (const slot of claimed) if (slot >= count) problems.push({ path: ['items', name, 'slot'], message: `slot ${slot} is outside the menu (0 to ${count - 1}); the slots after it are the player's inventory, which an item of the menu draws only with 'inventory-slots'` })
@@ -245,19 +248,34 @@ function bedrock(menu, problems) {
  * Items whose material is not an item that [known] (see `knownItems`) lists: a key of the game that does not exist, or an item that the server's plugin of that source does not have,
  * with the one it was probably meant to be, as the plugin says it. A source the editor has no list of (heads, another plugin's items) and text with a placeholder are left alone.
  */
+function checkMaterial(item, path, known, problems) {
+  const text = typeof item?.material === 'string' ? item.material.trim() : ''
+  if (!text || /[%{]/.test(text)) return
+  const colon = text.indexOf(':')
+  const prefix = colon < 0 ? '' : text.slice(0, colon).toLowerCase()
+  const name = colon < 0 ? text : text.slice(colon + 1)
+  if (name.includes(':')) return
+  let pool, what, word
+  if (prefix === '' || prefix === 'minecraft') { pool = known.vanilla; what = 'an item of the game'; word = name.toLowerCase() }
+  else if (known.custom.has(prefix)) { pool = known.custom.get(prefix); what = `an item of ${prefix}`; word = name }
+  else return
+  if (!pool.has(word)) problems.push({ path: [...path, 'material'], message: `'${text}' isn't ${what}${hint(word, [...pool])}` })
+}
+
 function materials(menu, known, problems) {
-  for (const [id, item] of Object.entries(menu.items ?? {})) {
-    const text = typeof item?.material === 'string' ? item.material.trim() : ''
-    if (!text || /[%{]/.test(text)) continue
-    const colon = text.indexOf(':')
-    const prefix = colon < 0 ? '' : text.slice(0, colon).toLowerCase()
-    const name = colon < 0 ? text : text.slice(colon + 1)
-    if (name.includes(':')) continue
-    let pool, what, word
-    if (prefix === '' || prefix === 'minecraft') { pool = known.vanilla; what = 'an item of the game'; word = name.toLowerCase() }
-    else if (known.custom.has(prefix)) { pool = known.custom.get(prefix); what = `an item of ${prefix}`; word = name }
-    else continue
-    if (!pool.has(word)) problems.push({ path: ['items', id, 'material'], message: `'${text}' isn't ${what}${hint(word, [...pool])}` })
+  for (const [id, item] of Object.entries(menu.items ?? {})) checkMaterial(item, ['items', id], known, problems)
+  if (isObject(menu.pages)) {
+    if (isObject(menu.pages.item)) checkMaterial(menu.pages.item, ['pages', 'item'], known, problems)
+    if (isObject(menu.pages.empty)) checkMaterial(menu.pages.empty, ['pages', 'empty'], known, problems)
+    if (isObject(menu.pages.matrix?.templates)) {
+      for (const [ch, tmpl] of Object.entries(menu.pages.matrix.templates)) checkMaterial(tmpl, ['pages', 'matrix', 'templates', ch], known, problems)
+    }
+  }
+  if (Array.isArray(menu.animation?.frames)) {
+    menu.animation.frames.forEach((frame, fi) => {
+      if (!isObject(frame?.items)) return
+      for (const [id, item] of Object.entries(frame.items)) checkMaterial(item, ['animation', 'frames', fi, 'items', id], known, problems)
+    })
   }
 }
 
@@ -298,12 +316,57 @@ function canAbortCharge(a) {
 
 const isPlaceholder = (v) => typeof v === 'string' && /[%{]/.test(v)
 
-/** Checks deposit safety, action bounds (`variable.min/max`), and positive-only amounts across the menu. */
-function safety(menu, problems) {
+/** Checks deposit safety, action/condition/pages invariants, and positive-only amounts across the menu. */
+function safety(menu, problems, known = null) {
   const hasOverlay = Object.values(menu.items ?? {}).some((it) => Array.isArray(it?.['inventory-slots']) && it['inventory-slots'].length > 0)
+
+  const checkCondition = (c, path) => {
+    if (!isObject(c)) return
+    if (c.type === 'held-item' && c.hand !== undefined) {
+      const hand = String(c.hand).toUpperCase()
+      if (hand !== 'HAND' && hand !== 'OFF_HAND') {
+        problems.push({ path: [...path, 'hand'], message: `hand must be HAND or OFF_HAND, not '${c.hand}'` })
+      }
+    }
+    if (c.type === 'near' && c.distance !== undefined) {
+      const d = numberOf(c.distance, null)
+      if (d !== null && d <= 0) problems.push({ path: [...path, 'distance'], message: `distance must be above 0, not ${c.distance}` })
+    }
+    if (c.type === 'client') {
+      const hasAny = c.edition != null || c.dialogs != null || c['min-protocol'] != null || c['max-protocol'] != null || c['min-version'] != null || c['max-version'] != null
+      if (!hasAny) problems.push({ path, message: 'client condition needs at least one filter (edition, dialogs, or protocol/version bounds)' })
+    }
+    if (c.type === 'gamemode' && Array.isArray(c.modes) && c.modes.length === 0) {
+      problems.push({ path: [...path, 'modes'], message: 'gamemode needs at least one mode' })
+    }
+    if (c.type === 'world' && Array.isArray(c.names) && c.names.length === 0) {
+      problems.push({ path: [...path, 'names'], message: 'world needs at least one world name' })
+    }
+    if (c.type === 'not' && isObject(c.condition)) checkCondition(c.condition, [...path, 'condition'])
+    if ((c.type === 'all' || c.type === 'any') && Array.isArray(c.conditions)) {
+      c.conditions.forEach((child, i) => checkCondition(child, [...path, 'conditions', i]))
+    }
+  }
 
   const checkAction = (a, path) => {
     if (!isObject(a)) return
+    if (a.type === 'give-item' && known && isObject(a.item)) checkMaterial(a.item, [...path, 'item'], known, problems)
+    if (a.type === 'page') {
+      const hasBy = a.by !== undefined && a.by !== null
+      const hasTo = a.to !== undefined && a.to !== null && String(a.to) !== ''
+      if (hasBy === hasTo) problems.push({ path, message: 'page needs either by or to, not both or neither' })
+    }
+    if (a.type === 'title') {
+      const t = typeof a.title === 'string' ? a.title : ''
+      const s = typeof a.subtitle === 'string' ? a.subtitle : ''
+      if (!t && !s) problems.push({ path, message: 'title needs a title or a subtitle' })
+    }
+    if (a.type === 'random' && Array.isArray(a.actions) && a.actions.length === 0) {
+      problems.push({ path: [...path, 'actions'], message: 'random needs at least one action' })
+    }
+    if (a.type === 'book' && Array.isArray(a.pages) && a.pages.length === 0) {
+      problems.push({ path: [...path, 'pages'], message: 'book needs at least one page' })
+    }
     if (a.type === 'variable') {
       const op = String(a.op ?? 'SET').toUpperCase()
       const hasMin = a.min !== undefined && a.min !== null && String(a.min).trim() !== ''
@@ -334,7 +397,20 @@ function safety(menu, problems) {
       a.actions.forEach((child, i) => checkAction(child, [...path, 'actions', i]))
     }
     if (a.type === 'input') {
-      if (Array.isArray(a.then)) a.then.forEach((child, i) => checkAction(child, [...path, 'then', i]))
+      if (Array.isArray(a.then)) {
+        if (a.then.length === 0) problems.push({ path: [...path, 'then'], message: 'input needs at least one action in then' })
+        a.then.forEach((child, i) => checkAction(child, [...path, 'then', i]))
+      }
+      if (a.cancel !== undefined && String(a.cancel).trim() === '') {
+        problems.push({ path: [...path, 'cancel'], message: 'cancel cannot be empty' })
+      }
+      const maxLen = typeof a['max-length'] === 'number' ? a['max-length'] : 256
+      if (typeof a.initial === 'string' && !isPlaceholder(a.initial) && a.initial.length > maxLen) {
+        problems.push({ path: [...path, 'initial'], message: `initial is longer than max-length (${maxLen})` })
+      }
+      if (typeof a.match === 'string' && a.match.length > 0) {
+        try { new RegExp(a.match) } catch { problems.push({ path: [...path, 'match'], message: `'${a.match}' is not a valid regular expression` }) }
+      }
       if (Array.isArray(a['on-cancel'])) a['on-cancel'].forEach((child, i) => checkAction(child, [...path, 'on-cancel', i]))
     }
   }
@@ -346,10 +422,14 @@ function safety(menu, problems) {
 
   const checkGate = (gate, path) => {
     if (!isObject(gate)) return
+    checkActionList(gate.pass, [...path, 'pass'])
     checkActionList(gate.deny, [...path, 'deny'])
     if (Array.isArray(gate.require)) {
       gate.require.forEach((entry, i) => {
-        if (isObject(entry)) checkActionList(entry.deny, [...path, 'require', i, 'deny'])
+        if (!isObject(entry)) return
+        checkCondition(entry.condition, [...path, 'require', i, 'condition'])
+        checkActionList(entry.pass, [...path, 'require', i, 'pass'])
+        checkActionList(entry.deny, [...path, 'require', i, 'deny'])
       })
     }
   }
@@ -370,6 +450,7 @@ function safety(menu, problems) {
         problems.push({ path: [...path, 'accept'], message: "accepts items, which can't work in a menu that draws in the player's inventory" })
       }
       const thenList = Array.isArray(item.accept.then) ? item.accept.then : []
+      if (thenList.length === 0) problems.push({ path: [...path, 'accept', 'then'], message: 'accept needs at least one action in then' })
       checkActionList(thenList, [...path, 'accept', 'then'])
       checkActionList(item.accept.reject, [...path, 'accept', 'reject'])
       let sawCommit = false
@@ -395,16 +476,60 @@ function safety(menu, problems) {
   }
   for (const [id, item] of Object.entries(menu.items ?? {})) checkItem(item, ['items', id])
   if (isObject(menu.pages)) {
-    if (isObject(menu.pages.item)) checkItem(menu.pages.item, ['pages', 'item'])
-    if (isObject(menu.pages.empty)) checkItem(menu.pages.empty, ['pages', 'empty'])
-    if (isObject(menu.pages.matrix?.templates)) {
-      for (const [ch, tmpl] of Object.entries(menu.pages.matrix.templates)) checkItem(tmpl, ['pages', 'matrix', 'templates', ch])
+    const p = menu.pages
+    const pSlots = Array.isArray(p.slots) ? p.slots : []
+    const pLayout = Array.isArray(p.layout) ? p.layout : []
+    const hasMatrix = isObject(p.matrix)
+    if (pSlots.length > 0 && pLayout.length > 0) {
+      problems.push({ path: ['pages', 'layout'], message: 'pages take slots or a layout, not both' })
+    }
+    if (hasMatrix && (pSlots.length > 0 || pLayout.length > 0)) {
+      problems.push({ path: ['pages', 'matrix'], message: 'pages take a matrix, or slots, or a layout, only one of them' })
+    }
+    if (hasMatrix && isObject(p.item)) {
+      problems.push({ path: ['pages', 'item'], message: 'pages with a matrix take their items from matrix.templates, not from item' })
+    }
+    if (!hasMatrix && !isObject(p.item)) {
+      problems.push({ path: ['pages', 'item'], message: 'pages need an item for each element, or a matrix with templates' })
+    }
+    const cellChar = p.cell === undefined ? 'x' : String(p.cell)
+    if ([...cellChar].length !== 1) {
+      problems.push({ path: ['pages', 'cell'], message: `pages.cell must be a single character, not '${cellChar}'` })
+    }
+    pLayout.forEach((row, r) => {
+      if ([...String(row ?? '')].length > 9) problems.push({ path: ['pages', 'layout', r], message: 'a row of pages.layout has more than 9 characters' })
+    })
+    if (new Set(pSlots).size !== pSlots.length) {
+      problems.push({ path: ['pages', 'slots'], message: 'a slot is listed twice in pages.slots' })
+    }
+    if (hasMatrix) {
+      const mCells = Array.isArray(p.matrix.cells) ? p.matrix.cells : []
+      const mTemplates = isObject(p.matrix.templates) ? p.matrix.templates : {}
+      mCells.forEach((row, r) => {
+        if ([...String(row ?? '')].length > 9) problems.push({ path: ['pages', 'matrix', 'cells', r], message: 'a row of pages.matrix.cells has more than 9 characters' })
+      })
+      for (const key of Object.keys(mTemplates)) {
+        if ([...key].length !== 1) problems.push({ path: ['pages', 'matrix', 'templates', key], message: `pages.matrix.templates keys must be single characters, not '${key}'` })
+      }
+      const matched = mCells.some((row) => [...String(row ?? '')].some((c) => Object.hasOwn(mTemplates, c)))
+      if (!matched) problems.push({ path: ['pages', 'matrix'], message: 'pages.matrix needs at least one cell matching a template key' })
+    } else if (pLayout.length > 0) {
+      const matched = [...cellChar].length === 1 && pLayout.some((row) => [...String(row ?? '')].includes(cellChar))
+      if (!matched) problems.push({ path: ['pages', 'layout'], message: `pages.layout has no '${cellChar}' cells` })
+    } else if (pSlots.length === 0) {
+      problems.push({ path: ['pages', 'slots'], message: 'pages need at least one slot' })
+    }
+    if (isObject(p.item)) checkItem(p.item, ['pages', 'item'])
+    if (isObject(p.empty)) checkItem(p.empty, ['pages', 'empty'])
+    if (isObject(p.matrix?.templates)) {
+      for (const [ch, tmpl] of Object.entries(p.matrix.templates)) checkItem(tmpl, ['pages', 'matrix', 'templates', ch])
     }
   }
   if (isObject(menu.animation)) {
     checkActionList(menu.animation['on-start'], ['animation', 'on-start'])
     checkActionList(menu.animation['on-end'], ['animation', 'on-end'])
     if (Array.isArray(menu.animation.frames)) {
+      if (menu.animation.frames.length === 0) problems.push({ path: ['animation', 'frames'], message: 'animation needs at least one frame' })
       menu.animation.frames.forEach((frame, fi) => {
         if (!isObject(frame)) return
         checkGate(frame.require, ['animation', 'frames', fi, 'require'])

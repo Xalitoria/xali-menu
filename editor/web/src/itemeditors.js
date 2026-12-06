@@ -66,7 +66,7 @@ export function toolEditor(store, path, value) {
     }), quiet)
     const blocks = () => rules()[index]?.blocks ?? []
     const add = h('input', { type: 'text', class: 'registry-other', placeholder: 'a block such as stone, or a tag such as #minecraft:mineable/pickaxe', spellcheck: false, 'aria-label': 'Add a block' })
-    const take = () => { const text = add.value.trim(); if (text) edit({ blocks: [...blocks(), text] }) }
+    const take = () => { const text = add.value.trim(); if (text) { add.value = ''; edit({ blocks: [...blocks(), text] }) } }
     add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); take() } })
     add.addEventListener('change', take)
     const drops = rule => (rule.drops === undefined ? '' : rule.drops ? 'yes' : 'no')
@@ -85,12 +85,17 @@ export function toolEditor(store, path, value) {
             [['', 'as the game decides'], ['yes', 'the blocks drop'], ['no', 'nothing drops']].map(([v, name]) => h('option', { value: v, selected: v === drops(rule) }, name))))))
   })
   const number = (key, label, title, props) => h('label', { title }, h('span', { class: 'muted' }, `${label} `),
-    h('input', { type: 'number', step: 'any', class: 'short', 'aria-label': label, value: value?.[key] ?? '', placeholder: props.placeholder, min: props.min,
-      oninput: (e) => put({ [key]: e.target.value === '' ? undefined : Number(e.target.value) }, true) }))
+    h('input', { type: 'number', step: props.step ?? 'any', class: 'short', 'aria-label': label, value: value?.[key] ?? '', placeholder: props.placeholder, min: props.min,
+      oninput: (e) => {
+        if (e.target.validity?.badInput) return
+        if (e.target.value === '') { put({ [key]: undefined }, true); return }
+        const n = Number(e.target.value)
+        if (Number.isFinite(n)) put({ [key]: props.step === 1 ? Math.trunc(n) : n }, true)
+      } }))
   return h('div', { class: 'effects-editor' },
     h('div', { class: 'burst-row' },
-      number('mining-speed', 'Speed', 'The mining speed for blocks no rule covers; 1 is the speed of a hand', { placeholder: '1' }),
-      number('damage-per-block', 'Wear', 'The durability it loses for each block mined', { placeholder: '1', min: 0 }),
+      number('mining-speed', 'Speed', 'The mining speed for blocks no rule covers; 1 is the speed of a hand', { placeholder: '1', min: 0 }),
+      number('damage-per-block', 'Wear', 'The durability it loses for each block mined', { placeholder: '1', min: 0, step: 1 }),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: value?.['can-destroy-in-creative'] !== false, onchange: (e) => put({ 'can-destroy-in-creative': e.target.checked }) }), 'Breaks blocks in creative')),
     h('div', { class: 'layers' }, cards, h('button', { class: 'add', onclick: () => setRules([...rules(), { blocks: [] }]) }, '+ Add rule')))
 }

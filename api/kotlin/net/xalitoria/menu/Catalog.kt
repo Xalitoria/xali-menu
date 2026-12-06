@@ -1,24 +1,10 @@
 package net.xalitoria.menu
 
 /**
- * A list of things that a paged menu (`pages` in a menu file) shows, one page at a time: `{ type = "players" }`. Each
- * element is a map of named values, and the item that is drawn for it can use them as `{name}` in its text, its
- * material and its commands (`material = "head:{name}"`). Add your own with [XaliMenuApi.registerCatalog], the same way
- * as an [Action].
- *
- * ```kotlin
- * class Homes : Catalog {
- *     override fun elements(ctx: MenuContext): List<Map<String, String>> =
- *         MyPlugin.homes(ctx.player).map { mapOf("name" to it.name, "world" to it.world) }
- * }
- *
- * XaliMenuApi.get().registerCatalog(plugin, "myplugin:homes") { Homes() }
- * ```
- *
- * The menu adds `index` (the element's place in the list, from 1) to every element. Say which values the elements have, with an
- * example of each, when registering: `registerCatalog(plugin, "myplugin:homes", mapOf("name" to "home1", "world" to "world")) { Homes() }`,
- * so that the editor can offer them. The keys of the catalog's own settings can be described the same way, with a second map, so
- * that the editor shows a field for each: `registerCatalog(plugin, "myplugin:homes", values, mapOf("world" to "world_nether")) { Homes() }`.
+ * A list of entries displayed one page at a time by a paged menu (`pages` in a menu file). Each entry is a map of
+ * named values available as `{name}` placeholders in item text, materials, and commands, alongside the 1-based `index`
+ * value added automatically by XaliMenu. Register custom catalogs through [XaliMenuApi.registerCatalog], optionally
+ * supplying sample value and setting maps so the web editor can offer autocomplete and form fields.
  */
 fun interface Catalog {
     /**

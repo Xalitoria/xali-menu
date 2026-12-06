@@ -5,6 +5,7 @@ import com.xalitoria.util.config.DatabaseConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** Root `config.yml` model for XaliMenu. */
 @Serializable
 data class MainConfig(
     @YamlComment("Logs what the plugin is doing, for finding out why a menu doesn't behave.")
@@ -46,6 +47,7 @@ data class MainConfig(
         @SerialName("always-form") ALWAYS_FORM,
     }
 
+    /** Bedrock Edition form conversion, click adaptation, and icon settings. */
     @Serializable
     data class Bedrock(
         @YamlComment(
@@ -85,6 +87,7 @@ data class MainConfig(
         @SerialName("off") OFF,
     }
 
+    /** Direct HTTP and encrypted-relay web editor settings. */
     @Serializable
     data class Editor(
         val enabled: Boolean = false,
@@ -108,10 +111,15 @@ data class MainConfig(
         val verifyIp: VerifyIp = VerifyIp.ADMIN,
         @YamlComment(
             "Only for the direct HTTP endpoint (`editor.enabled: true`) behind a local reverse proxy (nginx/Caddy): read the",
-            "browser's IP from `CF-Connecting-IP` / `X-Forwarded-For` when the direct socket comes from loopback (`127.0.0.1` / `::1`).",
+            "browser's IP from `X-Forwarded-For` when the direct socket comes from loopback (`127.0.0.1` / `::1`).",
         )
         @SerialName("trust-proxy")
         val trustProxy: Boolean = false,
+        @YamlComment(
+            "Also honor `CF-Connecting-IP` when `trust-proxy` is true. Only enable when traffic exclusively arrives through Cloudflare.",
+        )
+        @SerialName("trust-cloudflare")
+        val trustCloudflare: Boolean = false,
         @YamlComment(
             "The resource pack the editor shows, as a path of a zip file. Empty: the pack of Nexo, Oraxen or ItemsAdder, whichever",
             "is installed. The pack is sent to the editor, which never stores it.",
@@ -130,6 +138,7 @@ data class MainConfig(
         )
         val relay: Relay = Relay(),
     ) {
+        /** Encrypted outbound relay connection settings. */
         @Serializable
         data class Relay(
             @YamlComment("The address of the relay. Default `https://menu.xali.to/relay` produces short 12-character links.")
@@ -153,6 +162,7 @@ data class MainConfig(
         @SerialName("network") NETWORK,
     }
 
+    /** Variable storage routing and cross-server polling settings. */
     @Serializable
     data class Variables(
         @YamlComment(
@@ -170,6 +180,7 @@ data class MainConfig(
         @SerialName("poll-interval")
         val pollInterval: Long = 1000,
     ) {
+        /** Glob rule mapping matching variable names to a [StoreKind]. */
         @Serializable
         data class Rule(val match: String, val store: StoreKind)
     }

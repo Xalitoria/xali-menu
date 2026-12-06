@@ -89,14 +89,16 @@ export function pagesView(app) {
       h('div', { class: 'row-buttons' },
         !usesMatrix && h('button', { class: 'primary', onclick: () => app.paint(true) }, 'Pick the slots in the window'),
         h('button', { title: 'All the slots between the border', onclick: () => app.store.change((draft) => { delete draft.pages.layout; delete draft.pages.matrix; draft.pages.item ??= { material: 'paper', name: '&e{name}' }; draft.pages.slots = interiorSlots(slotCount(draft), columns); return draft }) }, 'Between the border'),
+        !usesLayout && h('button', { title: 'Mark element slots with a text grid', onclick: () => app.store.change((draft) => { delete draft.pages.slots; delete draft.pages.matrix; draft.pages.item ??= { material: 'paper', name: '&e{name}' }; draft.pages.cell ??= 'x'; draft.pages.layout = ['         ', ' xxxxxxx ', '         ']; return draft }) }, 'Use layout'),
+        !usesMatrix && h('button', { title: 'Give each character of a grid its own item template', onclick: () => app.store.change((draft) => { const tpl = draft.pages.item ?? { material: 'paper', name: '&e{name}' }; delete draft.pages.slots; delete draft.pages.layout; delete draft.pages.item; draft.pages.matrix = { cells: ['         ', ' xxxxxxx ', '         '], templates: { x: tpl } }; if (app.picked.item === TEMPLATE) app.picked.item = null; return draft }) }, 'Use matrix'),
         h('button', { class: 'danger', onclick: () => app.store.change((draft) => { draft.pages.slots = []; delete draft.pages.layout; delete draft.pages.matrix; return draft }) }, 'Clear'))),
     h('section', null,
       h('h4', null, 'Order and layout'),
-      form.object(pagesType, ['pages'], { only: usesMatrix ? ['sort', 'descending', 'matrix'] : ['sort', 'descending', 'layout', 'cell', 'matrix'] })),
+      form.object(pagesType, ['pages'], { only: usesMatrix ? ['sort', 'descending', 'matrix'] : usesLayout ? ['sort', 'descending', 'layout', 'cell'] : ['sort', 'descending'] })),
     h('section', null,
       h('h4', null, 'Items'),
       h('div', { class: 'row-buttons' },
-        h('button', { onclick: () => { app.editor.popover = null; app.pickItem(TEMPLATE) } }, 'Edit the item of each element'),
+        !usesMatrix && h('button', { onclick: () => { app.editor.popover = null; app.pickItem(TEMPLATE) } }, 'Edit the item of each element'),
         h('button', { onclick: () => {
           if (!pages.empty) app.store.set(['pages', 'empty'], { material: 'barrier', name: '&cNothing to show' })
           app.editor.popover = null

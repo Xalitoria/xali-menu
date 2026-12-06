@@ -16,12 +16,14 @@ import { claimsOf, inventoryEntries } from './placement.js'
 export function placements(menu) {
   const result = new Map()
   const claim = (name, slot) => { if (!result.has(name)) result.set(name, new Set()); result.get(name).add(slot) }
-  for (const [name, item] of Object.entries(menu.items ?? {})) {
+  const items = menu.items && typeof menu.items === 'object' && !Array.isArray(menu.items) ? menu.items : {}
+  for (const [name, item] of Object.entries(items)) {
+    if (!item || typeof item !== 'object') continue
     if (typeof item.slot === 'number') claim(name, item.slot)
     for (const slot of item.slots ?? []) if (typeof slot === 'number') claim(name, slot)
   }
   const map = menu.matrix?.map ?? {}
-  ;(menu.matrix?.cells ?? []).forEach((row, r) => [...String(row)].forEach((c, column) => { if (map[c] && menu.items?.[map[c]]) claim(map[c], r * 9 + column) }))
+  ;(menu.matrix?.cells ?? []).forEach((row, r) => [...String(row)].forEach((c, column) => { if (map[c] && items[map[c]] && typeof items[map[c]] === 'object') claim(map[c], r * 9 + column) }))
   return result
 }
 
@@ -77,6 +79,7 @@ export class Inventory {
    * slots the elements of a paged menu go into, which are marked; [painting] says that a click picks slots for them and does not pick an item.
    */
   draw(box = { width: 1000, height: 700 }, { menu = this.store.value, listed = new Set(), painting = false, peers = [] } = {}) {
+    this.hideTip()
     const count = slotCount(menu)
     const g = geometry(menu)
     const view = this.viewFor(g, box)
@@ -171,9 +174,14 @@ export class Inventory {
     this.moveTip(event)
     try {
       const lang = (await services.assets.json('minecraft', 'lang', 'en_us')) ?? {}
-      const lines = item ? tooltipLines(item, lang, services.renderer.knownName?.(item)) : [{ text: `Slot ${slot}`, color: '#aaaaaa' }]
+      const known = item ? (settings.resolved.get(String(item.material ?? '')) ?? {}) : {}
+      const lines = item ? tooltipLines(item, lang, known) : [{ text: `Slot ${slot}`, color: '#aaaaaa' }]
       if (item && names.length > 1) lines.push({ text: `Also claimed by ${names.filter((n) => n !== name).join(', ')}`, color: '#ffaa00' })
       if (note) lines.push({ text: note, color: item ? '#ff5555' : '#777777' })
+      if (lines.length === 0) {
+        if (this.tip === tip) this.hideTip()
+        return
+      }
       const canvas = await drawTooltip(lines, services.text, services.assets, view.device, view.ratio)
       if (this.tip === tip) tip.append(canvas)
     } catch { /* the tooltip is a convenience */ }

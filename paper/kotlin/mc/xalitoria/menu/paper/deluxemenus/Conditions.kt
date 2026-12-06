@@ -62,6 +62,7 @@ internal fun Context.parseGate(node: YamlNode?): Gate? {
     )
 }
 
+/** Converts a DeluxeMenus command list YAML node into XaliMenu [Action]s, recording conversion warnings on [Context]. */
 internal fun Context.actions(node: YamlNode?): List<Action> =
     node.texts().mapNotNull { parseAction(it, ::warn) }
 
@@ -99,7 +100,7 @@ private fun Context.parseCheck(body: YamlMap): Check? {
             )
         }
         "has exp", "hasexp" -> take("amount")?.let { amount ->
-            if (take("level")?.toBooleanStrictOrNull() == true) PlayerConditions.Level(min = amount) else PlayerConditions.Experience(min = amount)
+            if (take("level")?.trim()?.lowercase()?.toBooleanStrictOrNull() == true) PlayerConditions.Level(min = amount) else PlayerConditions.Experience(min = amount)
         }
         "string equals", "stringequals" -> text(::take, EQUALS)
         "string equals ignorecase", "stringequalsignorecase" -> text(::take, EQUALS_IGNORE_CASE)
@@ -113,7 +114,11 @@ private fun Context.parseCheck(body: YamlMap): Check? {
         "<" -> compare(::take, LT)
         else -> {
             warn("the type '$type' isn't supported, so it will never pass")
-            return Check(Conditions.Never, deny = actions(body.option("deny_commands")))
+            return Check(
+                condition = Conditions.Never,
+                optional = body.option("optional").bool() ?: false,
+                deny = actions(body.option("deny_commands")),
+            )
         }
     } ?: run {
         warn("it is missing an option of its type '$type', so it will never pass")

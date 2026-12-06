@@ -46,6 +46,7 @@ class Heads internal constructor(
         hdbTexture: (String) -> String? = { null },
     ) : this(plugin, skinsRestorer, hdbTexture, ::httpGet, System::currentTimeMillis)
 
+    /** HTTP status code and optional body returned by a head-texture lookup request. */
     internal data class HttpReply(val status: Int, val body: String?)
     private sealed interface Cached {
         class Found(val profile: PlayerProfile) : Cached
@@ -76,6 +77,7 @@ class Heads internal constructor(
     }
 
     private val profiles = ConcurrentHashMap<String, Cached>()
+    private val textureProfiles = ConcurrentHashMap<String, PlayerProfile>()
     private val pending = ConcurrentHashMap<String, Request>()
     private val syncPending = ConcurrentHashMap<String, CompletableFuture<Cached>>()
     private val generation = AtomicLong(0)
@@ -185,13 +187,14 @@ class Heads internal constructor(
     }
 
     private fun texture(base64: String): PlayerProfile {
-        val key = "texture:$base64"
-        pruneProfilesIfFull(key)
-        return (profiles.computeIfAbsent(key) {
-            Cached.Found(plugin.server.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "").apply {
+        if (textureProfiles.size >= MAX_PROFILES && !textureProfiles.containsKey(base64)) {
+            textureProfiles.clear()
+        }
+        return textureProfiles.computeIfAbsent(base64) {
+            plugin.server.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "").apply {
                 setProperty(ProfileProperty("textures", base64))
-            })
-        } as Cached.Found).profile
+            }
+        }
     }
 
     internal fun named(name: String, loaded: () -> Unit): PlayerProfile? {
@@ -386,6 +389,7 @@ class Heads internal constructor(
     fun clear() {
         generation.incrementAndGet()
         profiles.clear()
+        textureProfiles.clear()
         pending.clear()
         syncPending.clear()
     }

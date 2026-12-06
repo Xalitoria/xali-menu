@@ -24,9 +24,39 @@ private val ARGUMENT = Regex("\\{([^{}]+)}")
 fun hasPlaceholder(text: String): Boolean = '%' in text || ARGUMENT.containsMatchIn(text)
 
 /** Rendered text that has no placeholder in it, which is every title and lore line that never changes. */
+private const val MAX_STATIC_TEXT = 4096
 private val STATIC = ConcurrentHashMap<String, Component>()
 
+/** Clears the cached static [Component] map (called on reload or resource pack update). */
 fun clearTextCache() = STATIC.clear()
+
+private fun cacheStatic(text: String, build: () -> Component): Component {
+    STATIC[text]?.let { return it }
+    val built = build()
+    if (STATIC.size >= MAX_STATIC_TEXT) STATIC.clear()
+    STATIC[text] = built
+    return built
+}
+
+/** Whether [text] contains any `{key}` whose `key` is in [values] (ignoring `{#...}` CMI color/gradient tags). */
+internal fun hasMatchingArg(text: String, values: Map<String, String>): Boolean {
+    if (values.isEmpty()) return false
+    var open = text.indexOf('{')
+    while (open >= 0) {
+        val next = open + 1
+        if (next >= text.length) return false
+        val nextOpen = text.indexOf('{', next)
+        val close = text.indexOf('}', next)
+        if (close < 0) return false
+        if (nextOpen in 0 until close) {
+            open = nextOpen
+            continue
+        }
+        if (text[next] != '#' && text.substring(next, close) in values) return true
+        open = nextOpen
+    }
+    return false
+}
 
 /** What a [Context] needs done that depends on the running plugin: the scheduling, and the opening and closing of menus. */
 interface Host {
@@ -69,16 +99,20 @@ class Context(
 
     /** The result of a text that cannot change (no placeholder, no argument) is kept. */
     override fun component(text: String): Component {
-        val hasNexo = NexoTags.has(text)
-        val hasIa = ItemsAdderTags.has(text)
-        if (hasNexo || hasIa) {
-            var expanded = text
-            if (hasNexo) expanded = NexoTags.expand(expanded)
-            if (hasIa) expanded = ItemsAdderTags.expand(expanded)
-            return expanded.let { if ('%' in it || values.isNotEmpty() && '{' in it) parse(it, UnaryOperator<String> { v -> v.verbatim() }) else it }.toComponent()
+        val dynamic = '%' in text || hasMatchingArg(text, values)
+        if (!dynamic) {
+            return cacheStatic(text) {
+                var expanded = text
+                if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
+                if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
+                expanded.toComponent()
+            }
         }
-        return if ('%' in text || values.isNotEmpty() && '{' in text) parse(text, UnaryOperator<String> { it.verbatim() }).toComponent()
-        else STATIC.computeIfAbsent(text) { it.toComponent() }
+        var expanded = text
+        if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
+        if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
+        val parsed = if ('%' in expanded || hasMatchingArg(expanded, values)) parse(expanded, UnaryOperator<String> { it.verbatim() }) else expanded
+        return parsed.toComponent()
     }
 
     /** An argument is typed by a player: it must not be able to start a placeholder, or put a line break in a command. */

@@ -38,30 +38,43 @@ import kotlin.io.path.fileSize
 internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSessions, val pending: PendingEdits = PendingEdits()) {
     val menus = EditorMenus(plugin)
     val api = EditorApi(plugin, menus, pending)
+    @Volatile
     private var server: HttpServer? = null
+    @Volatile
     private var workers: ExecutorService? = null
+    @Volatile
     private var watchdog: ScheduledExecutorService? = null
 
     /** Starts listening. @return null if it does, otherwise why it could not */
     fun start(): String? {
         val settings = plugin.config.data.editor
+        var http: HttpServer? = null
+        var pool: ThreadPoolExecutor? = null
+        var timer: ScheduledExecutorService? = null
         return try {
-            val http = HttpServer.create(InetSocketAddress(settings.host, settings.port), 0)
-            val pool = ThreadPoolExecutor(
+            http = HttpServer.create(InetSocketAddress(settings.host, settings.port), 0)
+            pool = ThreadPoolExecutor(
                 2, 8, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(32),
                 { task -> Thread(task, "XaliMenu-editor").also { it.isDaemon = true } },
             )
-            val timer = Executors.newSingleThreadScheduledExecutor { task ->
+            timer = Executors.newSingleThreadScheduledExecutor { task ->
                 Thread(task, "XaliMenu-editor-watchdog").also { it.isDaemon = true }
             }
             http.createContext("/v1") { exchange -> handle(exchange) }
             http.executor = pool
-            http.start()
+            // Publish fields before `http.start()` so incoming requests immediately see `watchdog` and `server`.
             workers = pool
             watchdog = timer
             server = http
+            http.start()
             null
         } catch (e: Exception) {
+            server = null
+            watchdog = null
+            workers = null
+            runCatching { http?.stop(0) }
+            runCatching { timer?.shutdownNow() }
+            runCatching { pool?.shutdownNow() }
             e.message ?: e::class.simpleName.orEmpty()
         }
     }
@@ -82,6 +95,10 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
 
     private fun handle(exchange: HttpExchange) {
         try {
+            val editorCfg = plugin.config.data.editor
+            if (!allowedHost(exchange.requestHeaders.getFirst("Host"), editorCfg)) {
+                return reply(exchange, 403, error("Host header is not allowed"))
+            }
             val origin = exchange.requestHeaders.getFirst("Origin")
             exchange.responseHeaders.add("Access-Control-Expose-Headers", "Content-Range")
             if (origin != null && !allowed(origin)) return reply(exchange, 403, error("This site may not use the editor endpoint"))
@@ -111,11 +128,13 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
             }
             val path = exchange.requestURI.path.removePrefix("/v1")
             val from = if (session.shared) EditorRelay.clean(exchange.requestHeaders.getFirst("X-Editor-From") ?: session.owner) else session.owner
+            val forwardedFor = exchange.requestHeaders["X-Forwarded-For"]?.joinToString(",")
             val clientIp = EditorGuard.resolveClientIp(
                 remoteIp = exchange.remoteAddress?.address?.hostAddress,
                 cfConnectingIp = exchange.requestHeaders.getFirst("CF-Connecting-IP"),
-                forwardedFor = exchange.requestHeaders.getFirst("X-Forwarded-For"),
+                forwardedFor = forwardedFor,
                 trustProxy = plugin.config.data.editor.trustProxy,
+                trustCloudflare = plugin.config.data.editor.trustCloudflare,
             )
             val caller = EditorApi.Caller(
                 owner = session.owner,
@@ -127,6 +146,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
                 ownerIp = session.ownerIp,
                 ownerUuid = session.ownerUuid,
                 clientIp = clientIp,
+                sourceKey = clientIp ?: "direct:${session.owner}",
             )
             send(exchange, api.handle(EditorApi.Call(exchange.requestMethod, path, exchange.requestURI.rawQuery, bytes, exchange.requestHeaders.getFirst("Range")), caller))
         } catch (e: Exception) {
@@ -163,18 +183,52 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
 
     private fun error(message: String) = Wire.write(ErrorReply(message))
 
+    private fun effectivePort(uri: URI): Int = when {
+        uri.port != -1 -> uri.port
+        uri.scheme.equals("https", ignoreCase = true) -> 443
+        uri.scheme.equals("http", ignoreCase = true) -> 80
+        else -> -1
+    }
+
+    /** Rejects DNS rebinding against loopback listeners when `Host` does not match loopback or the configured public URL. */
+    private fun allowedHost(hostHeader: String?, editorCfg: mc.xalitoria.menu.paper.config.MainConfig.Editor): Boolean {
+        val localBind = editorCfg.host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(editorCfg.host)
+        if (!localBind || editorCfg.trustProxy) return true
+        val raw = hostHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val hostOnly = if (raw.startsWith("[")) raw.substringBefore("]").removePrefix("[") else raw.substringBefore(":")
+        if (hostOnly.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(hostOnly)) return true
+        val pubHost = runCatching { URI(editorCfg.publicUrl.trim()).host }.getOrNull()
+        return pubHost != null && hostOnly.equals(pubHost, ignoreCase = true)
+    }
+
     /** The editor's site, and localhost (only when listening on loopback for local development); nothing else. */
     private fun allowed(origin: String): Boolean {
         val uri = runCatching { URI(origin) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        if (scheme != "http" && scheme != "https") return false
         val editorCfg = plugin.config.data.editor
         val site = runCatching { URI(editorCfg.site) }.getOrNull()
-        if (site != null && uri.scheme == site.scheme && uri.host == site.host && uri.port == site.port) return true
-        return EditorGuard.isLoopback(editorCfg.host) && uri.scheme == "http" && uri.host in setOf("localhost", "127.0.0.1")
+        if (site != null && !site.scheme.isNullOrBlank() && !site.host.isNullOrBlank() &&
+            scheme.equals(site.scheme, ignoreCase = true) &&
+            host.equals(site.host, ignoreCase = true) &&
+            effectivePort(uri) == effectivePort(site)
+        ) {
+            return true
+        }
+        val localBind = editorCfg.host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(editorCfg.host)
+        return localBind && scheme == "http" && host.lowercase() in setOf("localhost", "127.0.0.1")
     }
 
+    /** Outcome of reading a bounded HTTP request body with a timeout. */
     internal sealed interface BodyRead {
+        /** Body read completely into [bytes]. */
         class Ok(val bytes: ByteArray) : BodyRead
+
+        /** Body exceeded the configured maximum byte limit. */
         data object TooLarge : BodyRead
+
+        /** Reading the body exceeded the configured timeout. */
         data object TimedOut : BodyRead
     }
 

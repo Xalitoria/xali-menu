@@ -63,6 +63,7 @@ export class EditorTab {
     this.toolbarOpen = false
     this.glyphs = new GlyphBar(app)
     this.observer = null
+    this.pan = { x: 0, y: 0 }
   }
 
   setUnsafeMode(on) {
@@ -209,10 +210,12 @@ export class EditorTab {
   grabbing() {
     const stage = this.stage
     stage.addEventListener('pointerdown', (e) => {
+      if (stage.classList.contains('bedrock-stage')) return
       const empty = e.target === stage
       if (!(empty && e.button === 0) && e.button !== 1 && !(this.spaceDown && e.button === 0)) return
       e.preventDefault()
-      const start = { x: e.clientX, y: e.clientY, pan: { ...this.pan } }
+      const currentPan = this.pan ?? (this.pan = { x: 0, y: 0 })
+      const start = { x: e.clientX, y: e.clientY, pan: { ...currentPan } }
       stage.setPointerCapture(e.pointerId)
       stage.classList.add('grabbing')
       const move = (m) => { this.pan = { x: start.pan.x + m.clientX - start.x, y: start.pan.y + m.clientY - start.y }; this.place() }
@@ -221,10 +224,12 @@ export class EditorTab {
       stage.addEventListener('pointerup', up)
       stage.addEventListener('pointercancel', up)
     })
-    stage.addEventListener('dblclick', (e) => { if (e.target === stage) { this.pan = { x: 0, y: 0 }; this.place() } })
+    stage.addEventListener('dblclick', (e) => { if (!stage.classList.contains('bedrock-stage') && e.target === stage) { this.pan = { x: 0, y: 0 }; this.place() } })
     stage.addEventListener('wheel', (e) => {
+      if (stage.classList.contains('bedrock-stage')) return
       e.preventDefault()
-      this.pan = { x: this.pan.x - (e.shiftKey ? e.deltaY : e.deltaX), y: this.pan.y - (e.shiftKey ? 0 : e.deltaY) }
+      const currentPan = this.pan ?? (this.pan = { x: 0, y: 0 })
+      this.pan = { x: currentPan.x - (e.shiftKey ? e.deltaY : e.deltaX), y: currentPan.y - (e.shiftKey ? 0 : e.deltaY) }
       this.place()
     }, { passive: false })
     if (!this.spaceListening) {
@@ -322,15 +327,14 @@ export class EditorTab {
   groupButton(group, known) {
     const open = this.popover === group.id
     const count = this.count(group, known)
-    const body = group.id === 'pages'
-      ? pagesView(this.app)
-      : group.id === 'matrix'
-        ? matrixEditor(this.app.store, ['matrix'], this.menu.matrix, this.menu)
-        : this.app.form.object(this.app.schema.root, [], group.keys ? { only: group.keys } : { hide: [...known] })
     const panel = open && h('div', { class: 'popover', role: 'dialog' },
       h('h3', null, group.label),
       h('p', { class: 'muted' }, group.hint),
-      body)
+      group.id === 'pages'
+        ? pagesView(this.app)
+        : group.id === 'matrix'
+          ? matrixEditor(this.app.store, ['matrix'], this.menu.matrix, this.menu)
+          : this.app.form.object(this.app.schema.root, [], group.keys ? { only: group.keys } : { hide: [...known] }))
     return h('div', { class: 'pop-wrap' },
       h('button', { class: `pop-button ${open ? 'active' : ''} ${count ? 'set' : ''}`, 'aria-expanded': open, title: group.hint,
         onclick: () => { this.popover = open ? null : group.id; this.app.draw() } },
@@ -360,6 +364,7 @@ export class EditorTab {
     const problems = app.allProblems()
     const bad = new Set(problems.filter((p) => p.path?.[0] === 'items').map((p) => p.path[1]))
     if (problems.some((p) => p.path?.[0] === 'pages' && p.path[1] === 'item')) bad.add(TEMPLATE)
+    if (problems.some((p) => p.path?.[0] === 'pages' && p.path[1] === 'empty')) bad.add(EMPTY)
     const sample = app.shownMenu().items?.['@element1']
     return h('aside', { class: 'sidebar items' },
       h('div', { class: 'side-head' },
@@ -370,8 +375,8 @@ export class EditorTab {
       h('p', { class: 'list-hint muted', title: 'Pick an item, then Place it in more slots; or drag it from here onto a slot of the window' },
         'One item can be in many slots, in the menu and in the player\'s inventory under it. Drag one onto a slot, or pick it and place it.'),
       h('div', { class: 'item-rows' },
-        menu.pages && this.pagedRow(TEMPLATE, sample ?? menu.pages.item ?? {}, 'Element', `each of ${listedSlots(menu.pages).length} slots · ${menu.pages.catalog?.type ?? 'no catalog'}`, bad.has(TEMPLATE), view),
-        menu.pages?.empty && this.pagedRow(EMPTY, menu.pages.empty, 'When there are none', 'drawn when the catalog is empty', false, view),
+        menu.pages && (menu.pages.item || !menu.pages.matrix) && this.pagedRow(TEMPLATE, sample ?? menu.pages.item ?? {}, 'Element', `each of ${listedSlots(menu.pages).length} slots · ${menu.pages.catalog?.type ?? 'no catalog'}`, bad.has(TEMPLATE), view),
+        menu.pages?.empty && this.pagedRow(EMPTY, menu.pages.empty, 'When there are none', 'drawn when the catalog is empty', bad.has(EMPTY), view),
         ids.length === 0 && !menu.pages && h('p', { class: 'muted pad' }, 'The menu has no items. Add one, or click a slot of the window.'),
         ids.map((id) => this.itemRow(id, view, bad))))
   }

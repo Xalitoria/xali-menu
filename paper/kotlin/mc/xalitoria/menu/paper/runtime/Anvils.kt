@@ -37,6 +37,9 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     /** Whether [player] currently has a XaliMenu text-input anvil open. */
     fun hasOpen(player: Player): Boolean = open.containsKey(player.uniqueId)
 
+    /** Whether [view] is an active XaliMenu text-input anvil. */
+    fun isManaged(view: InventoryView): Boolean = of(view) != null
+
     /** Opens the anvil of [prompt] for its viewer. */
     fun show(prompt: Prompt) {
         val player = prompt.ctx.player
@@ -57,6 +60,18 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         val shown = open.remove(player.uniqueId) ?: return
         clear(shown.view)
         if (player.openInventory === shown.view) player.closeInventory()
+    }
+
+    /** Clears and closes any remaining tracked anvil prompts on plugin disable. */
+    fun closeAll() {
+        for (id in open.keys.toList()) {
+            val shown = open.remove(id) ?: continue
+            runCatching { clear(shown.view) }
+            runCatching {
+                val player = shown.prompt.ctx.player
+                if (player.openInventory === shown.view) player.closeInventory()
+            }
+        }
     }
 
     private fun clear(view: AnvilView) {
@@ -209,7 +224,15 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         val shown = of(event.view) ?: return
         open.remove(player.uniqueId, shown)
         clear(shown.view)
-        plugin.inputs.expire(shown.prompt, deferred = true)
+        val nonUserClose = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
+            event.reason == InventoryCloseEvent.Reason.DEATH ||
+            event.reason == InventoryCloseEvent.Reason.UNLOADED ||
+            event.reason == InventoryCloseEvent.Reason.CANT_USE
+        if (nonUserClose || !player.isOnline || !player.isConnected || player.isDead) {
+            plugin.inputs.cancel(player)
+        } else {
+            plugin.inputs.expire(shown.prompt, deferred = true)
+        }
     }
 
     private companion object {

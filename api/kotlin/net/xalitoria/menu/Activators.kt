@@ -8,6 +8,7 @@ import org.bukkit.entity.Player
  * [IllegalArgumentException] for a bad key; the menu is reported as broken for it.
  */
 fun interface ActivatorType {
+    /** Builds an [ActivatorFilter] from its menu-file [settings], throwing [IllegalArgumentException] on invalid keys. */
     fun create(settings: Settings): ActivatorFilter
 }
 
@@ -21,17 +22,8 @@ fun interface ActivatorFilter {
 }
 
 /**
- * What a plugin uses to say that something happened to a player, from [XaliMenuApi.registerActivator]. The activators of
- * the menus that match open their menus, as the built-in ones do.
- *
- * ```kotlin
- * val emotes = XaliMenuApi.get().registerActivator(plugin, "myplugin:emote") { settings ->
- *     val wanted = settings.requireString("name")
- *     ActivatorFilter { it["emote"] == wanted }
- * }
- * // when a player does one:
- * if (emotes.fire(player, mapOf("emote" to "wave"))) event.isCancelled = true
- * ```
+ * Trigger handle returned by [XaliMenuApi.registerActivator] so a plugin can notify XaliMenu when a custom event
+ * occurs for a player; matching menu activators open their menus just like built-in activators.
  */
 fun interface ActivatorSource {
     /**

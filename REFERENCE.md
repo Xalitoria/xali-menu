@@ -1,6 +1,6 @@
 # Menu file reference
 
-Every key of a menu file, XaliMenu 0.12.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
+Every key of a menu file, XaliMenu 0.12.1. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
 which comes from the plugin's classes and their comments, so it lists what the plugin reads. Do not edit it by hand: change the comment on
 the key, then run `./gradlew :menu:editor:schema` and the command above.
 
@@ -79,7 +79,7 @@ A menu, as stored in `menus/<name>.conf`; the file name is the menu's name.
 
   The usage text shown when a player gives too few or too many words. Built from `args` when absent.
 
-- `complete`: map from a name to list of text; default `[object Object]`
+- `complete`: map from a name to list of text; default `{}`
 
   What tab completion offers for each of `args`, by name: the words themselves, `@players` for the names of the players online, `@worlds` for those of the worlds, or `@plugin:name` for a completer added by an addon or extension. An argument with no entry gets nothing.
 
@@ -99,7 +99,7 @@ A menu, as stored in `menus/<name>.conf`; the file name is the menu's name.
 
   Run when the player closes the menu or it is replaced by another.
 
-- `items`: map from a name to [Item](#item); default `[object Object]`
+- `items`: map from a name to [Item](#item); default `{}`
 
   The items of the menu, by name. The name is used to refer to an item from `matrix` and in messages.
 
@@ -139,7 +139,7 @@ What an item that `Item.accept`s takes. The offered item is the one the server h
 
   The name an item must have, as it reads without colors.
 
-- `model`: whole number
+- `model`: whole number; at least 0
 
   The custom model data an item must have.
 
@@ -315,7 +315,7 @@ A menu can render as a native Bedrock form (`SIMPLE`, `MODAL` or `CUSTOM`), redi
 
   Second button of a `MODAL` form.
 
-- `fields`: list of [a bedrockfield](#bedrock-form-fields); default `[]`
+- `fields`: list of [a bedrock field](#bedrock-form-fields); default `[]`
 
   Interactive controls and labels of a `CUSTOM` form.
 
@@ -475,7 +475,7 @@ An item that can be eaten, whatever it is made of. `saturation` is what is added
 
   The food points restored, in half drumsticks.
 
-- `saturation`: number; at least 0
+- `saturation`: number; default `0`; at least 0
 
 - `always-edible`: `true` or `false`; default `false`
 
@@ -505,7 +505,7 @@ One step of an `Animation`. After `delay` (counted from the frame before, at lea
 
   Run when the frame is replaced by the next.
 
-- `items`: map from a name to [Item](#item); default `[object Object]`
+- `items`: map from a name to [Item](#item); default `{}`
 
   The items the frame draws.
 
@@ -517,7 +517,7 @@ A set of checks that decide whether something happens: opening a menu, showing a
 
   The checks, tried in order.
 
-- `minimum`: whole number
+- `minimum`: whole number; at least 0
 
   How many checks must hold, optional ones included. All non-optional checks must hold regardless.
 
@@ -585,7 +585,7 @@ An item of a menu.
 
   The lines under the name, with the same formatting as `name`.
 
-- `enchants`: map from a name to whole number; default `[object Object]`
+- `enchants`: map from a name to whole number; default `{}`
 
   Enchantment key to level.
 
@@ -621,7 +621,7 @@ An item of a menu.
 
   The base potion of a potion, tipped arrow or the like, such as `strong_healing`.
 
-- `stored-enchants`: map from a name to whole number; default `[object Object]`
+- `stored-enchants`: map from a name to whole number; default `{}`
 
   Enchantment key to level, kept in an enchanted book rather than put on the item.
 
@@ -737,7 +737,7 @@ A drawing of the whole menu's slots as rows of characters, with each character m
 
   The rows of the drawing, at most nine characters each.
 
-- `map`: map from a name to text; default `[object Object]`
+- `map`: map from a name to text; default `{}`
 
   The character of `cells` to the name of the item in `Menu.items` that goes where it stands.
 
@@ -757,7 +757,7 @@ With a `matrix` there is no single gate to leave elements out by before they are
 
   The source of the elements.
 
-- `slots`: list of whole number; default `[]`
+- `slots`: list of whole number; default `[]`; at least 0
 
   The slots the elements go into.
 
@@ -809,7 +809,7 @@ One effect of a potion.
 
 Makes an item mine blocks, whatever it is made of. `miningSpeed` is the speed for blocks no rule covers (1 is the speed of a hand) and `damagePerBlock` the durability it loses for each block mined.
 
-- `mining-speed`: number; at least 0
+- `mining-speed`: number; default `1`; at least 0
 
 - `damage-per-block`: whole number; default `1`; at least 0
 
@@ -871,11 +871,11 @@ Shows the viewer a boss bar with `text` for `duration`, then takes it away.
 
 - `text`: text; required
 
-- `color`: one of `PINK`, `BLUE`, `RED`, `GREEN`, `YELLOW`, `PURPLE`, `WHITE`
+- `color`: one of `PINK`, `BLUE`, `RED`, `GREEN`, `YELLOW`, `PURPLE`, `WHITE`; default `"PURPLE"`
 
-- `style`: one of `PROGRESS`, `NOTCHED_6`, `NOTCHED_10`, `NOTCHED_12`, `NOTCHED_20`
+- `style`: one of `PROGRESS`, `NOTCHED_6`, `NOTCHED_10`, `NOTCHED_12`, `NOTCHED_20`; default `"PROGRESS"`
 
-- `progress`: number; 0 to 1
+- `progress`: number; default `1`; 0 to 1
 
 - `duration`: time, such as `5s`, `500ms` or `1m`; default `"5s"`
 
@@ -935,7 +935,7 @@ Starts the cooldown `key` for the viewer (or for everybody with `scope` `GLOBAL`
 
 - `duration`: time, such as `5s`, `500ms` or `1m`
 
-- `scope`: one of `GLOBAL`, `PLAYER`
+- `scope`: one of `GLOBAL`, `PLAYER`; default `"PLAYER"`
 
 - `replace`: `true` or `false`; default `false`
 
@@ -1011,7 +1011,7 @@ Closes the menu and asks the viewer to type something. `mode` says where: a dial
 
 - `submit`: text; default `"Confirm"`
 
-- `max-length`: whole number; default `256`; at least 1
+- `max-length`: whole number; default `256`; 1 to 1024
 
 - `cancel`: text; default `"Cancel"`
 
@@ -1179,9 +1179,9 @@ Plays `sound` to the viewer, a sound key such as `entity.experience_orb.pickup`.
 
 - `sound`: text; required
 
-- `volume`: number; at least 0
+- `volume`: number; default `1`; at least 0
 
-- `pitch`: number; 0.5 to 2
+- `pitch`: number; default `1`; 0.5 to 2
 
 - `scope`: one of `PLAYER`, `WORLD`, `SERVER`; default `"PLAYER"`
 
@@ -1311,7 +1311,7 @@ Holds when the cooldown `key` of the viewer is not running (or, with `scope` `GL
 
 - `key`: text; required
 
-- `scope`: one of `GLOBAL`, `PLAYER`
+- `scope`: one of `GLOBAL`, `PLAYER`; default `"PLAYER"`
 
 ### Condition `experience`
 
@@ -1793,15 +1793,15 @@ A numeric slider whose chosen value is bound to `{id}` on submit.
 
   Label shown above the slider.
 
-- `min`: number
+- `min`: number; default `0`
 
   Lowest selectable value.
 
-- `max`: number
+- `max`: number; default `100`
 
   Highest selectable value.
 
-- `step`: number
+- `step`: number; default `1`
 
   Increment between values on the slider.
 

@@ -87,10 +87,24 @@ class ActivatorListener(private val plugin: XaliMenu) : Listener {
             if (opened) return
         }
 
-        if (click == BlockClick.PHYSICAL) return
+        if (click == BlockClick.PHYSICAL || index.items.isEmpty()) return
         val item = event.item ?: return
-        first(player, index.items, event, { mapOf("item" to item.type.key.key) }) {
-            it.matches(item.type.key.key, plain(item.itemMeta?.displayName()), model(item), click == BlockClick.LEFT, sneaking, wantedName)
+        val itemKey = item.type.key.key
+        var nameResolved = false
+        var itemName: String? = null
+        var modelResolved = false
+        var itemModel: Int? = null
+        val isLeft = click == BlockClick.LEFT
+        first(player, index.items, event, { mapOf("item" to itemKey) }) { activator ->
+            if (activator.name != null && !nameResolved) {
+                itemName = plain(item.getData(DataComponentTypes.CUSTOM_NAME))
+                nameResolved = true
+            }
+            if (activator.model != null && !modelResolved) {
+                itemModel = model(item)
+                modelResolved = true
+            }
+            activator.matches(itemKey, itemName, itemModel, isLeft, sneaking, wantedName)
         }
     }
 
@@ -174,6 +188,10 @@ class ActivatorListener(private val plugin: XaliMenu) : Listener {
         val player = event.player
         val before = standing[player.uniqueId] ?: (from.world.uid to regions.at(from))
         val after = to.world.uid to regions.at(to)
+        if (before.first == after.first && before.second == after.second) {
+            if (!standing.containsKey(player.uniqueId)) standing[player.uniqueId] = after
+            return
+        }
         standing[player.uniqueId] = after
         val change = if (before.first == after.first) RegionChange.within(before.second, after.second) else RegionChange.between(before.second, after.second)
         if (!change.any) return

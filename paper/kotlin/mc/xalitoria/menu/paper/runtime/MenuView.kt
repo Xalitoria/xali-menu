@@ -4,10 +4,12 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.bedrock.BedrockPlanner
 import mc.xalitoria.menu.paper.bedrock.ClientProfile
-import mc.xalitoria.menu.paper.util.bedrockComponent
 import mc.xalitoria.menu.paper.util.bedrockText
+import mc.xalitoria.menu.paper.util.bedrockTitleComponent
 import mc.xalitoria.menu.paper.util.hasFont
 import mc.xalitoria.menu.paper.util.legacy
+import mc.xalitoria.menu.paper.util.toBedrockTitle
+import mc.xalitoria.menu.paper.util.toLegacyTitle
 import net.kyori.adventure.text.Component
 import net.xalitoria.menu.model.Animation
 import net.xalitoria.menu.model.Item
@@ -31,6 +33,10 @@ class MenuView(
     private val inventoryBySlot: Map<Int, List<Pair<String, Item>>> = emptyMap(),
     /** Detected client profile of the viewer (Java or Bedrock, device OS, input mode, UI profile). */
     val profile: ClientProfile = ClientProfile.JAVA,
+    private val pagedSlots: List<Int> = menu.pages?.listed().orEmpty(),
+    private val pagedTemplates: Map<Int, Item> = menu.pages?.templates().orEmpty(),
+    private val animationFrames: List<Map<Int, List<Pair<String, Item>>>> = menu.animation?.frames?.map { slotted(it.items) }.orEmpty(),
+    private val pageDependentItems: Set<Item> = emptySet(),
 ) : InventoryHolder {
     /** What goes into a slot of a paged menu: the item, the context its text and clicks use, and the element it is for. */
     private class Placed(val item: Item, val ctx: Context, val element: Map<String, String>?, val gated: Boolean = false)
@@ -52,6 +58,7 @@ class MenuView(
 
     /** What the frames of the menu's animation have drawn so far, by slot, in the order the slot's items are tried. */
     private var overlay: Map<Int, List<Pair<String, Item>>> = emptyMap()
+    private var clearBeforeNextFrame = false
     private var animation: ScheduledTask? = null
     private var cursor: FrameCursor? = null
 
@@ -63,6 +70,9 @@ class MenuView(
 
     /** Precomputed page layout from [openTitle], consumed by the first [draw] so catalogs aren't evaluated twice on open. */
     private var initialPlaced: Map<Int, Placed>? = null
+
+    /** Last computed page layout, reused across animation frames without re-querying the paged catalog. */
+    private var lastPlaced: Map<Int, Placed> = emptyMap()
 
     /** Set when the catalog of a paged menu failed, so the log gets it once and not on every refresh. */
     private var catalogFailed = false
@@ -112,9 +122,14 @@ class MenuView(
     fun openTitle(): Component {
         initialPlaced = menu.pages?.let { layout(it) }
         val comp = ctx.component(titleTemplate)
-        if (!profile.isBedrock) fontTitle = comp.takeIf { it.hasFont() }
-        shownTitle = renderTitle()
-        return if (profile.isBedrock) ctx.bedrockComponent(titleTemplate, plugin.config.data.bedrock.stripPrivateUseTitle) else comp
+        if (profile.isBedrock) {
+            val rendered = comp.toBedrockTitle(plugin.config.data.bedrock.stripPrivateUseTitle)
+            if (dynamicTitle) shownTitle = rendered
+            return bedrockTitleComponent(rendered)
+        }
+        fontTitle = comp.takeIf { it.hasFont() }
+        if (dynamicTitle && fontTitle == null) shownTitle = comp.toLegacyTitle()
+        return comp
     }
 
     fun attach(inventory: Inventory) {
@@ -212,16 +227,19 @@ class MenuView(
      * passes is shown, unless the slot lists an element of the menu's pages. A slot is only rebuilt when its item or element
      * changed, or when it is marked `update` or [force] is set, since building an item means parsing its text again.
      */
-    fun draw(force: Boolean = false) {
-        var rebuild = force
+    fun draw(force: Boolean = false) = drawInternal(force, reusePlaced = false)
+
+    private fun drawInternal(force: Boolean, reusePlaced: Boolean) {
+        var pageChanged = false
         var placed: Map<Int, Placed> = emptyMap()
         menu.pages?.let { pages ->
             val precomputed = initialPlaced
             initialPlaced = null
-            placed = precomputed ?: layout(pages)
-            // The page, its count and the total are in the text of any item.
+            placed = precomputed ?: if (reusePlaced) lastPlaced else layout(pages)
+            lastPlaced = placed
+            // Page variables (`{page}`, `{total}`, PAPI) only affect items that reference them.
             if (pageValues != lastDrawn) {
-                rebuild = true
+                pageChanged = true
                 lastDrawn = pageValues
             }
         }
@@ -253,14 +271,19 @@ class MenuView(
             } else {
                 contexts[slot] = slotCtx
                 placedIn[slot] = entry
-                if (chosen !== shown[slot] || entry?.element != shownElement[slot] || chosen.update || rebuild) {
-                    inventory.setItem(slot, MenuClicks.markDisplayItem(plugin.items.build(chosen, slotCtx) { invalidate(slot) }))
+                val itemChanged = chosen !== shown[slot] || entry?.element != shownElement[slot]
+                val needsRebuild = itemChanged || force || chosen.update || (pageChanged && chosen in pageDependentItems)
+                if (needsRebuild) {
+                    val built = plugin.items.build(chosen, slotCtx, markDisplay = true) { invalidate(slot) }
+                    if (itemChanged || force || built != inventory.getItem(slot)) {
+                        inventory.setItem(slot, built)
+                    }
                     shown[slot] = chosen
                     shownElement[slot] = entry?.element
                 }
             }
         }
-        drawInventory(rebuild)
+        drawInventory(force, pageChanged)
         if (dynamicTitle) retitle()
     }
 
@@ -268,7 +291,7 @@ class MenuView(
      * Puts the right item in each slot of the player's own inventory that the menu draws in, as [draw] does for the menu's, and sends them
      * if any changed. The items only exist in the packets of the window ([mc.xalitoria.menu.paper.screen.Screens]); the inventory itself is not touched.
      */
-    private fun drawInventory(force: Boolean) {
+    private fun drawInventory(force: Boolean, pageChanged: Boolean) {
         if (!drawsInventory || !plugin.screens.available) return
         var changed = force
         for (entry in inventoryBySlot) {
@@ -280,10 +303,16 @@ class MenuView(
                     stacksInventory.remove(slot)
                     changed = true
                 }
-            } else if (chosen !== shownInventory[slot] || chosen.update || force) {
-                stacksInventory[slot] = MenuClicks.markDisplayItem(plugin.items.build(chosen, ctx) { invalidateInventory(slot) })
-                shownInventory[slot] = chosen
-                changed = true
+            } else {
+                val itemChanged = chosen !== shownInventory[slot]
+                if (itemChanged || chosen.update || force || (pageChanged && chosen in pageDependentItems)) {
+                    val built = plugin.items.build(chosen, ctx, markDisplay = true) { invalidateInventory(slot) }
+                    if (itemChanged || force || built != stacksInventory[slot]) {
+                        stacksInventory[slot] = built
+                        changed = true
+                    }
+                    shownInventory[slot] = chosen
+                }
             }
         }
         if (changed) plugin.screens.show(player, stacksInventory.toMap())
@@ -322,15 +351,16 @@ class MenuView(
             catalogFailed = true
             emptyList()
         }
-        val layout = layoutPage(listed, pages.listed(), pages.sort, pages.descending, page) { pages.item?.view.passes(opened.with(it), run = false) }
+        val viewGate = pages.item?.view
+        val listable: ((Map<String, String>) -> Boolean)? = viewGate?.let { gate -> { el -> gate.passes(opened.with(el), run = false) } }
+        val layout = layoutPage(listed, pagedSlots, pages.sort, pages.descending, page, listable)
         page = layout.state.page
         pageValues = layout.state.values()
         ctx = opened.with(pageValues)
 
-        if (layout.empty) return pages.empty?.let { mapOf(pages.listed().first() to Placed(it, ctx, null)) } ?: emptyMap()
-        val templates = pages.templates()
+        if (layout.empty) return pages.empty?.let { mapOf(pagedSlots.first() to Placed(it, ctx, null)) } ?: emptyMap()
         return layout.placed.associate { [slot, element] ->
-            val template = templates.getValue(slot)
+            val template = pagedTemplates.getValue(slot)
             slot to Placed(template, ctx.with(element), element, gated = template !== pages.item)
         }
     }
@@ -354,7 +384,7 @@ class MenuView(
             if (plugin.menus.view(player) !== this) return@run
             val item = shown.getOrNull(slot) ?: return@run
             val slotCtx = contexts.getOrNull(slot) ?: ctx
-            inventory.setItem(slot, MenuClicks.markDisplayItem(plugin.items.build(item, slotCtx) { invalidate(slot) }))
+            inventory.setItem(slot, plugin.items.build(item, slotCtx, markDisplay = true) { invalidate(slot) })
         }, null)
     }
 
@@ -364,14 +394,15 @@ class MenuView(
             if (plugin.menus.view(player) !== this) return@run
             if (!drawsInventory || !plugin.screens.available) return@run
             val item = shownInventory.getOrNull(slot) ?: return@run
-            stacksInventory[slot] = MenuClicks.markDisplayItem(plugin.items.build(item, ctx) { invalidateInventory(slot) })
-            plugin.screens.show(player, stacksInventory.toMap())
+            val built = plugin.items.build(item, ctx, markDisplay = true) { invalidateInventory(slot) }
+            stacksInventory[slot] = built
+            plugin.screens.showSlot(player, slot, built)
         }, null)
     }
 
     /** Draws again every [ticks] while the menu is open. */
     fun startRefresh(ticks: Long) {
-        refresh = player.scheduler.runAtFixedRate(plugin, { draw() }, null, ticks, ticks)
+        refresh = player.scheduler.runAtFixedRate(plugin, { if (!closing && plugin.menus.view(player) === this) draw() }, null, ticks, ticks)
     }
 
     /**
@@ -400,8 +431,11 @@ class MenuView(
         if (frame.require.passes(ctx, run = false)) {
             plugin.actions.run(frame.onStart, ctx)
             if (plugin.menus.view(player) !== this) return
-            overlay = (if (frame.clear) emptyMap() else overlay) + slotted(frame.items)
-            draw()
+            val clear = frame.clear || clearBeforeNextFrame
+            clearBeforeNextFrame = false
+            val frameSlotted = animationFrames.getOrElse(cursor.index) { slotted(frame.items) }
+            overlay = if (clear) frameSlotted else overlay + frameSlotted
+            drawInternal(force = false, reusePlaced = true)
             plugin.actions.run(frame.onEnd, ctx)
             if (plugin.menus.view(player) !== this) return
         }
@@ -411,8 +445,7 @@ class MenuView(
                 return
             }
             FrameCursor.Step.WRAPPED -> {
-                overlay = emptyMap()
-                draw()
+                clearBeforeNextFrame = true
             }
             FrameCursor.Step.NEXT -> Unit
         }

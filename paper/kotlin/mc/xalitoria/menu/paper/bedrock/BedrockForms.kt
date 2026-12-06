@@ -37,6 +37,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         val presentation: Presentation,
         var page: Int = 0,
         @Volatile var pageValues: Map<String, String> = emptyMap(),
+        var sendCount: Int = 0,
     )
 
     private val sessions = ConcurrentHashMap<UUID, Session>()
@@ -100,6 +101,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             sessions.remove(player.uniqueId, session)
             return false
         }
+        session.sendCount++
         if (runOnOpen) {
             debug("{0} opened {1} (Bedrock {2})", player.name, session.name, session.presentation::class.simpleName)
             plugin.actions.run(session.target.menu.onOpen, session.opened.with(session.pageValues))
@@ -144,13 +146,13 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             var hasPrev = false
             var hasNext = false
             val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>())
-            val pagedSlots = paged?.listed()?.toSet().orEmpty()
+            val pagedSlots = session.target.pagedSlots.toSet()
 
             if (paged != null) {
                 val listed = runCatching { paged.catalog.elements(session.opened) }.getOrElse { emptyList() }
-                val layout = layoutPage(listed, paged.listed(), paged.sort, paged.descending, session.page) {
-                    paged.item?.view.passes(session.opened.with(it), run = false)
-                }
+                val viewGate = paged.item?.view
+                val listable: ((Map<String, String>) -> Boolean)? = viewGate?.let { gate -> { el -> gate.passes(session.opened.with(el), run = false) } }
+                val layout = layoutPage(listed, session.target.pagedSlots, paged.sort, paged.descending, session.page, listable)
                 session.page = layout.state.page
                 session.pageValues = layout.state.values()
                 pageCtx = session.opened.with(session.pageValues)
@@ -164,7 +166,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                         }
                     }
                 } else {
-                    val templates = paged.templates()
+                    val templates = session.target.pagedTemplates
                     for ([slot, element] in layout.placed) {
                         val elCtx = pageCtx.with(element)
                         val template = templates.getValue(slot)
@@ -217,9 +219,16 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onSelect = { index ->
                 if (!answered.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (!player.isOnline || player.isDead || sessions[player.uniqueId] !== session) return@run
-                    if (!canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
-                    val entry = entries.getOrNull(index) ?: return@run
+                    if (sessions[player.uniqueId] !== session) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) {
+                        sessions.remove(player.uniqueId, session)
+                        return@run
+                    }
+                    val entry = entries.getOrNull(index)
+                    if (entry == null) {
+                        sessions.remove(player.uniqueId, session)
+                        return@run
+                    }
                     when (entry) {
                         is Entry.TurnPage -> turn(player, relative = true, value = entry.delta)
                         is Entry.Explicit -> {
@@ -241,15 +250,14 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                                 sessions.remove(player.uniqueId, session)
                             } else if (choices.size == 1 || !cfg.actionPicker) {
                                 val chosen = choices.first()
-                                // Keep session alive if the action only turns pages or refreshes.
-                                val keepsForm = chosen.handler.actions.any {
-                                    it is mc.xalitoria.menu.paper.action.Actions.Page || it is mc.xalitoria.menu.paper.action.Actions.Refresh
-                                }
-                                if (!keepsForm) sessions.remove(player.uniqueId, session)
-                                if (chosen.handler.require.passes(entry.ctx, run = true)) {
-                                    plugin.actions.run(chosen.handler.actions, entry.ctx)
-                                } else if (keepsForm) {
-                                    sessions.remove(player.uniqueId, session)
+                                // Keep session alive while actions run so nested Page/Refresh actions work; drop if no form was re-sent.
+                                val sentBefore = session.sendCount
+                                try {
+                                    if (chosen.handler.require.passes(entry.ctx, run = true)) {
+                                        plugin.actions.run(chosen.handler.actions, entry.ctx)
+                                    }
+                                } finally {
+                                    if (session.sendCount == sentBefore) sessions.remove(player.uniqueId, session)
                                 }
                             } else {
                                 sessions.remove(player.uniqueId, session)
@@ -262,7 +270,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session)) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
                         plugin.actions.run(cfg.onClose, pageCtx)
                         plugin.actions.run(menu.onClose, pageCtx)
                     }
@@ -325,7 +333,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendModal
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session)) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
                         plugin.actions.run(cfg.onClose, ctx)
                         plugin.actions.run(menu.onClose, ctx)
                     }
@@ -397,7 +405,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendCustom
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session)) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
                         plugin.actions.run(cfg.onClose, ctx)
                         plugin.actions.run(menu.onClose, ctx)
                     }
@@ -433,7 +441,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                     if (!player.isOnline || player.isDead || !canClick(player)) return@run
                     val chosen = choices.getOrNull(index) ?: return@run
                     // The menu must still be loaded as it was when the picker was sent, and the slot must still show this item.
-                    if (from == null || ctx.menu?.let { plugin.menus.menu(it) }?.menu != from) return@run
+                    if (from == null || ctx.menu.let { plugin.menus.menu(it) }?.menu != from) return@run
                     val stillShown = if (candidates != null) stillPicksItem(candidates, item, ctx)
                     else item === from.pages?.empty || item.view.stillHolds(ctx)
                     if (!stillShown) return@run

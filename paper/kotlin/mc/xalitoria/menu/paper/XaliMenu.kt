@@ -58,6 +58,7 @@ import java.nio.file.Files
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 
+/** Paper/Folia entry point for XaliMenu: loads menus, extensions, Bedrock form bridge, web editor, variable store, and exposes [XaliMenuApi]. */
 class XaliMenu : JavaPlugin() {
     lateinit var config: YamlFile<MainConfig>
         private set
@@ -158,16 +159,16 @@ class XaliMenu : JavaPlugin() {
         Conditions.register(registry)
         Catalogs.register(registry)
         // Each is only made when its plugin is here, since making one loads that plugin's classes.
-        if (pm.isPluginEnabled("ItemsAdder")) {
+        val hasItemsAdder = pm.isPluginEnabled("ItemsAdder")
+        if (hasItemsAdder) {
             registry.addSource(null, ItemsAdderSource())
             registry.addSource(null, mc.xalitoria.menu.paper.hook.ItemsAdderAlias())
             mc.xalitoria.menu.paper.hook.ItemsAdderTags.enabled = true
-            pm.registerEvents(mc.xalitoria.menu.paper.hook.ItemsAdderListener(this), this)
         }
-        if (pm.isPluginEnabled("Nexo")) {
+        val hasNexo = pm.isPluginEnabled("Nexo")
+        if (hasNexo) {
             registry.addSource(null, NexoSource())
             mc.xalitoria.menu.paper.hook.NexoTags.enabled = true
-            pm.registerEvents(mc.xalitoria.menu.paper.hook.NexoListener(this), this)
         }
         val hdb = if (pm.isPluginEnabled("HeadDatabase")) HeadDatabaseSource().also { registry.addSource(null, it) } else null
         heads = Heads(this, pm.isPluginEnabled("SkinsRestorer"), { hdb?.texture(it) })
@@ -223,9 +224,15 @@ class XaliMenu : JavaPlugin() {
                 val suffix = if (edit.privilegedTotal > 5) "; ... (+${edit.privilegedTotal - 5} more)" else ""
                 editMsg.editsPrivileged(filler, edit.privilegedTotal, "$preview$suffix")
             } else null
-            server.onlinePlayers.filter { runCatching { it.hasPermission(Permissions.ADMIN) }.getOrDefault(false) }.forEach { admin ->
-                admin info message
-                if (privWarning != null) admin warn privWarning
+            server.globalRegionScheduler.run(this) {
+                server.onlinePlayers.forEach { admin ->
+                    admin.scheduler.run(this, {
+                        if (runCatching { admin.hasPermission(Permissions.ADMIN) }.getOrDefault(false)) {
+                            admin info message
+                            if (privWarning != null) admin warn privWarning
+                        }
+                    }, null)
+                }
             }
             val ipNote = edit.clientIp?.let { " [ip=$it]" }.orEmpty()
             val privLog = if (edit.privileged.isNotEmpty()) " [PRIVILEGED: ${edit.privileged.joinToString("; ")}]" else ""
@@ -246,6 +253,9 @@ class XaliMenu : JavaPlugin() {
             }
         }
         startEditor()
+        // Register async pack-reload listeners only after items, menus, and editor are initialized.
+        if (hasItemsAdder) pm.registerEvents(mc.xalitoria.menu.paper.hook.ItemsAdderListener(this), this)
+        if (hasNexo) pm.registerEvents(mc.xalitoria.menu.paper.hook.NexoListener(this), this)
         server.globalRegionScheduler.runDelayed(this, { if (!menus.isLoaded) listener.start() }, 40)
 
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
@@ -258,9 +268,10 @@ class XaliMenu : JavaPlugin() {
 
     override fun onDisable() {
         if (::menus.isInitialized) menus.closeAll()
-        if (::extensions.isInitialized) extensions.unload()
+        if (::extensions.isInitialized) extensions.unload(closing = true)
         // The questions that are open (a dialog, an anvil with its paper) are taken away rather than left to the server's shutdown.
         if (::inputs.isInitialized) inputs.stop()
+        if (::anvils.isInitialized) anvils.closeAll()
         if (::screens.isInitialized) screens.stop()
         if (::relay.isInitialized) relay.close()
         if (::editor.isInitialized) editor.stop()
@@ -278,6 +289,7 @@ class XaliMenu : JavaPlugin() {
         applyDebug()
         heads.clear()
         items.clearWarnings()
+        editor.api.invalidatePackCache()
         server.onlinePlayers.forEach { player -> player.scheduler.run(this, { heads.remember(player) }, null) }
         startEditor()
         val before = OpenCommands.registered

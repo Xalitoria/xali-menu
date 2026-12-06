@@ -39,7 +39,10 @@ class LiveVariables {
     /** What [store] announces while [block] runs, in order. */
     private fun heard(store: VariableStore, block: () -> Unit): List<Key> {
         val keys = mutableListOf<Key>()
-        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { store.changes.collect { synchronized(keys) { keys += it } } }
+        // Dispatchers.Unconfined ensures merge()'s inner collectors subscribe to each shard's SharedFlow before block() runs.
+        val job = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            store.changes.collect { synchronized(keys) { keys += it } }
+        }
         block()
         Thread.sleep(100)
         job.cancel()
@@ -74,13 +77,15 @@ class LiveVariables {
     fun aBurstIsOneBatchWithEachKeyOnce() = runBlocking {
         val source = MutableSharedFlow<String>(extraBufferCapacity = 64)
         val batches = mutableListOf<Set<String>>()
-        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { source.batched(60.milliseconds).collect { batches += it } }
+        val job = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            source.batched(60.milliseconds).collect { synchronized(batches) { batches += it } }
+        }
         for (key in listOf("a", "b", "a", "c", "b")) source.emit(key)
         delay(200)
         source.emit("d")
         delay(200)
         job.cancel()
-        assertEquals(listOf(setOf("a", "b", "c"), setOf("d")), batches, "nothing is dropped and nothing repeats")
+        assertEquals(listOf(setOf("a", "b", "c"), setOf("d")), synchronized(batches) { batches.toList() }, "nothing is dropped and nothing repeats")
     }
 
     @Test

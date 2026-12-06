@@ -9,7 +9,7 @@ import { Form } from './form.js'
 import { Inventory } from './inventory.js'
 import { claimsOf, addClaim, removeClaim, moveClaim, placesOf } from './placement.js'
 import { check } from './check.js'
-import { fromHash, decodeData, dataLink, defaultRelay, SHORT_CODE, Server, readFile, toFile, download } from './source.js'
+import { fromHash, decodeData, dataLink, defaultRelay, isSafeEndpoint, SHORT_CODE, Server, readFile, toFile, download } from './source.js'
 import { services, forgetCatalog, catalog, configure } from './services.js'
 import { knownItems } from './catalog.js'
 import { materialPicker } from './picker.js'
@@ -61,6 +61,9 @@ function writeDraft(name, menu) {
     localStorage.setItem(DRAFT_KEY, JSON.stringify({ name, menu, at: Date.now() }))
   } catch { /* ignore quota errors */ }
 }
+
+const PEER_COLOR_RE = /^(?:#[0-9a-f]{3,8}|hsl\(\s*\d{1,3}(?:deg)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%\s*\))$/i
+const safePeerColor = (raw) => (typeof raw === 'string' && PEER_COLOR_RE.test(raw.trim()) ? raw.trim() : '#58a6ff')
 
 function clearDraft() {
   try { localStorage.removeItem(DRAFT_KEY) } catch { /* ignore */ }
@@ -149,7 +152,7 @@ export class App {
     /** Optional saved local draft from an earlier interrupted session. */
     this.savedDraft = readDraft()
     this.store.onChange((quiet) => {
-      if (this.store.dirty && Object.keys(this.store.value).length > 0) writeDraft(this.name, this.store.value)
+      if (this.store.dirty && Object.keys(this.store.value).length > 0) this.scheduleDraft()
       this.refreshHeader()
       // Typing in a field: the window is drawn again a moment later, and what the server knows of the new text (the color of a potion) is asked once typing stops.
       if (quiet) { if (this.tab === 'Editor') this.editor.refresh(); this.fetchElements(); this.resolveSoon(); return }
@@ -172,10 +175,27 @@ export class App {
       if (!document.hidden && this.server && !this.serverOffline) this.syncPresence()
     })
     window.addEventListener('beforeunload', (e) => {
+      this.flushDraft()
       if (this.server) this.server.leavePresence(this.clientId)
       if (this.store.dirty) e.preventDefault()
     })
     this.build()
+  }
+
+  scheduleDraft() {
+    clearTimeout(this.draftTimer)
+    this.draftTimer = setTimeout(() => {
+      this.draftTimer = null
+      if (this.store.dirty && Object.keys(this.store.value).length > 0) writeDraft(this.name, this.store.value)
+    }, 500)
+  }
+
+  flushDraft() {
+    if (this.draftTimer) {
+      clearTimeout(this.draftTimer)
+      this.draftTimer = null
+    }
+    if (this.store.dirty && Object.keys(this.store.value).length > 0) writeDraft(this.name, this.store.value)
   }
 
   /** Reads the address and loads what it points at, then clears secret session credentials from the URL bar once connected. */
@@ -199,21 +219,35 @@ export class App {
       if (hasServer) {
         if (this.server) this.server.leavePresence(this.clientId)
         this.stopPresence()
+        clearTimeout(this.fetching)
+        clearTimeout(this.resolving)
+        this.live = null
         this.peers = []
         this.peerKey = ''
         this.serverOffline = false
         this.offlineMessage = ''
+        iconSettings.resolved.clear()
+        iconSettings.potionColors.clear()
+        this.pack.clear()
         this.setStatus('Connecting to server…')
-        this.server = hash.code
-          ? RelayServer.fromCode(hash.relay || defaultRelay(), hash.code, '')
-          : new Server(hash.server, hash.token)
+        const endpointUrl = hash.code ? (hash.relay || defaultRelay()) : hash.server
+        if (!isSafeEndpoint(endpointUrl)) {
+          this.setStatus('Refused to connect: editor endpoints must use https:// (or http://localhost) with no embedded credentials.', true)
+          this.draw()
+          return
+        }
+        const nextServer = hash.code
+          ? RelayServer.fromCode(endpointUrl, hash.code, '')
+          : new Server(endpointUrl, hash.token)
+        this.server = nextServer
         assetSettings.skinProxy = (url) => this.server.skin(url)
         assetSettings.playerSkinProxy = (name) => this.server.playerSkin(name)
         assetSettings.gameFile = (file) => this.server.gameFile(file)
         services.server = this.server
         forgetCatalog(); this.known = null
         this.asked.clear()
-        const info = await this.server.info()
+        const info = await nextServer.info()
+        if (this.server !== nextServer) return
         if (info.serverVersion || info.packFormat) {
           configure(this.pack.pack, info.serverVersion ?? info.packFormat)
         }
@@ -288,11 +322,28 @@ export class App {
   }
 
   async open(name) {
-    if (this.store.dirty && !confirm('Discard the changes to the menu that is open?')) return
+    if (this.store.dirty && !confirm('Discard the changes to the menu that is open?')) {
+      if (this.menuSelect) this.menuSelect.value = this.name ?? ''
+      return
+    }
+    const server = this.server
+    if (!server) return
+    const seq = (this._openSeq = (this._openSeq ?? 0) + 1)
+    let loaded
+    try {
+      loaded = await server.menu(name)
+    } catch (error) {
+      if (seq !== this._openSeq || this.server !== server) return
+      if (this.menuSelect) this.menuSelect.value = this.name ?? ''
+      if (error.offline) this.markOffline(error.message)
+      this.setStatus(error.message ?? `Could not open '${name}'.`, true)
+      return
+    }
+    if (seq !== this._openSeq || this.server !== server) return
     this.name = name
     this.centerStage = true
     this.raw.discard()
-    this.store.load(await this.server.menu(name))
+    this.store.load(loaded)
     this.serverProblems = []
     this.picked = { slot: null, item: null, area: 'items' }
     this.placing = false
@@ -364,6 +415,7 @@ export class App {
 
   stopPresence() {
     if (this.presenceTimer) { clearInterval(this.presenceTimer); this.presenceTimer = null }
+    if (this.presenceDebounce) { clearTimeout(this.presenceDebounce); this.presenceDebounce = null }
   }
 
   /** Debounced presence push when the user clicks a slot/item or switches menus. */
@@ -374,18 +426,20 @@ export class App {
   }
 
   async syncPresence(force = false) {
-    if (!this.server || (this.presenceInFlight && !force)) return
+    const server = this.server
+    if (!server || (this.presenceInFlight && !force)) return
     this.presenceInFlight = true
     try {
-      const reply = await this.server.presence({
+      const reply = await server.presence({
         clientId: this.clientId,
-        name: this.server.from || null,
+        name: server.from || null,
         menu: this.name || null,
         item: this.picked.item || null,
         slot: this.picked.slot ?? null,
         area: this.picked.area ?? 'items',
         tab: this.tab,
       })
+      if (this.server !== server) return
       const wasOffline = this.serverOffline
       this.serverOffline = false
       this.offlineMessage = ''
@@ -399,14 +453,15 @@ export class App {
         }
       }
 
-      // Detect Nexo / ItemsAdder pack reload (revision bump or hash/URL change) and refresh pack + glyphs + custom items live.
+      // Detect Nexo / ItemsAdder pack reload (revision bump, hash change, or base URL change ignoring presigned query tokens).
       const prevRev = this.serverInfo?.packRevision ?? 0
       const prevHash = this.serverInfo?.packHash ?? null
       const prevUrl = this.serverInfo?.packUrl ?? null
+      const baseUrl = (u) => (typeof u === 'string' ? u.split('?')[0] : null)
       const packChanged = this.serverInfo && (
         (typeof reply.packRevision === 'number' && reply.packRevision > prevRev) ||
         (reply.packHash && reply.packHash !== prevHash) ||
-        (reply.packUrl && reply.packUrl !== prevUrl)
+        (!reply.packHash && reply.packUrl && baseUrl(reply.packUrl) !== baseUrl(prevUrl))
       )
       if (packChanged && !this.packReloading) {
         this.serverInfo = {
@@ -419,7 +474,9 @@ export class App {
         this.reloadServerPack()
       }
 
-      const nextPeers = Array.isArray(reply.peers) ? reply.peers : []
+      const nextPeers = Array.isArray(reply.peers)
+        ? reply.peers.map((p) => ({ ...p, color: safePeerColor(p?.color) }))
+        : []
       const nextKey = JSON.stringify(nextPeers)
       const peersChanged = nextKey !== this.peerKey
       this.peers = nextPeers
@@ -429,11 +486,12 @@ export class App {
         if (this.tab === 'Editor') this.editor.refresh()
       }
     } catch (error) {
+      if (this.server !== server) return
       if (error.offline) {
         this.markOffline(error.message)
       }
     } finally {
-      this.presenceInFlight = false
+      if (this.server === server) this.presenceInFlight = false
     }
   }
 
@@ -459,7 +517,7 @@ export class App {
   }
 
   markOffline(message) {
-    if (this.store.dirty && Object.keys(this.store.value).length > 0) writeDraft(this.name, this.store.value)
+    this.flushDraft()
     this.serverOffline = true
     this.offlineMessage = message || 'The Minecraft server is unreachable.'
     this.peers = []
@@ -640,25 +698,30 @@ export class App {
   /** Asks the server what the catalog lists now, a little after the last change to it, and draws the window again when the answer comes. */
   fetchElements() {
     clearTimeout(this.fetching)
+    const server = this.server
     const key = this.liveKey()
-    if (!this.server || key === null || this.serverInfo?.shared || this.serverInfo?.readOnly) {
-      if (this.live) { this.live = null; this.editor.drawStage() }
+    if (!server || key === null || this.serverInfo?.shared || this.serverInfo?.readOnly) {
+      if (this.live) {
+        this.live = null
+        if (this.tab === 'Editor' && this.editor.stage?.isConnected) this.editor.drawStage()
+      }
       return
     }
     if (this.live?.key === key) return
     this.fetching = setTimeout(async () => {
+      if (this.server !== server || !this.store.value.pages?.catalog) return
       this.live = { key, pending: true }
       this.page = 1
       try {
-        const { elements, total } = await this.server.elements(this.store.value.pages.catalog, this.store.value.pages.sort, Boolean(this.store.value.pages.descending))
-        if (this.live?.key !== key) return
+        const { elements, total } = await server.elements(this.store.value.pages.catalog, this.store.value.pages.sort, Boolean(this.store.value.pages.descending))
+        if (this.server !== server || this.live?.key !== key) return
         this.live = { key, elements, total }
       } catch (error) {
-        if (this.live?.key !== key) return
+        if (this.server !== server || this.live?.key !== key) return
         this.live = { key, error: error.message }
       }
       this.page = Math.min(this.page, this.previewPages())
-      if (this.tab === 'Editor') this.editor.drawStage()
+      if (this.tab === 'Editor' && this.editor.stage?.isConnected) this.editor.drawStage()
     }, 300)
   }
 
@@ -772,6 +835,7 @@ export class App {
       if (confirm('The text has changes that were not applied. OK applies them to the editor, Cancel throws them away.')) { if (!this.applyRaw()) return }
       else this.raw.discard()
     }
+    this.inventory.hideTip()
     this.raw.note = null
     this.tab = tab
     this.draw()
@@ -784,15 +848,19 @@ export class App {
   }
 
   refreshHeader() {
-    const unsaved = this.server && this.name && Object.keys(this.store.value).length > 0 && !this.menuNames.includes(this.name)
+    const unsaved = Boolean(this.server && this.name && Object.keys(this.store.value).length > 0 && !this.menuNames.includes(this.name))
     const names = unsaved ? [...this.menuNames, this.name] : this.menuNames
-    // The menus of the root first, then a group for each namespace: the name shown is the menu's, and its value is the id the server knows it by.
-    const grouped = groupMenus(names)
-    const option = (entry) => h('option', { value: entry.id, selected: entry.id === this.name }, menuLabel(entry, unsaved && entry.id === this.name))
-    fill(this.menuSelect, [
-      ...grouped.root.map(option),
-      ...grouped.groups.map((group) => h('optgroup', { label: group.namespace }, ...group.menus.map(option))),
-    ])
+    const selectKey = `${this.name}|${unsaved}|${names.join('\0')}`
+    if (selectKey !== this.lastMenuSelectKey) {
+      this.lastMenuSelectKey = selectKey
+      // The menus of the root first, then a group for each namespace: the name shown is the menu's, and its value is the id the server knows it by.
+      const grouped = groupMenus(names)
+      const option = (entry) => h('option', { value: entry.id, selected: entry.id === this.name }, menuLabel(entry, unsaved && entry.id === this.name))
+      fill(this.menuSelect, [
+        ...grouped.root.map(option),
+        ...grouped.groups.map((group) => h('optgroup', { label: group.namespace }, ...group.menus.map(option))),
+      ])
+    }
     this.menuSelect.hidden = names.length === 0
     this.buttons.newMenu.hidden = !this.server || this.serverInfo?.readOnly === true
     this.buttons.share.hidden = Object.keys(this.store.value).length === 0
@@ -820,13 +888,14 @@ export class App {
     fill(this.peersWrap, this.peers.map((p) => {
       const role = p.inGame ? (p.admin ? 'in-game admin' : 'in-game') : 'anonymous'
       const where = p.menu ? ` · ${p.menu}${p.item ? `/${p.item}` : ''}` : ''
+      const color = safePeerColor(p.color)
       return h('button', {
         class: `peer-chip ${p.self ? 'self' : ''} ${p.inGame ? 'ingame' : 'anon'}`,
-        style: `--peer-color:${p.color}`,
+        style: `--peer-color:${color}`,
         title: `${p.name} (${role})${where}${p.self ? ' — you' : ' — click to jump'}`,
         onclick: () => !p.self && this.jumpToPeer(p),
       },
-      h('span', { class: 'peer-dot', style: `background:${p.color}` }),
+      h('span', { class: 'peer-dot', style: `background:${color}` }),
       h('span', { class: 'peer-name' }, p.name),
       h('span', { class: 'peer-kind' }, p.self ? 'you' : (p.inGame ? 'in-game' : 'anon')))
     }))
@@ -910,9 +979,18 @@ export class App {
   // ---- problems
 
   allProblems() {
-    const own = check(this.schema, this.store.value, this.known).map((p) => ({ path: p.path, where: p.path.join('.'), message: p.message }))
-    const server = this.serverProblems.map((m) => ({ path: null, where: 'server', message: m }))
-    return [...own, ...server]
+    const value = this.store.value
+    const known = this.known
+    const serverProblems = this.serverProblems
+    const cached = this._problemsCache
+    if (cached && cached.value === value && cached.known === known && cached.serverProblems === serverProblems) {
+      return cached.result
+    }
+    const own = check(this.schema, value, known, { normalized: true }).map((p) => ({ path: p.path, where: p.path.join('.'), message: p.message }))
+    const server = serverProblems.map((m) => ({ path: null, where: 'server', message: m }))
+    const result = [...own, ...server]
+    this._problemsCache = { value, known, serverProblems, result }
+    return result
   }
 
   /** Goes to what a problem is about: the item, or the group of properties of the menu that holds the key. */
@@ -922,6 +1000,7 @@ export class App {
     this.tab = 'Editor'
     if (first === 'items' && second && this.store.value.items?.[second]) this.pickItem(second)
     else if (first === 'pages' && second === 'item') this.pickItem(TEMPLATE)
+    else if (first === 'pages' && second === 'empty' && this.store.value.pages?.empty) this.pickItem(EMPTY)
     else {
       this.editor.popover = this.editor.groupOf(first)
       this.draw()

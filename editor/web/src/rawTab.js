@@ -61,7 +61,7 @@ export class RawTab {
     show()
     return h('div', { class: 'raw-tab' },
       h('div', { class: 'raw-bar' },
-        h('button', { class: 'primary', title: 'Read the text into the editor (Ctrl+S does this and saves)', onclick: () => { this.apply(); app.draw() } }, 'Apply to the editor'),
+        h('button', { class: 'primary', title: 'Read the text into the editor (Ctrl+S does this and saves)', onclick: () => app.applyRaw() }, 'Apply to the editor'),
         h('button', { title: 'Put the text of the editor back', disabled: !this.pending, onclick: () => { this.discard(); app.draw() } }, 'Revert the text'),
         state, message),
       area)

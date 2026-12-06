@@ -6,6 +6,7 @@ class FrameCursor(private val count: Int, private val loop: Boolean) {
     var index = 0
         private set
 
+    /** Transition produced by [advance]. */
     enum class Step { NEXT, WRAPPED, ENDED }
 
     /**

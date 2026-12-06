@@ -232,7 +232,9 @@ object Effects {
             val player = ctx.player
             val bar = BossBar.bossBar(ctx.component(text), progress, color, style)
             player.showBossBar(bar)
-            ctx.runLater((duration.inWholeMilliseconds / 50).coerceAtLeast(1)) { player.hideBossBar(bar) }
+            val ticks = (duration.inWholeMilliseconds / 50).coerceAtLeast(1)
+            // Schedule directly without `player.isDead` filtering so dying before expiry does not leak a permanent boss bar.
+            player.scheduler.runDelayed(XaliMenu.INSTANCE, { if (player.isOnline) player.hideBossBar(bar) }, null, ticks)
         }
     }
 

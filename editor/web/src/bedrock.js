@@ -2,7 +2,7 @@
 // Mirrors the rules in `BedrockPlanner.kt` so the editor preview matches what Bedrock players see in game.
 
 import { bySlot } from './inventory.js'
-import { listedSlots } from './pages.js'
+import { EMPTY, listedSlots } from './pages.js'
 import { slotCount } from './check.js'
 import { inventoryEntries } from './placement.js'
 
@@ -151,7 +151,7 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
     if (!id) continue
     const item = shownMenu.items?.[id]
     if (!item) continue
-    const isElement = id.startsWith('@element') || id === '@empty'
+    const isElement = id.startsWith('@element') || id === EMPTY
     if (!isElement && pagedSet.has(slot)) continue
     if (!isElement) {
       if (seen.has(id)) continue
@@ -234,7 +234,7 @@ export function pocketGrid(menu, shownMenu = menu) {
   for (let slot = 0; slot < total; slot++) {
     const id = slotMap.get(slot)?.[0] ?? null
     const item = id ? shownMenu?.items?.[id] ?? null : null
-    const paged = Boolean(id && (id.startsWith('@element') || id === '@empty'))
+    const paged = Boolean(id && (id.startsWith('@element') || id === EMPTY))
     slots.push({
       slot,
       id: paged ? null : id,

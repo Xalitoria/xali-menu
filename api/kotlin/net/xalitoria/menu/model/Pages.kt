@@ -29,6 +29,7 @@ data class Pages(
     /** The source of the elements. */
     val catalog: Catalog,
     /** The slots the elements go into. */
+    @Within(min = 0)
     val slots: List<Int> = [],
     /** The item drawn for each element when the slots come from [slots] or [layout]. */
     val item: Item? = null,

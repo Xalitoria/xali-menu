@@ -185,8 +185,36 @@ class ConfigChecker(
             error(path, value, "needs a 'type' (the kind of $base)")
             return value.unwrapped()
         }
-        // What another plugin added is read by that plugin.
-        if (type in externals || type in activators) return value.unwrapped()
+        // What another plugin added is packed in context here so activators, actions, conditions and catalogs never collide.
+        if (base == "activator" && type in activators) {
+            val addonDesc = net.xalitoria.menu.model.Activator.Addon.serializer().descriptor
+            val out = LinkedHashMap<String, Any?>()
+            out["type"] = "addon"
+            out["name"] = type
+            var rest: ConfigObject = value.withoutKey("type")
+            for (key in listOf("require", "cancel", "args")) {
+                val entry = value[key] ?: continue
+                rest = rest.withoutKey(key)
+                val idx = addonDesc.getElementIndex(key)
+                if (idx >= 0) out[key] = walk(addonDesc.getElementDescriptor(idx), entry, join(path, key))
+            }
+            out["values"] = rest.render(ConfigRenderOptions.concise())
+            return out
+        }
+        if (base != "activator" && type in externals) {
+            val baseClass = when (base) {
+                "action" -> net.xalitoria.menu.Action::class
+                "condition" -> net.xalitoria.menu.Condition::class
+                "catalog" -> net.xalitoria.menu.Catalog::class
+                else -> null
+            }
+            if (baseClass == null || module.getPolymorphic(baseClass, type) != null) {
+                return linkedMapOf(
+                    "type" to type,
+                    "values" to value.withoutKey("type").render(ConfigRenderOptions.concise()),
+                )
+            }
+        }
         val variants = variantsOf(descriptor)
         val variant = variants.firstOrNull { it.serialName == type }
         if (variant == null) {

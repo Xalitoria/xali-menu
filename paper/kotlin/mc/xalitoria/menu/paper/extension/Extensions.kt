@@ -64,10 +64,14 @@ class Extensions(
 
         /** Closes [loader] once nothing is likely to be using its classes: later on a running server, now when it is stopping. */
         fun release(loader: AutoCloseable)
+
+        /** Immediately closes any loaders still awaiting deferred release (called during plugin disable). */
+        fun closePending() {}
     }
 
     /** Where an extension is. */
     sealed interface State {
+        /** Loaded and registered with XaliMenu. */
         data object Registered : State
 
         /** Not registered yet because the plugins [plugins] are not enabled. */
@@ -76,6 +80,7 @@ class Extensions(
         /** [MenuExtension.canRegister] said no. */
         data object Skipped : State
 
+        /** Failed to load or register with [reason]. */
         data class Failed(val reason: String) : State
     }
 
@@ -165,14 +170,18 @@ class Extensions(
         entries.count { it.state == State.Registered }
     }
 
-    /** Unregisters every extension and lets go of the jars. */
-    fun unload() = synchronized(lock) {
-        for (entry in found.asReversed()) retire(entry)
+    /** Unregisters every extension and lets go of the jars. When [closing] is true (plugin disable), closes deferred loaders too. */
+    fun unload(closing: Boolean = false) = synchronized(lock) {
+        for (entry in found.asReversed()) {
+            if (entry.state == State.Registered) retire(entry)
+            else registry.removeAll(entry.owner)
+        }
         val loaders = found.map { it.loader }.distinct()
         loaded = false
         found = emptyList()
         broken = emptyMap()
         loaders.forEach(host::release)
+        if (closing) host.closePending()
     }
 
     /** Registers the extensions that were waiting for [plugin], which has just been enabled. @return whether any was registered */

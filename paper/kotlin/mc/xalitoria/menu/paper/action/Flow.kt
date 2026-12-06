@@ -58,6 +58,7 @@ object Flow {
     /** Writes [text] to the server's log. */
     @Serializable @SerialName("log")
     data class Log(val text: String, val level: Level = Level.INFO) : Action {
+        /** Log severity level emitted by [Log]. */
         enum class Level { INFO, WARNING, ERROR }
 
         override fun run(ctx: MenuContext) {

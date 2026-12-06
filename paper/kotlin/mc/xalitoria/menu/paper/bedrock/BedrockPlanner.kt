@@ -26,6 +26,7 @@ sealed interface Presentation {
 
 /** One clickable action choice exposed for a menu item on Bedrock. */
 data class ClickChoice(val kind: Kind, val label: String, val handler: Handler) {
+    /** Click type corresponding to a Java inventory click adapted into a Bedrock button. */
     enum class Kind { ANY, LEFT, RIGHT, SHIFT_LEFT, SHIFT_RIGHT, MIDDLE }
 }
 

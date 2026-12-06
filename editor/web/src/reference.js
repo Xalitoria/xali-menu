@@ -31,7 +31,10 @@ export function describe(type) {
     case 'duration': return 'time, such as `5s`, `500ms` or `1m`'
     case 'enum': return `one of ${type.values.map((v) => `\`${v}\``).join(', ')}`
     case 'object': return link(type.type, typeHeading(type.type))
-    case 'poly': return `${link(`${/^[aeiou]/i.test(type.base) ? 'an' : 'a'} ${type.base.toLowerCase()}`, baseTitle(type.base))}`
+    case 'poly': {
+      const words = type.base.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+      return `${link(`${/^[aeiou]/i.test(words) ? 'an' : 'a'} ${words}`, baseTitle(type.base))}`
+    }
     case 'list': return `list of ${describe(type.of)}`
     case 'map': return `map from a name to ${describe(type.of)}`
     case 'dynamic': return type.of === 'boolean'
@@ -51,6 +54,7 @@ function range(field) {
 
 function value(v) {
   if (Array.isArray(v)) return v.length ? `[${v.map(value).join(', ')}]` : '`[]`'
+  if (v !== null && typeof v === 'object') return `\`${JSON.stringify(v)}\``
   return `\`${typeof v === 'string' ? JSON.stringify(v) : v}\``
 }
 

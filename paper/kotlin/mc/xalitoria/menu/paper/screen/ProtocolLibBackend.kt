@@ -16,9 +16,15 @@ class ProtocolLibBackend(private val plugin: XaliMenu, private val screens: Scre
         override fun onPacketSending(event: PacketEvent) {
             try {
                 val id = event.player?.uniqueId ?: return
+                val type = event.packetType
+                if (type == PacketType.Play.Server.OPEN_WINDOW) {
+                    if (!screens.hasPendingOrBound(id)) return
+                    screens.opened(id, event.packet.integers.read(0))
+                    return
+                }
+                if (!screens.hasBound(id)) return
                 val windowId = event.packet.integers.read(0)
-                when (event.packetType) {
-                    PacketType.Play.Server.OPEN_WINDOW -> screens.opened(id, windowId)
+                when (type) {
                     PacketType.Play.Server.WINDOW_ITEMS -> {
                         val overlay = screens.overlay(id, windowId) ?: return
                         // The packet may be shared with other players, so it is copied before it is changed.

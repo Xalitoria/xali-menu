@@ -13,7 +13,10 @@ import { sentence } from './sentences.js'
 import { templateOf, tokens, keysOf } from './inline.js'
 
 /** Keys whose text is shown in the game with colors, so the form previews it. */
-const FORMATTED = new Set(['title', 'name', 'item-name', 'lore', 'text', 'subtitle', 'prompt', 'pages', 'invalid', 'message'])
+const FORMATTED = new Set([
+  'title', 'name', 'item-name', 'lore', 'text', 'subtitle', 'prompt', 'pages', 'invalid', 'message',
+  'content', 'prev-button', 'next-button', 'left-label', 'right-label', 'shift-left-label', 'shift-right-label', 'middle-label',
+])
 
 /** The choice of a dropdown of a registry that stands for a value typed by hand. */
 const OTHER = '\u0000other'
@@ -197,7 +200,11 @@ export class Form {
     const key = field.key
     let preview = null
     const input = h('input', { type: 'text', value: value ?? '', placeholder: field.placeholder ?? (field.default !== undefined ? String(field.default) : ''),
-      oninput: () => { this.store.set(path, input.value, true); if (preview) this.preview(preview, key, input.value) } })
+      oninput: () => {
+        if (field.compact && !field.required && input.value === '') this.store.remove(path)
+        else this.store.set(path, input.value, true)
+        if (preview) this.preview(preview, key, input.value)
+      } })
     if (field.compact) return input
     preview = h('div', { class: 'preview' })
     this.preview(preview, key, value ?? '')
@@ -244,8 +251,10 @@ export class Form {
     const input = h('input', { type: 'number', value: typeof value === 'number' ? value : '', step: type.kind === 'int' ? 1 : 'any', min: field.min, max: field.max,
       placeholder: field.default !== undefined ? String(field.default) : '',
       oninput: () => {
+        if (input.validity?.badInput) return
         if (input.value === '') { if (!field.required) this.store.remove(path); return }
-        this.store.set(path, Number(input.value), true)
+        const n = Number(input.value)
+        if (Number.isFinite(n)) this.store.set(path, n, true)
       } })
     return input
   }
@@ -285,9 +294,18 @@ export class Form {
   }
 
   select(type, path, value, field) {
-    const select = h('select', { onchange: () => this.store.set(path, select.value) },
-      value === undefined && h('option', { value: '' }, field.default ? `${field.default} (default)` : ''),
-      type.values.map((v) => h('option', { value: v, selected: v === value }, v)))
+    // Condition:held-item.hand only accepts HAND or OFF_HAND at runtime.
+    const values = field.key === 'hand' && type.values.includes('HAND') && type.values.includes('OFF_HAND') && type.values.length > 2
+      ? ['HAND', 'OFF_HAND']
+      : type.values
+    const allowClear = !field.required && (value === undefined || field.compact)
+    const select = h('select', { onchange: () => {
+      if (select.value === '') { if (!field.required) this.store.remove(path); return }
+      this.store.set(path, select.value)
+    } },
+      allowClear && h('option', { value: '', selected: value === undefined }, field.default ? `${field.default} (default)` : 'any'),
+      value !== undefined && !values.includes(value) && h('option', { value, selected: true }, `${value} (invalid)`),
+      values.map((v) => h('option', { value: v, selected: v === value }, v)))
     return select
   }
 
@@ -461,7 +479,8 @@ export class Form {
       onchange: () => {
         try {
           const parsed = JSON.parse(area.value)
-          this.store.set(path, without.length ? { ...Object.fromEntries(without.map((k) => [k, value[k]])), ...parsed } : parsed)
+          const preserved = without.filter((k) => value && Object.hasOwn(value, k) && value[k] !== undefined).map((k) => [k, value[k]])
+          this.store.set(path, without.length ? { ...Object.fromEntries(preserved), ...parsed } : parsed)
           area.classList.remove('bad')
         } catch { area.classList.add('bad') }
       } })

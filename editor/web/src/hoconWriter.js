@@ -36,6 +36,7 @@ function body(object, indent) {
   let out = ''
   for (const key of keys(object)) {
     const value = object[key]
+    if (value === undefined) continue
     if (isObject(value) && (holdsObjects(value) || inline(value) === null)) {
       out += `${indent}${label(key)} {\n${body(value, indent + INDENT)}${indent}}\n`
     } else {
@@ -76,7 +77,7 @@ function inline(value) {
     text = `[${items.join(', ')}]`
     return text.length <= WIDTH ? text : null
   } else if (isObject(value)) {
-    const entries = keys(value).map((key) => { const flat = inline(value[key]); return flat === null ? null : `${label(key)} = ${flat}` })
+    const entries = keys(value).filter((key) => value[key] !== undefined).map((key) => { const flat = inline(value[key]); return flat === null ? null : `${label(key)} = ${flat}` })
     if (entries.includes(null)) return null
     text = entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`
     return text.length <= WIDTH ? text : null

@@ -37,7 +37,7 @@ export async function download(url) {
   if (!response.ok) throw new Error(`it answered ${response.status}`)
   return response.blob()
 }
-import { services, configure } from './services.js'
+import { services, configure, forgetCatalog } from './services.js'
 
 export class PackPanel {
   /** @param {import('./app.js').App} app */
@@ -47,33 +47,100 @@ export class PackPanel {
     this.pack = null
     /** Glyphs the server's plugins define: `{name, char, font, plugin}`. */
     this.catalog = []
+    /** O(1) index from glyph character to its first catalog entry. */
+    this.catalogByChar = new Map()
     this.fontKey = DEFAULT_FONT
     /** The glyph picked in the glyph bar, the font it is in. */
     this.glyph = null
     this.glyphFont = null
     this.message = ''
+    this._loadSeq = 0
+  }
+
+  setCatalog(entries) {
+    this.catalog = Array.isArray(entries) ? entries : []
+    this.catalogByChar = new Map()
+    for (const g of this.catalog) {
+      if (g?.char && !this.catalogByChar.has(g.char)) this.catalogByChar.set(g.char, g)
+    }
+  }
+
+  /** Drops the currently loaded pack and plugin glyph catalog (e.g. when switching servers). */
+  clear() {
+    this._loadSeq++
+    const previous = this.pack
+    this.pack = null
+    this.fontsOf = null
+    this.fontIndex = null
+    this.glyph = null
+    this.glyphFont = null
+    this.message = ''
+    this.setCatalog([])
+    configure(null, services.version)
+    services.text.preprocess = (text) => this.expand(text)
+    if (previous) previous.dispose()
+  }
+
+  /** Updates the active Minecraft version, re-evaluating pack overlays/fonts and refreshing vanilla item catalogs. */
+  async applyVersion(version) {
+    const seq = ++this._loadSeq
+    const pack = this.pack
+    configure(pack, version)
+    forgetCatalog()
+    this.app.known = null
+    if (pack && typeof pack.setPackFormat === 'function') {
+      const changed = await pack.setPackFormat(services.assets?.packFormat ?? null)
+      if (seq !== this._loadSeq || this.pack !== pack) return
+      if (changed) {
+        this.fontsOf = null
+        this.fontIndex = null
+        configure(pack, version)
+      }
+    }
+    services.text.preprocess = (text) => this.expand(text)
+    await this.glyphFonts()
+    if (seq !== this._loadSeq) return
+    this.app.loadKnownItems()
+    this.app.draw()
   }
 
   // ---- loading
 
   async setPack(blob, label) {
+    const seq = ++this._loadSeq
     this.message = 'Reading the pack…'
     this.app.draw()
     try {
       const targetFormat = services.assets?.packFormat ?? null
-      this.pack = await Pack.load(blob, label, targetFormat)
+      const next = await Pack.load(blob, label, targetFormat)
+      if (seq !== this._loadSeq) {
+        next.dispose()
+        return
+      }
+      const previous = this.pack
+      this.pack = next
+      this.fontsOf = null
+      this.fontIndex = null
       configure(this.pack, services.version)
       services.text.preprocess = (text) => this.expand(text)
+      if (previous && previous !== next) previous.dispose()
       await this.glyphFonts()
+      if (seq !== this._loadSeq) return
       this.fontKey = this.pack.fontKeys().includes(DEFAULT_FONT) ? DEFAULT_FONT : (this.pack.fontKeys()[0] ?? DEFAULT_FONT)
       const summary = await this.pack.summary()
+      if (seq !== this._loadSeq) return
       const fmtNote = summary.packFormat ? `, format ${summary.packFormat}` : ''
       const ovNote = summary.overlays ? `, ${summary.overlays} overlays` : ''
       this.message = `${label}: ${summary.namespaces.length} namespaces, ${summary.fonts} fonts, ${summary.bitmaps} picture providers${fmtNote}${ovNote}.`
     } catch (error) {
+      if (seq !== this._loadSeq) return
+      const previous = this.pack
       this.pack = null
+      this.fontsOf = null
+      this.fontIndex = null
       configure(null, services.version)
       services.text.preprocess = (text) => this.expand(text)
+      if (previous) previous.dispose()
       this.message = `The pack could not be read: ${error.message}`
     }
     this.app.draw()
@@ -87,7 +154,14 @@ export class PackPanel {
     const server = this.app.server
     if (!server) return
     const info = this.app.serverInfo ?? {}
-    try { this.catalog = await server.glyphs() } catch { this.catalog = [] }
+    try {
+      const glyphs = await server.glyphs()
+      if (this.app.server !== server) return
+      this.setCatalog(glyphs)
+    } catch {
+      if (this.app.server !== server) return
+      this.setCatalog([])
+    }
     if (this.catalog.length > 0) this.app.draw()
     if (info.packUrl && readable(info.packUrl)) {
       try {
@@ -95,13 +169,16 @@ export class PackPanel {
         this.message = `Downloading the pack from ${host}…`
         this.app.draw()
         const blob = await download(info.packUrl)
+        if (this.app.server !== server) return
         if (!info.packSize || blob.size === info.packSize) return await this.setPack(blob, `the pack at ${host}`)
       } catch (error) {
+        if (this.app.server !== server) return
         this.hostNote = `The pack could not be downloaded from its host (${error.message}); it comes from the server instead.`
       }
     }
     try {
       const file = await server.packFile(info.packSize ?? null, info.packHash ?? null)
+      if (this.app.server !== server) return
       if (file) await this.setPack(file, 'the server pack')
       else if (this.hostNote) { this.message = this.hostNote; this.app.draw() }
     } catch { /* the server has no pack */ }
@@ -119,23 +196,13 @@ export class PackPanel {
     return this.fontsOf.map
   }
 
-  /** Which font has each picture character, found once per pack: plugin glyphs are usually in a font of their own. @returns {Promise<Map<string, string>>} */
+  /** Which font has each picture character, found once per pack from font JSON definitions (without decoding PNGs). @returns {Promise<Map<string, string>>} */
   glyphFonts() {
     if (!this.pack) return Promise.resolve(new Map())
     if (this.fontIndex?.pack !== this.pack) {
       const pack = this.pack
-      this.fontIndex = {
-        pack,
-        map: (async () => {
-          const found = new Map()
-          // The default font first, so a character that is in both is drawn the way the game would.
-          for (const k of [...pack.fontKeys()].sort((a, b) => (b === DEFAULT_FONT) - (a === DEFAULT_FONT))) {
-            for (const character of (await pack.font(k)).glyphs.keys()) if (!found.has(character)) found.set(character, k)
-          }
-          this.fontIndex.found = found
-          return found
-        })(),
-      }
+      const found = pack.glyphFontIndex()
+      this.fontIndex = { pack, found, map: Promise.resolve(found) }
     }
     return this.fontIndex.map
   }
@@ -153,11 +220,7 @@ export class PackPanel {
       h('p', { class: 'muted' }, 'Determines which vanilla textures, item models (1.21.4+ item definitions vs legacy overrides), and pack overlays are rendered.'),
       h('div', { class: 'row-buttons' },
         h('select', {
-          onchange: (e) => {
-            configure(this.pack, e.target.value)
-            services.text.preprocess = (text) => this.expand(text)
-            this.app.draw()
-          },
+          onchange: (e) => { this.applyVersion(e.target.value) },
         }, PACK_FORMATS.map((entry) => h('option', { value: entry.version, selected: assetSettings.version === entry.branch }, `${entry.version} (pack_format ${entry.packFormat})`)))))
     return h('div', { class: 'page pack-tab' },
       this.loader(),

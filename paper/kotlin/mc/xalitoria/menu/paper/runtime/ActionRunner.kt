@@ -160,12 +160,25 @@ fun runDeposit(actions: List<Action>, ctx: Context, failed: (Action, String?) ->
     return true
 }
 
-private val CONSOLE_ARGUMENT = Regex("\\{([^{}]+)}")
+private val CONSOLE_DYNAMIC = Regex("""\{([^{}]+)}|%([^%\s]+)%""")
+
+private fun validateConsoleValue(value: String, inQuotes: Boolean, ctx: MenuContext) {
+    if (inQuotes) {
+        if (value.any { it == '"' || it == '\\' || it.isISOControl() }) ctx.abort()
+    } else {
+        if (value.isEmpty() || value.startsWith("@") || value.any {
+                it.isWhitespace() || it == '"' || it == '\'' || it == '\\' || it == ';' || it == '{' || it == '}' || it == '[' || it == ']' || it.isISOControl()
+            }
+        ) {
+            ctx.abort()
+        }
+    }
+}
 
 /**
  * Formats an administrator-authored console command [template] with [ctx] while preventing player-supplied `{name}`
- * values from altering command structure (splitting tokens, breaking out of quotes, injecting control characters, or
- * introducing target selectors like `@a`). Aborts the action list if an unsafe player value is encountered.
+ * and `%placeholder%` values from altering command structure (splitting tokens, breaking out of quotes, injecting
+ * control characters, or introducing target selectors like `@a`). Aborts the action list if an unsafe value is encountered.
  */
 fun formatConsoleCommand(template: String, ctx: MenuContext): String {
     val inQuotes = BooleanArray(template.length)
@@ -185,38 +198,37 @@ fun formatConsoleCommand(template: String, ctx: MenuContext): String {
 
     val out = StringBuilder(template.length)
     var cursor = 0
-    for (match in CONSOLE_ARGUMENT.findAll(template)) {
+    for (match in CONSOLE_DYNAMIC.findAll(template)) {
         if (match.range.first > cursor) {
-            val literal = template.substring(cursor, match.range.first)
-            out.append(if ('%' in literal) ctx.parse(literal) else literal)
+            out.append(template, cursor, match.range.first)
         }
         val raw = match.value
-        var resolvedArg = false
-        var argValue = ""
-        val expanded = ctx.parse(raw) { value ->
-            resolvedArg = true
-            argValue = value
-            value
-        }
-        if (!resolvedArg) {
-            out.append(expanded)
-        } else if (inQuotes[match.range.first]) {
-            if (argValue.any { it == '"' || it == '\\' || it.isISOControl() }) ctx.abort()
-            out.append(argValue)
-        } else {
-            if (argValue.isEmpty() || argValue.startsWith("@") || argValue.any {
-                    it.isWhitespace() || it == '"' || it == '\'' || it == '\\' || it == ';' || it == '{' || it == '}' || it == '[' || it == ']' || it.isISOControl()
-                }
-            ) {
-                ctx.abort()
+        val quotedHere = inQuotes[match.range.first]
+        if (raw.startsWith("{")) {
+            var resolvedArg = false
+            var argValue = ""
+            val expanded = ctx.parse(raw) { value ->
+                resolvedArg = true
+                argValue = value
+                value
             }
-            out.append(argValue)
+            if (!resolvedArg) {
+                out.append(expanded)
+            } else {
+                validateConsoleValue(argValue, quotedHere, ctx)
+                out.append(argValue)
+            }
+        } else {
+            val expanded = ctx.parse(raw)
+            if (expanded != raw) {
+                validateConsoleValue(expanded, quotedHere, ctx)
+            }
+            out.append(expanded)
         }
         cursor = match.range.last + 1
     }
     if (cursor < template.length) {
-        val tail = template.substring(cursor)
-        out.append(if ('%' in tail) ctx.parse(tail) else tail)
+        out.append(template, cursor, template.length)
     }
     val command = out.toString()
     if (command.isBlank() || command.any { it.isISOControl() }) ctx.abort()

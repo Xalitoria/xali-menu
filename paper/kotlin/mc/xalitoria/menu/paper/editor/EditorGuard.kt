@@ -21,8 +21,6 @@ internal object EditorGuard {
         "items", "click", "accept", "bedrock", "animation", "frames", "pages",
     )
     private val ITEM_MAP_KEYS = setOf("items", "map", "templates")
-    private val NUMERIC_IPV4 = Regex("\\d{1,3}(\\.\\d{1,3}){3}")
-    private val NUMERIC_IPV6 = Regex("[0-9a-fA-F:]+(?:\\.\\d{1,3}){3}|[0-9a-fA-F:]+")
     internal const val MAX_WALK_DEPTH = 64
     internal const val MAX_WALK_NODES = 20_000
 
@@ -43,13 +41,20 @@ internal object EditorGuard {
 
     /** Outcome of checking whether a save request may write straight to disk or must be held / refused. */
     sealed interface SaveDecision {
+        /** Apply the menu edit directly to disk. */
         data object Allow : SaveDecision
+
+        /** Reject because the session is read-only. */
         data object ReadOnly : SaveDecision
+
+        /** Reject because the session owner lost admin permission. */
         data object PermissionRevoked : SaveDecision
+
+        /** Queue the edit in [PendingEdits] for in-game admin approval. */
         data class Hold(val reason: String, val code: String) : SaveDecision
     }
 
-    /** Parses [raw] only when it is a numeric IPv4/IPv6 literal (never triggers DNS resolution). */
+    /** Parses [raw] only when it is a valid numeric IPv4/IPv6 literal (uses [InetAddress.ofLiteral], never triggers DNS resolution). */
     fun parseIp(raw: String?): InetAddress? {
         val cleaned = raw?.trim()
             ?.removePrefix("[")?.removeSuffix("]")
@@ -57,8 +62,7 @@ internal object EditorGuard {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: return null
-        if (!NUMERIC_IPV4.matches(cleaned) && !(cleaned.contains(':') && NUMERIC_IPV6.matches(cleaned))) return null
-        return runCatching { InetAddress.getByName(cleaned) }.getOrNull()
+        return runCatching { InetAddress.ofLiteral(cleaned) }.getOrNull()
     }
 
     /** Canonical string form of a numeric IP literal (e.g. `::ffff:1.2.3.4` -> `1.2.3.4`), or null if invalid. */
@@ -75,14 +79,37 @@ internal object EditorGuard {
         return left == right
     }
 
+    private fun isInternalProxyHop(addr: InetAddress): Boolean =
+        addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
+
     /**
      * Determines the caller's IP for a direct HTTP request. Forwarding headers (`CF-Connecting-IP`, `X-Forwarded-For`) are
      * honored only when [trustProxy] is enabled AND the direct socket [remoteIp] is loopback.
+     *
+     * For `X-Forwarded-For`, scans from the right (the hop appended by the trusted local proxy) and picks the rightmost
+     * non-internal IP (falling back to the rightmost valid IP when all hops are internal) so client-prepended entries cannot
+     * spoof an admin IP.
      */
-    fun resolveClientIp(remoteIp: String?, cfConnectingIp: String?, forwardedFor: String?, trustProxy: Boolean): String? {
+    fun resolveClientIp(
+        remoteIp: String?,
+        cfConnectingIp: String?,
+        forwardedFor: String?,
+        trustProxy: Boolean,
+        trustCloudflare: Boolean = false,
+    ): String? {
         if (trustProxy && isLoopback(remoteIp)) {
-            normalizeIp(cfConnectingIp)?.let { return it }
-            forwardedFor?.split(',')?.firstOrNull()?.let(::normalizeIp)?.let { return it }
+            if (trustCloudflare) normalizeIp(cfConnectingIp)?.let { return it }
+            if (!forwardedFor.isNullOrBlank()) {
+                var fallbackRightmost: String? = null
+                val parts = forwardedFor.split(',')
+                for (i in parts.lastIndex downTo 0) {
+                    val addr = parseIp(parts[i]) ?: continue
+                    val host = addr.hostAddress
+                    if (fallbackRightmost == null) fallbackRightmost = host
+                    if (!isInternalProxyHop(addr)) return host
+                }
+                if (fallbackRightmost != null) return fallbackRightmost
+            }
         }
         return normalizeIp(remoteIp)
     }

@@ -30,6 +30,7 @@ data class MessageConfig(
         fun tooLong(filler: SafeFiller, limit: Int): String = filler.fill(tooLong, "limit" to limit)
     }
 
+    /** Command, help, variable, editor, extension, and import message templates. */
     @Serializable
     data class Commands(
         @SerialName("no-permission")
@@ -62,6 +63,7 @@ data class MessageConfig(
     ) {
         fun help(filler: SafeFiller, label: String): String = filler.fill(help, "label" to label)
 
+        /** `/xvar` and `/xvarp` variable command templates. */
         @Serializable
         data class Variable(
             private val help: String = """
@@ -112,6 +114,7 @@ data class MessageConfig(
             fun unknownPlayer(filler: SafeFiller, name: String): String = filler.fill(unknownPlayer, "player" to name)
         }
 
+        /** Core `/xmenu open`, `list`, and load feedback templates. */
         @Serializable
         data class Menu(
             @YamlComment("Placeholders: {menu}")
@@ -249,6 +252,7 @@ data class MessageConfig(
                 filler.fill(clientInfo, "player" to player, "edition" to edition, "os" to os, "input" to input, "ui" to ui, "dialogs" to dialogs)
         }
 
+        /** `/xmenu edit`, `share`, `edits`, and `push` web-editor templates. */
         @Serializable
         data class Edit(
             @SerialName("link-server")
@@ -379,11 +383,13 @@ data class MessageConfig(
                 filler.fill(notListening, "address" to address, "reason" to reason)
         }
 
+        /** `/xmenu reload` feedback templates. */
         @Serializable
         data class Reload(
             val pass: String = "Configuration reloaded.",
         )
 
+        /** `/xmenu import deluxemenus` conversion report templates. */
         @Serializable
         data class Import(
             @YamlComment("Placeholders: {folder}")

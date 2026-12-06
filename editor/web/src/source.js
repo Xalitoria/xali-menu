@@ -26,17 +26,59 @@ export function fromHash(hash) {
   return Object.fromEntries([...new URLSearchParams(clean).entries()])
 }
 
+const MAX_DECODED_DATA_BYTES = 4 * 1024 * 1024
+
+/** Returns true if [url] uses https:// (or http:// on loopback) and has no embedded credentials. */
+export function isSafeEndpoint(url) {
+  try {
+    const u = new URL(url)
+    if (u.username || u.password) return false
+    if (u.protocol === 'https:') return true
+    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
 /** The link the plugin prints for a menu, read back: gzip and base64url of `{"menu": ...}`. */
 export async function decodeData(data) {
   const bytes = Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-  return JSON.parse(await new Response(stream).text())
+  const reader = stream.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_DECODED_DATA_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new Error('The link payload exceeds the maximum size')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder().decode(out))
 }
 
 export async function encodeData(value) {
   const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /** Builds a shareable `#data=...&name=...` URL carrying [menu] under [name] (entirely in the fragment, never sent to a static host). */
@@ -189,5 +231,5 @@ export function download(name, text) {
   link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
   link.download = name
   link.click()
-  URL.revokeObjectURL(link.href)
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }

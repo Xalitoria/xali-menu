@@ -163,11 +163,13 @@ sealed interface Activator {
     ) : Activator
 }
 
+/** Mouse click direction matched by click-based activators. */
 enum class Click { LEFT, RIGHT, ANY }
 
 /** [PHYSICAL] is stepping on a pressure plate and the like; [ANY] is a left or a right click, not that. */
 enum class BlockClick { LEFT, RIGHT, ANY, PHYSICAL }
 
+/** String comparison strategy used by chat and command activators. */
 enum class TextMatch { EQUALS, EQUALS_IGNORE_CASE, CONTAINS, STARTS_WITH, REGEX }
 
 /** One block, by [world] (any world when absent) and coordinates. */

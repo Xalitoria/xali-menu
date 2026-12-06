@@ -52,27 +52,41 @@ import java.util.concurrent.ConcurrentHashMap
 class ItemFactory(private val plugin: XaliMenu) {
     /**
      * The stack for [item] as [ctx]'s player sees it. [loaded] is called later if part of it (a player's skin) had to be
-     * fetched, so the caller can draw the slot again.
+     * fetched, so the caller can draw the slot again. When [markDisplay] is true, the menu-display PDC marker is stamped
+     * inside the same metadata pass (avoiding a second `editMeta` clone) and static vanilla templates are cached.
      */
-    fun build(item: Item, ctx: Context, loaded: () -> Unit = {}): ItemStack = try {
-        construct(item, ctx, loaded)
+    fun build(item: Item, ctx: Context, markDisplay: Boolean = false, loaded: () -> Unit = {}): ItemStack = try {
+        if (markDisplay && isStaticItem(item)) {
+            staticDisplayCache[item]?.let { return it.clone() }
+        }
+        val built = construct(item, ctx, markDisplay, loaded)
+        if (markDisplay && built.second && isStaticItem(item)) {
+            if (staticDisplayCache.size >= MAX_STATIC_ITEMS) staticDisplayCache.clear()
+            staticDisplayCache[item] = built.first.clone()
+        }
+        built.first
     } catch (e: RuntimeException) {
         // One item that cannot be made must not take the whole menu down with it; it shows as a barrier, and is noted once.
         if (failed.add(e.toString())) plugin.logger.warning("Item '${item.material}' in menu '${ctx.menu}' could not be built: ${e.message}")
-        ItemStack(Material.BARRIER)
+        val barrier = ItemStack(Material.BARRIER)
+        if (markDisplay) MenuClicks.markDisplayItem(barrier) else barrier
     }
 
     /** The patterns of the item's `banner` that are known: a dye color and a pattern of the game. */
     private fun bannerPatterns(item: Item): List<Pattern> = item.banner.mapNotNull { layer ->
         val color = runCatching { DyeColor.valueOf(layer.color.uppercase()) }.getOrNull()
-        val type = RegistryAccess.registryAccess().getRegistry(RegistryKey.BANNER_PATTERN).get(Key.key(layer.pattern))
+        val type = adventureKey(layer.pattern)?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.BANNER_PATTERN).get(it) }
         if (color != null && type != null) Pattern(color, type) else null
     }
 
     private val failed = ConcurrentHashMap.newKeySet<String>()
+    private val staticDisplayCache = ConcurrentHashMap<Item, ItemStack>()
 
     /** Clears one-time item resolution warnings (for example after ItemsAdder finishes async data loading). */
     fun clearWarnings() = failed.clear()
+
+    /** Clears cached static display stacks (called on menu or resource-pack reload). */
+    fun clearCache() = staticDisplayCache.clear()
 
     /**
      * Says once why an item is shown as a barrier because [spec] names nothing: a key that is not an item of the game, or an item that its source (Nexo, ItemsAdder...) does not
@@ -91,16 +105,22 @@ class ItemFactory(private val plugin: XaliMenu) {
         plugin.logger.warning("Item '${item.material}' of menu '${ctx.menu}' isn't $what${mc.xalitoria.menu.paper.format.Suggest.hint(word, candidates)}, so it is shown as a barrier")
     }
 
-    private fun construct(item: Item, ctx: Context, loaded: () -> Unit): ItemStack {
+    private fun construct(item: Item, ctx: Context, markDisplay: Boolean, loaded: () -> Unit): Pair<ItemStack, Boolean> {
         val spec = ctx.parse(item.material)
-        var stack = base(spec, loaded) ?: run {
+        val resolved = base(spec, loaded)
+        val cacheable = resolved != null
+        var stack = resolved ?: run {
             noItem(item, spec, ctx)
             ItemStack(Material.BARRIER)
         }
 
         stack.amount = shownAmount(item.amount.resolve(ctx::parse), stack.amount)
 
+        val deferMarkDisplay = markDisplay && (!item.nbt.isNullOrBlank() || item.properties.isNotEmpty())
         stack.editMeta { meta ->
+            if (markDisplay && !deferMarkDisplay) {
+                meta.persistentDataContainer.set(MenuClicks.MENU_ITEM_MARK, org.bukkit.persistence.PersistentDataType.BYTE, 1)
+            }
             item.name?.let { meta.displayName(ctx.component(it).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
             if (item.lore.isNotEmpty()) meta.lore(item.lore.map { line ->
                 ctx.component(line).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
@@ -141,7 +161,7 @@ class ItemFactory(private val plugin: XaliMenu) {
             }
             if (meta is PotionMeta) item.potionType?.let { type -> potionType(type)?.let(meta::setBasePotionType) }
             if (meta is PotionMeta) for (effect in item.potion) {
-                RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT).get(Key.key(effect.type))?.let {
+                adventureKey(effect.type)?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT).get(it) }?.let {
                     meta.addCustomEffect(PotionEffect(it, effect.duration, effect.amplifier), true)
                 }
             }
@@ -201,7 +221,9 @@ class ItemFactory(private val plugin: XaliMenu) {
                 }
             }
         }
-        return stack
+        // Re-stamp after `nbt` (`modifyItemStack`) and custom properties, which can replace the `custom_data` component.
+        if (deferMarkDisplay) MenuClicks.markDisplayItem(stack)
+        return stack to cacheable
     }
 
     /** What is wrong with [item] that does not depend on who looks at it; nothing means it will build. */
@@ -267,6 +289,38 @@ class ItemFactory(private val plugin: XaliMenu) {
     }
 
     companion object {
+        private const val MAX_STATIC_ITEMS = 4096
+
+        /** True when [text] has no PAPI `%` placeholders and no `{arg}` braces (CMI `{#hex}` gradients are allowed). */
+        private fun isStaticText(text: String): Boolean {
+            if ('%' in text) return false
+            var i = text.indexOf('{')
+            while (i >= 0) {
+                if (i + 1 >= text.length || text[i + 1] != '#') return false
+                i = text.indexOf('{', i + 2)
+            }
+            return true
+        }
+
+        /** True when [item] is a vanilla item whose rendered stack does not depend on the viewer or menu arguments. */
+        internal fun isStaticItem(item: Item): Boolean {
+            if (item.skull != null || item.properties.isNotEmpty() || item.nbt != null) return false
+            val mat = item.material
+            if ('%' in mat || '{' in mat) return false
+            if (':' in mat && !mat.startsWith("minecraft:", ignoreCase = true)) return false
+            if (item.amount.fixed == null || item.unbreakable.fixed == null || item.hideTooltip.fixed == null) return false
+            if (item.damage?.let { it.fixed == null } == true) return false
+            if (item.glow?.let { it.fixed == null } == true) return false
+            if (item.maxStackSize?.let { it.fixed == null } == true) return false
+            if (item.model?.let { it.fixed == null } == true) return false
+            if (item.name?.let(::isStaticText) == false) return false
+            if (item.itemName?.let(::isStaticText) == false) return false
+            if (!item.lore.all(::isStaticText)) return false
+            val book = item.book
+            if (book != null && (!isStaticText(book.title) || !isStaticText(book.author) || !book.pages.all(::isStaticText))) return false
+            return true
+        }
+
         /**
          * The size of the shown stack. A menu file that writes an `amount` other than 1 decides; one that leaves it out (or writes text that is no number) keeps the size
          * the item already has, which is how an item source shows how many there are (`xaliauctions:` draws the stack that is for sale). A plain material is one item.
@@ -277,7 +331,9 @@ class ItemFactory(private val plugin: XaliMenu) {
         fun material(spec: String): Material? =
             Material.matchMaterial(spec.trim())?.takeIf { it.isItem && !it.isLegacy }
 
-        fun enchantment(key: String) = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT).get(Key.key(key))
+        fun enchantment(key: String) = adventureKey(key)?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT).get(it) }
+
+        private fun adventureKey(key: String): Key? = namespaced(key)?.let { Key.key(it.namespace, it.key) }
 
         private fun namespaced(key: String): NamespacedKey? = NamespacedKey.fromString(key.trim().lowercase())
 
@@ -329,7 +385,7 @@ class ItemFactory(private val plugin: XaliMenu) {
         }
 
         private fun componentType(key: String): DataComponentType? =
-            RegistryAccess.registryAccess().getRegistry(RegistryKey.DATA_COMPONENT_TYPE).get(Key.key(key))
+            adventureKey(key)?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.DATA_COMPONENT_TYPE).get(it) }
 
         private fun parseColor(hex: String): Color? {
             val value = hex.removePrefix("#")

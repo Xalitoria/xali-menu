@@ -145,6 +145,7 @@ export default {
       if (raw === null) return jsonResponse(413, { error: 'The message is too big' }, cors)
       let parsed = {}
       try { parsed = JSON.parse(decoder.decode(raw) || '{}') } catch { /* default */ }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {}
 
       const maxTtl = Number(env?.XM_RELAY_MAX_TTL) || DEFAULTS.maxTtl
       const ttl = Math.min(Math.max(Number(parsed.ttl) || 3600, 60), maxTtl)
@@ -171,11 +172,22 @@ export default {
     if (!id || !SESSION_ID.test(id)) {
       return jsonResponse(404, { error: 'There is no such session, or it has ended' }, cors)
     }
+
+    // Explicitly allowlist external session routes so internal Durable Object paths (like /create) are never reachable externally.
+    const isDeleteSession = parts.length === 2 && request.method === 'DELETE'
+    const isWsUpgrade = parts.length === 3 && parts[2] === 'ws' && request.method === 'GET'
+    const isPostCall = parts.length === 3 && parts[2] === 'call' && request.method === 'POST'
+    const isGetCall = parts.length === 4 && parts[2] === 'call' && request.method === 'GET'
+    const isPostAnswer = parts.length === 4 && parts[2] === 'answer' && request.method === 'POST'
+    if (!isDeleteSession && !isWsUpgrade && !isPostCall && !isGetCall && !isPostAnswer) {
+      return jsonResponse(404, { error: 'Unknown request' }, cors)
+    }
+
     const stub = env.SESSIONS.get(env.SESSIONS.idFromName(id))
     const subPath = '/' + parts.slice(2).join('/') + url.search
 
     // WebSocket upgrade for the plugin: preserve the original upgrade headers and return the 101 response untouched.
-    if (parts.length === 3 && parts[2] === 'ws' && request.method === 'GET') {
+    if (isWsUpgrade) {
       const wsHeaders = new Headers(request.headers)
       return stub.fetch(new Request(`https://relay.internal${subPath}`, { method: 'GET', headers: wsHeaders }))
     }
@@ -216,8 +228,11 @@ export class RelaySession {
   }
 
   config() {
+    const maxBody = Number(this.env?.XM_RELAY_MAX_BODY) || DEFAULTS.maxBody
     return {
-      maxBody: Number(this.env?.XM_RELAY_MAX_BODY) || DEFAULTS.maxBody,
+      maxBody,
+      maxBufferedBytes: Math.max(maxBody * 3, 24 * 1024 * 1024),
+      maxTtl: Number(this.env?.XM_RELAY_MAX_TTL) || DEFAULTS.maxTtl,
       idle: Number(this.env?.XM_RELAY_IDLE) || DEFAULTS.idle,
       callTimeout: Number(this.env?.XM_RELAY_CALL_TIMEOUT) || DEFAULTS.callTimeout,
       reconnectGrace: this.env?.XM_RELAY_RECONNECT_GRACE !== undefined
@@ -229,14 +244,12 @@ export class RelaySession {
   /** Returns the active plugin WebSocket if one is attached, restoring session metadata after hibernation if needed. */
   pluginSocket() {
     if (typeof this.state.getWebSockets !== 'function') return null
-    const sockets = this.state.getWebSockets('plugin')
+    const sockets = this.state.getWebSockets('plugin').filter((ws) => ws && ws.readyState !== 2 && ws.readyState !== 3)
     return sockets.length > 0 ? sockets[sockets.length - 1] : null
   }
 
-  restoreIfHibernated() {
-    if (this.session) return
-    const ws = this.pluginSocket()
-    if (!ws || typeof ws.deserializeAttachment !== 'function') return
+  restoreFromSocket(ws) {
+    if (this.session || !ws || typeof ws.deserializeAttachment !== 'function') return
     const meta = ws.deserializeAttachment()
     if (!meta || !meta.id || !meta.secret) return
     this.session = {
@@ -246,7 +259,18 @@ export class RelaySession {
       seen: meta.seen ?? Date.now(),
       queue: [],
       waiting: new Map(),
+      inFlight: 0,
+      bufferedBytes: 0,
     }
+  }
+
+  async alarm() {
+    this.checkExpiry()
+  }
+
+  restoreIfHibernated() {
+    if (this.session) return
+    this.restoreFromSocket(this.pluginSocket())
   }
 
   touchActivity() {
@@ -264,7 +288,15 @@ export class RelaySession {
     if (!this.session) return
     const now = Date.now()
     const { idle } = this.config()
-    if (this.session.expires < now || this.session.seen + idle * 1000 < now) this.end()
+    if (this.session.expires < now) {
+      this.end()
+      return
+    }
+    // Live hibernated WebSockets auto-respond to 'ping'/'pong' without updating `seen`, so only apply `idle` when no plugin socket is attached.
+    if (!this.pluginSocket()) {
+      const idleSince = this.session.disconnectedAt ?? this.session.seen
+      if (idleSince + idle * 1000 < now) this.end()
+    }
   }
 
   end() {
@@ -312,6 +344,7 @@ export class RelaySession {
     if (!call) return
     clearTimeout(call.timer)
     s.waiting.delete(call.id)
+    s.bufferedBytes = Math.max(0, s.bufferedBytes - call.data.byteLength)
     call.resolve(new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } }))
   }
 
@@ -339,6 +372,7 @@ export class RelaySession {
   /** Hibernation callback: when the plugin disconnects its WebSocket, end on normal close or mark disconnected for quick failover. */
   async webSocketClose(ws, code = 1000) {
     this.restoreIfHibernated()
+    if (!this.session) this.restoreFromSocket(ws)
     const current = this.pluginSocket()
     if (current && current !== ws) return
     if (code === 1000) {
@@ -350,7 +384,9 @@ export class RelaySession {
 
   async webSocketError(ws) {
     this.restoreIfHibernated()
+    if (!this.session) this.restoreFromSocket(ws)
     const current = this.pluginSocket()
+    try { ws.close(1011, 'WebSocket error') } catch { /* already closed */ }
     if ((!current || current === ws) && this.session) {
       this.session.disconnectedAt = Date.now()
     }
@@ -360,14 +396,24 @@ export class RelaySession {
     this.checkExpiry()
     const url = new URL(request.url)
     const parts = url.pathname.split('/').filter(Boolean)
-    const { maxBody, callTimeout } = this.config()
+    const { maxBody, maxBufferedBytes, maxTtl, callTimeout } = this.config()
 
     if (parts.length === 1 && parts[0] === 'create' && request.method === 'POST') {
       if (this.session) return jsonResponse(409, { error: 'That session id is already in use' })
-      const { id, ttl } = await request.json()
+      let body = null
+      try { body = await request.json() } catch { /* invalid */ }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return jsonResponse(400, { error: 'Invalid session payload' })
+      if (this.session) return jsonResponse(409, { error: 'That session id is already in use' })
+      const id = body.id
+      if (typeof id !== 'string' || !SESSION_ID.test(id)) return jsonResponse(400, { error: 'Invalid session id' })
+      const ttl = Math.min(Math.max(Number(body.ttl) || 3600, 60), maxTtl)
       const secret = randomId(24)
       const now = Date.now()
-      this.session = { id, secret, expires: now + ttl * 1000, seen: now, queue: [], waiting: new Map() }
+      const expires = now + ttl * 1000
+      this.session = { id, secret, expires, seen: now, queue: [], waiting: new Map(), inFlight: 0, bufferedBytes: 0 }
+      if (typeof this.state.storage?.setAlarm === 'function') {
+        try { await this.state.storage.setAlarm(expires) } catch { /* ignore */ }
+      }
       return jsonResponse(201, { id, secret, ttl, ws: true })
     }
 
@@ -388,18 +434,20 @@ export class RelaySession {
       if (typeof globalThis.WebSocketPair !== 'function' || typeof this.state.acceptWebSocket !== 'function') {
         return jsonResponse(501, { error: 'WebSocket hibernation is unavailable in this runtime' })
       }
-      if (typeof this.state.getWebSockets === 'function') {
-        for (const old of this.state.getWebSockets('plugin')) {
-          try { old.close(1000, 'Replaced') } catch { /* ignore */ }
-        }
-      }
+      const previous = typeof this.state.getWebSockets === 'function' ? this.state.getWebSockets('plugin') : []
       const pair = new globalThis.WebSocketPair()
       const [client, server] = Object.values(pair)
+      // Accept the replacement socket before closing prior sockets so webSocketClose never mistakes a handoff for session end.
       this.state.acceptWebSocket(server, ['plugin'])
       s.seen = Date.now()
       s.disconnectedAt = null
       if (typeof server.serializeAttachment === 'function') {
         server.serializeAttachment({ id: s.id, secret: s.secret, expires: s.expires, seen: s.seen })
+      }
+      for (const old of previous) {
+        if (old !== server) {
+          try { old.close(4000, 'Replaced') } catch { /* ignore */ }
+        }
       }
       this.deliver()
       return new Response(null, { status: 101, webSocket: client })
@@ -417,18 +465,43 @@ export class RelaySession {
     if (parts.length === 1 && parts[0] === 'call' && request.method === 'POST') {
       const { reconnectGrace } = this.config()
       if (!this.pluginSocket() && s.disconnectedAt && Date.now() - s.disconnectedAt >= reconnectGrace * 1000) {
-        return jsonResponse(503, { error: 'The Minecraft server disconnected. Reconnect with a new /xmenu edit link or save to another server.', offline: true })
+        return jsonResponse(503, { error: 'The Minecraft server disconnected. Reconnect with a new editor link or save to another server.', offline: true })
       }
-      if (s.queue.length + s.waiting.size >= 64) return jsonResponse(429, { error: 'Too many requests are waiting' })
-      const data = await readBytes(request, maxBody)
-      if (data === null) return jsonResponse(413, { error: 'The message is too big' })
+      if (s.queue.length + s.waiting.size + s.inFlight >= 64) return jsonResponse(429, { error: 'Too many requests are waiting' })
+      const clHeader = request.headers.get('content-length')
+      const cl = clHeader === null ? NaN : Number(clHeader)
+      if (Number.isFinite(cl) && cl > maxBody) return jsonResponse(413, { error: 'The message is too big' })
+      const remaining = Math.max(0, maxBufferedBytes - s.bufferedBytes)
+      if ((Number.isFinite(cl) && cl > remaining) || remaining === 0) {
+        return jsonResponse(429, { error: 'Too many requests are waiting' })
+      }
+      s.inFlight++
+      let data
+      try {
+        data = await readBytes(request, Math.min(maxBody, remaining))
+      } finally {
+        s.inFlight = Math.max(0, s.inFlight - 1)
+      }
+      if (data === null) {
+        return remaining < maxBody
+          ? jsonResponse(429, { error: 'Too many requests are waiting' })
+          : jsonResponse(413, { error: 'The message is too big' })
+      }
+      if (this.session !== s) return jsonResponse(404, { error: 'The session has ended' })
+      if (s.queue.length + s.waiting.size >= 64 || s.bufferedBytes + data.byteLength > maxBufferedBytes) {
+        return jsonResponse(429, { error: 'Too many requests are waiting' })
+      }
+      if (request.signal?.aborted) return jsonResponse(499, { error: 'The request was canceled' })
       const ip = request.headers.get('x-client-ip') || null
       this.touchActivity()
       return new Promise((resolve) => {
         const call = { id: randomId(9), data, ip, timer: null, resolve }
+        s.bufferedBytes += data.byteLength
         const drop = () => {
           clearTimeout(call.timer)
-          s.waiting.delete(call.id)
+          if (s.waiting.delete(call.id)) {
+            s.bufferedBytes = Math.max(0, s.bufferedBytes - call.data.byteLength)
+          }
           const at = s.queue.indexOf(call)
           if (at >= 0) s.queue.splice(at, 1)
         }

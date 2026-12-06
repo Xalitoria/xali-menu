@@ -41,21 +41,25 @@ export class GlyphBar {
 
   async build(root) {
     const { panel } = this
+    const pack = panel.pack
+    if (!pack) return
     const fonts = await panel.fontMap()
     await panel.glyphFonts()
+    if (panel.pack !== pack || !root.isConnected) return
     const spaces = (fonts.get(DEFAULT_FONT) ?? { spaces: new Map() }).spaces
     const widthOf = (character, key) => fonts.get(key ?? DEFAULT_FONT)?.glyphs.get(character)?.advance ?? null
     const title = this.app.store.value.title ?? ''
     const head = parseHead(title, spaces, widthOf)
-    const keys = [...panel.pack.fontKeys(), ...(panel.catalog.length ? [NAMED] : [])]
+    const keys = [...pack.fontKeys(), ...(panel.catalog.length ? [NAMED] : [])]
     if (!keys.includes(panel.fontKey)) panel.fontKey = keys[0]
 
     const search = h('input', { type: 'search', class: 'glyph-search', placeholder: 'Search by name or code', value: this.query,
-      oninput: () => { this.query = search.value; this.fillStrip(strip, fonts) } })
+      oninput: () => { this.query = search.value; this.fillStrip(strip, fonts, pack).catch(() => {}) } })
     const font = h('select', { class: 'glyph-font', title: 'Font', onchange: () => { panel.fontKey = font.value; this.scroll = 0; this.query = ''; this.app.draw() } },
       keys.map((k) => h('option', { value: k, selected: k === panel.fontKey }, k === NAMED ? 'Named by plugins' : k)))
     const strip = h('div', { class: 'glyph-strip', onscroll: () => { this.scroll = strip.scrollLeft } })
-    this.fillStrip(strip, fonts)
+    await this.fillStrip(strip, fonts, pack)
+    if (panel.pack !== pack || !root.isConnected) return
 
     fill(root,
       this.card(head, fonts, spaces, widthOf, title),
@@ -67,7 +71,7 @@ export class GlyphBar {
   card(head, fonts, spaces, widthOf, title) {
     const { panel, app } = this
     const shown = panel.glyph ? { glyph: panel.glyph, font: panel.glyphFont ?? panel.fontKey } : head ? { glyph: head.glyph, font: head.font ?? DEFAULT_FONT } : null
-    const named = shown && panel.catalog.find((g) => g.char === shown.glyph)
+    const named = shown && (panel.catalogByChar?.get(shown.glyph) ?? panel.catalog.find((g) => g.char === shown.glyph))
     const apply = (value) => {
       const next = head
         ? realign(head, value, spaces)
@@ -102,19 +106,27 @@ export class GlyphBar {
   }
 
   /** The thumbnails of the font, narrowed by the search. */
-  async fillStrip(strip, fonts) {
+  async fillStrip(strip, fonts, pack = this.panel.pack) {
     const { panel } = this
+    const seq = (this._stripSeq = (this._stripSeq ?? 0) + 1)
     const query = this.query.trim().toLowerCase()
     const found = (await panel.glyphFonts())
+    if (seq !== this._stripSeq || panel.pack !== pack) return
     const list = []
     if (panel.fontKey === NAMED) {
       for (const g of panel.catalog) {
+        if (!g?.char) continue
         const key = g.font || found.get(g.char) || DEFAULT_FONT
         list.push({ character: g.char, name: g.name, plugin: g.plugin, key, glyph: fonts.get(key)?.glyphs.get(g.char) })
       }
     } else {
       const loaded = fonts.get(panel.fontKey)
-      for (const [character, glyph] of loaded?.glyphs ?? []) list.push({ character, name: panel.catalog.find((g) => g.char === character)?.name ?? null, key: panel.fontKey, glyph })
+      const byChar = panel.catalogByChar
+      for (const [character, glyph] of loaded?.glyphs ?? []) {
+        if (!character) continue
+        const entry = byChar ? byChar.get(character) : panel.catalog.find((g) => g.char === character)
+        list.push({ character, name: entry?.name ?? null, key: panel.fontKey, glyph })
+      }
     }
     const matching = list.filter((e) => !query || (e.name ?? '').toLowerCase().includes(query) || code(e.character).toLowerCase().includes(query.replace(/^u\+/, '')))
     fill(strip,
@@ -130,14 +142,19 @@ export class GlyphBar {
   }
 }
 
-const code = (character) => character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
+const code = (character) => {
+  const cp = typeof character === 'string' && character.length > 0 ? character.codePointAt(0) : null
+  return cp === null || cp === undefined ? '0000' : cp.toString(16).toUpperCase().padStart(4, '0')
+}
 
 /** Draws [glyph] (a picture of a font) into [canvas], as big as fits, with its pixels kept sharp. */
 function draw(canvas, glyph) {
-  const ctx = canvas.getContext('2d')
-  ctx.imageSmoothingEnabled = false
-  const fit = Math.min(canvas.width / glyph.sw, canvas.height / glyph.sh)
-  const w = glyph.sw * fit
-  const h2 = glyph.sh * fit
-  ctx.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, (canvas.width - w) / 2, (canvas.height - h2) / 2, w, h2)
+  try {
+    const ctx = canvas.getContext('2d')
+    ctx.imageSmoothingEnabled = false
+    const fit = Math.min(canvas.width / glyph.sw, canvas.height / glyph.sh)
+    const w = glyph.sw * fit
+    const h2 = glyph.sh * fit
+    ctx.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, (canvas.width - w) / 2, (canvas.height - h2) / 2, w, h2)
+  } catch { /* ignore detached ImageBitmap during pack swap */ }
 }

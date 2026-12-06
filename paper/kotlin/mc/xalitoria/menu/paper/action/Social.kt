@@ -45,7 +45,7 @@ object Social {
         val title: String = "",
         val initial: String = "",
         val submit: String = "Confirm",
-        @Within(min = 1, strict = true)
+        @Within(min = 1, max = 1024, strict = true)
         val maxLength: Int = 256,
         val cancel: String = "Cancel",
         val onCancel: List<Action> = [],

@@ -25,6 +25,7 @@ interface MenuContext {
      */
     fun parse(text: String, escape: UnaryOperator<String>): String
 
+    /** Overload of [parse] with no additional escaping applied to argument values. */
     fun parse(text: String): String
 
     /**
@@ -54,6 +55,7 @@ interface MenuContext {
     /** Opens [menu] for the player on the next tick, with [args] as the words after the command. */
     fun open(menu: String, args: List<String>)
 
+    /** Opens [menu] for the player on the next tick with no command arguments. */
     fun open(menu: String)
 
     /** Closes the player's menu on the next tick. */

@@ -86,7 +86,7 @@ internal fun Context.convertMenu(section: YamlMap): Menu {
         register = section.option("register_command").bool() ?: true,
         args = section.option("args").texts(),
         argsUsage = section.option("args_usage_message").text(),
-        refresh = section.option("update_interval").int()?.seconds,
+        refresh = section.option("update_interval").int()?.takeIf { it > 0 }?.seconds,
         open = at("open_requirement") { parseGate(section.option("open_requirement")) },
         onOpen = actions(section.option("open_commands")),
         onClose = actions(section.option("close_commands")),
@@ -118,7 +118,14 @@ private fun Context.convertItem(item: YamlMap): Item? {
     val slots = item.option("slots").texts().flatMap { entry ->
         val range = entry.split('-').mapNotNull { it.trim().toIntOrNull() }
         when {
-            entry.contains('-') && range.size == 2 -> (range[0]..range[1]).toList()
+            entry.contains('-') && range.size == 2 -> {
+                val start = range[0]
+                val end = range[1]
+                if (start > end || start < 0 || end > 53) {
+                    warn("slot range '$entry' is out of range (expected 0-53 with start <= end)")
+                    emptyList()
+                } else (start..end).toList()
+            }
             else -> listOfNotNull(entry.trim().toIntOrNull()).also { if (it.isEmpty()) warn("slot '$entry' isn't a number") }
         }
     }
@@ -172,9 +179,14 @@ private fun Context.clicks(item: YamlMap): Clicks = ClickKind.entries.fold(Click
     if (commands.isEmpty() && require == null) clicks else clicks.with(kind, Handler(commands, require))
 }
 
+private fun splitDelimited(entry: String): List<String> =
+    (if (';' in entry) entry.split(';') else entry.split(':')).map(String::trim)
+
 private fun Context.enchants(item: YamlMap): Map<String, Int> = item.option("enchantments").texts().mapNotNull { entry ->
-    val [name, level] = entry.split(';', ':').map(String::trim).let { it.getOrNull(0) to it.getOrNull(1) }
-    val key = name?.lowercase()?.let { ENCHANTMENTS[it] ?: it }
+    val parts = splitDelimited(entry)
+    val [name, level] = parts.getOrNull(0) to parts.getOrNull(1)
+    val rawKey = name?.lowercase()?.removePrefix("minecraft:")
+    val key = rawKey?.let { ENCHANTMENTS[it] ?: it }
     val parsed = level?.toIntOrNull() ?: if (level == null) 1 else null
     if (key.isNullOrEmpty() || parsed == null) {
         warn("enchantment '$entry' isn't NAME;LEVEL, so it is skipped")
@@ -183,21 +195,21 @@ private fun Context.enchants(item: YamlMap): Map<String, Int> = item.option("enc
 }.toMap()
 
 private fun Context.banner(item: YamlMap): List<BannerLayer> = item.option("banner_meta").texts().mapNotNull { entry ->
-    val parts = entry.split(';', ':').map { it.trim().lowercase() }
+    val parts = splitDelimited(entry).map { it.lowercase() }
     if (parts.size != 2 || parts.any { it.isEmpty() }) {
         warn("banner pattern '$entry' isn't COLOR;PATTERN, so it is skipped")
         null
-    } else BannerLayer(parts[0], parts[1])
+    } else BannerLayer(parts[0], parts[1].removePrefix("minecraft:"))
 }
 
 private fun Context.potions(item: YamlMap): List<PotionEffect> = item.option("potion_effects").texts().mapNotNull { entry ->
-    val parts = entry.split(';', ':').map { it.trim() }
+    val parts = splitDelimited(entry)
     val duration = parts.getOrNull(1)?.toIntOrNull()
     if (parts[0].isEmpty() || duration == null) {
         warn("potion effect '$entry' isn't TYPE;DURATION;AMPLIFIER, so it is skipped")
         null
     } else {
-        val type = parts[0].lowercase()
+        val type = parts[0].lowercase().removePrefix("minecraft:")
         PotionEffect(POTION_EFFECTS[type] ?: type, duration, parts.getOrNull(2)?.toIntOrNull() ?: 0)
     }
 }

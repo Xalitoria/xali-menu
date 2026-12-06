@@ -35,11 +35,12 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
 
     /** Live game registries directly from the running server (including datapack entries), for the editor's dropdowns. */
     fun registries(): Map<String, List<String>> {
+        cachedRegistries?.let { return it }
         val access = io.papermc.paper.registry.RegistryAccess.registryAccess()
         fun <T : org.bukkit.Keyed> keys(key: io.papermc.paper.registry.RegistryKey<T>): List<String> =
             runCatching { access.getRegistry(key).map { it.key().value() }.sorted() }.getOrDefault(emptyList())
         val particles = runCatching { org.bukkit.Registry.PARTICLE_TYPE.map { it.key.key }.sorted() }.getOrDefault(emptyList())
-        return mapOf(
+        val built = mapOf(
             "sound" to keys(io.papermc.paper.registry.RegistryKey.SOUND_EVENT),
             "particle" to particles,
             "enchantment" to keys(io.papermc.paper.registry.RegistryKey.ENCHANTMENT),
@@ -51,6 +52,8 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
             "trim-material" to keys(io.papermc.paper.registry.RegistryKey.TRIM_MATERIAL),
             "entity-type" to keys(io.papermc.paper.registry.RegistryKey.ENTITY_TYPE),
         ).filterValues { it.isNotEmpty() }
+        cachedRegistries = built
+        return built
     }
 
     /**
@@ -79,19 +82,36 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         if (weight == 0L) 0x385DC6 else ((red / weight).toInt() shl 16) or ((green / weight).toInt() shl 8) or (blue / weight).toInt()
     }
 
+    private class HostPackUrl(val url: String?, val generation: Long)
+
     @Volatile
     private var cachedHash: Triple<Path, Long, String>? = null
 
-    /** Drops cached pack hash metadata so a rebuilt pack is re-hashed on the next read. */
+    @Volatile
+    private var cachedGlyphs: List<Glyph>? = null
+
+    @Volatile
+    private var cachedRegistries: Map<String, List<String>>? = null
+
+    private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
+    @Volatile
+    private var cachedHostPackUrl: HostPackUrl? = null
+
+    /** Drops cached pack hash, glyphs, registries, and host pack URL metadata so a rebuilt pack is re-read on the next request. */
     fun invalidateCache() {
+        cacheGeneration.incrementAndGet()
         cachedHash = null
+        cachedGlyphs = null
+        cachedRegistries = null
+        cachedHostPackUrl = null
     }
 
     /** The pack file: the configured one, otherwise the first of the supported plugins that has one. */
     fun pack(): Path? {
         val configured = plugin.config.data.editor.pack
-        if (configured.isNotBlank()) return Path.of(configured).takeIf { it.exists() }
-        return candidates().firstOrNull { it.exists() }
+        if (configured.isNotBlank()) return Path.of(configured).takeIf { Files.isRegularFile(it) }
+        return candidates().firstOrNull { Files.isRegularFile(it) }
     }
 
     /**
@@ -121,17 +141,26 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     /**
      * Where the pack is hosted for the players, if it is: `editor.pack-url`, else what Nexo says it sends them (an S3 or LobFile address, its
      * own host or yours). The editor downloads from there, so a big pack does not have to go through this server.
+     *
+     * When [allowCached] is true (used by 4-second presence heartbeats), the resolved Nexo/ItemsAdder URL is cached until
+     * [invalidateCache] is called on a pack reload, avoiding repeated S3 presigning and spurious reload storms.
      */
-    fun packUrl(): String? {
+    fun packUrl(allowCached: Boolean = false): String? {
         val configured = plugin.config.data.editor.packUrl.trim()
         if (configured.isNotEmpty()) return configured.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-        if (plugin.server.pluginManager.isPluginEnabled("Nexo")) {
-            return mc.xalitoria.menu.paper.hook.NexoPackHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val gen = cacheGeneration.get()
+        if (allowCached) {
+            cachedHostPackUrl?.takeIf { it.generation == gen }?.let { return it.url }
         }
-        if (plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) {
-            return mc.xalitoria.menu.paper.hook.ItemsAdderHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val resolved = when {
+            plugin.server.pluginManager.isPluginEnabled("Nexo") ->
+                mc.xalitoria.menu.paper.hook.NexoPackHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            plugin.server.pluginManager.isPluginEnabled("ItemsAdder") ->
+                mc.xalitoria.menu.paper.hook.ItemsAdderHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            else -> null
         }
-        return null
+        if (cacheGeneration.get() == gen) cachedHostPackUrl = HostPackUrl(resolved, gen)
+        return resolved
     }
 
     private fun candidates(): List<Path> {
@@ -145,27 +174,33 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         )
     }
 
-    /** The glyphs the plugins define, as `{name, char, plugin}`. */
+    /** The glyphs the plugins define, as `{name, char, plugin}`. Cached until [invalidateCache]. */
     fun glyphs(): List<Glyph> {
+        cachedGlyphs?.let { return it }
         val plugins = plugin.server.pluginsFolder.toPath()
         val found = mutableListOf<Glyph>()
         for (name in listOf("Nexo", "Oraxen")) {
             val folder = plugins.resolve("$name/glyphs")
             if (!Files.isDirectory(folder)) continue
-            Files.walk(folder).use { files ->
-                files.filter { it.extension == "yml" }.forEach { file ->
-                    val yaml = YamlConfiguration.loadConfiguration(file.toFile())
-                    for (key in yaml.getKeys(false)) {
-                        val character = yaml.getString("$key.char")?.takeIf { it.isNotEmpty() }
-                            ?: yaml.getStringList("$key.chars").firstOrNull()?.takeIf { it.isNotEmpty() }
-                            ?: continue
-                        val font = yaml.getString("$key.font")?.takeIf { it.isNotBlank() }
-                        found += Glyph(key, character, name, font)
+            runCatching {
+                Files.walk(folder).use { files ->
+                    files.filter { it.extension == "yml" }.forEach { file ->
+                        runCatching {
+                            val yaml = YamlConfiguration.loadConfiguration(file.toFile())
+                            for (key in yaml.getKeys(false)) {
+                                val character = yaml.getString("$key.char")?.takeIf { it.isNotEmpty() }
+                                    ?: yaml.getStringList("$key.chars").firstOrNull()?.takeIf { it.isNotEmpty() }
+                                    ?: continue
+                                val font = yaml.getString("$key.font")?.takeIf { it.isNotBlank() }
+                                found += Glyph(key, character, name, font)
+                            }
+                        }
                     }
                 }
             }
         }
         if (plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) found += itemsAdder()
+        cachedGlyphs = found
         return found
     }
 
@@ -173,11 +208,13 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     private fun itemsAdder(): List<Glyph> {
         val contents = plugin.server.pluginsFolder.toPath().resolve("ItemsAdder/contents")
         if (!Files.isDirectory(contents)) return emptyList()
-        val ids = Files.walk(contents).use { files ->
-            files.filter { it.extension == "yml" }.toList().flatMap { file ->
-                runCatching { fontImageIds(YamlConfiguration.loadConfiguration(file.toFile())) }.getOrDefault(emptyList())
+        val ids = runCatching {
+            Files.walk(contents).use { files ->
+                files.filter { it.extension == "yml" }.toList().flatMap { file ->
+                    runCatching { fontImageIds(YamlConfiguration.loadConfiguration(file.toFile())) }.getOrDefault(emptyList())
+                }
             }
-        }
+        }.getOrDefault(emptyList())
         return ids.distinct().mapNotNull { id ->
             val text = mc.xalitoria.menu.paper.hook.ItemsAdderHost.glyph(id) ?: return@mapNotNull null
             Glyph(id, text, "ItemsAdder")
@@ -193,24 +230,29 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     fun items(materials: List<String>): Map<String, ItemInfo> {
         val done = CompletableFuture<Map<String, ItemInfo>>()
         plugin.server.globalRegionScheduler.run(plugin) {
-            done.complete(materials.mapNotNull { material ->
-                val prefix = material.substringBefore(':', "")
-                val source = plugin.registry.sources[prefix.lowercase()]
-                val stack = when {
-                    source != null -> runCatching { source.item(material.substringAfter(':')) }.getOrNull()
-                    // A vanilla item is only asked about for what the pack cannot say: how much it wears.
-                    ':' !in material || prefix == "minecraft" -> org.bukkit.Material.matchMaterial(material)?.takeIf { it.isItem && !it.isLegacy }?.let { org.bukkit.inventory.ItemStack(it) }
-                    else -> null
-                } ?: return@mapNotNull null
-                material to ItemInfo(
-                    material = stack.type.key.key,
-                    itemModel = (stack.getData(DataComponentTypes.ITEM_MODEL)?.asString()
-                        ?: if (prefix.equals("itemsadder", true) || prefix.equals("ia", true)) mc.xalitoria.menu.paper.hook.ItemsAdderHost.model(material.substringAfter(':')) else null)
-                        .takeIf { source != null },
-                    customModelData = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.map { it.toDouble() },
-                    maxDamage = stack.getData(DataComponentTypes.MAX_DAMAGE) ?: 0,
-                )
-            }.toMap())
+            try {
+                done.complete(materials.mapNotNull { material ->
+                    val prefix = material.substringBefore(':', "")
+                    val source = plugin.registry.sources[prefix.lowercase()]
+                    val stack = when {
+                        source != null -> runCatching { source.item(material.substringAfter(':')) }.getOrNull()
+                        // A vanilla item is only asked about for what the pack cannot say: how much it wears.
+                        ':' !in material || prefix == "minecraft" -> org.bukkit.Material.matchMaterial(material)?.takeIf { it.isItem && !it.isLegacy }?.let { org.bukkit.inventory.ItemStack(it) }
+                        else -> null
+                    } ?: return@mapNotNull null
+                    material to ItemInfo(
+                        material = stack.type.key.key,
+                        itemModel = (stack.getData(DataComponentTypes.ITEM_MODEL)?.asString()
+                            ?: if (prefix.equals("itemsadder", true) || prefix.equals("ia", true)) mc.xalitoria.menu.paper.hook.ItemsAdderHost.model(material.substringAfter(':')) else null)
+                            .takeIf { source != null },
+                        customModelData = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.map { it.toDouble() },
+                        maxDamage = stack.getData(DataComponentTypes.MAX_DAMAGE) ?: 0,
+                    )
+                }.toMap())
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                done.completeExceptionally(t)
+            }
         }
         return try {
             done.get(3, TimeUnit.SECONDS)

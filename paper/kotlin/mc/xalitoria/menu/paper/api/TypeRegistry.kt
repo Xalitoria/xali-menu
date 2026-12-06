@@ -147,7 +147,9 @@ class TypeRegistry {
         require(completers.putIfAbsent(name, ExternalCompleter(owner, completer)) == null) { "There is already a completer '$name'" }
     }
 
-    private fun <B : Any> addExternal(list: CopyOnWriteArrayList<External<B>>, owner: Any, name: String, serializer: DeserializationStrategy<B>) {
+    private val writeLock = Any()
+
+    private fun <B : Any> addExternal(list: CopyOnWriteArrayList<External<B>>, owner: Any, name: String, serializer: DeserializationStrategy<B>) = synchronized(writeLock) {
         require(NAME.matches(name)) { "'$name' isn't a name for an action or condition; use lower case as plugin:name, such as myplugin:reward" }
         require(list.none { it.name == name }) { "There is already a '$name' of that kind" }
         list += External(owner, name, serializer)
@@ -168,7 +170,7 @@ class TypeRegistry {
     }
 
     /** Takes away everything [owner] added. @return whether there was anything */
-    fun removeAll(owner: Any): Boolean {
+    fun removeAll(owner: Any): Boolean = synchronized(writeLock) {
         val removed =
             actions.removeIf { it.owner == owner } or
             conditions.removeIf { it.owner == owner } or
@@ -184,7 +186,7 @@ class TypeRegistry {
             propertyValues.values.removeIf { it.owner == owner }
         val menus = menuRegistrations.removeAll(owner)
         if (removed) module = build()
-        return removed || menus
+        removed || menus
     }
 
     /** What [owner] added, each as its kind and name (`action towny:claim`), in the order of the kinds: for `/xmenu extensions info`. */
@@ -198,7 +200,7 @@ class TypeRegistry {
             completers.filterValues { it.owner == owner }.keys.sorted().map { "completer @$it" }
 
     @Suppress("UNCHECKED_CAST")
-    private fun <B : Any> add(list: CopyOnWriteArrayList<Type<B>>, type: Type<out B>) {
+    private fun <B : Any> add(list: CopyOnWriteArrayList<Type<B>>, type: Type<out B>) = synchronized(writeLock) {
         // Actions, conditions and catalogs are read apart, so `permission` can be both.
         require(list.none { it.name == type.name }) { "There is already a '${type.name}' of that kind" }
         list += type as Type<B>

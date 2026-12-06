@@ -139,6 +139,7 @@ data class Accept(
     /** The name an item must have, as it reads without colors. */
     val name: String? = null,
     /** The custom model data an item must have. */
+    @Within(min = 0)
     val model: Int? = null,
     /** How many are taken from the stack, which must hold at least that many. */
     @Within(1, 99, strict = true)
@@ -270,6 +271,7 @@ data class FireworkEffect(
     val trail: Boolean = false,
 )
 
+/** Shape of a firework star explosion. */
 enum class FireworkType { BALL, BALL_LARGE, STAR, BURST, CREEPER }
 
 /** A bucket of tropical fish: the look of the fish in it. Patterns are the names the game uses, such as `KOB` or `BRINELY`. */

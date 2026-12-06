@@ -57,7 +57,8 @@ object Actions {
     @Serializable @SerialName("player")
     data class Player(val command: String) : Action {
         override fun run(ctx: MenuContext) {
-            ctx.player.performCommand(ctx.parse(command))
+            val cleaned = ctx.parse(command).filterNot { it.isISOControl() }.trim().removePrefix("/")
+            if (cleaned.isNotEmpty()) ctx.player.performCommand(cleaned)
         }
     }
 
@@ -70,7 +71,10 @@ object Actions {
     /** The viewer says [text] in chat. */
     @Serializable @SerialName("chat")
     data class Chat(val text: String) : Action {
-        override fun run(ctx: MenuContext) = ctx.player.chat(ctx.parse(text))
+        override fun run(ctx: MenuContext) {
+            val cleaned = ctx.parse(text).filterNot { it.isISOControl() }
+            if (cleaned.isNotEmpty()) ctx.player.chat(cleaned)
+        }
     }
 
     /** Sends [text] to the viewer in chat. Colors, placeholders and `{name}` arguments are allowed. */
@@ -291,7 +295,10 @@ object Actions {
         val min: String? = null,
         val max: String? = null,
     ) : Action {
+        /** Variable mutation operation applied by [Variable]. */
         enum class Op { SET, REMOVE, INC, DEC, MUL, DIV }
+
+        /** Target variable store scope (`GLOBAL` or per-`PLAYER`). */
         enum class Scope { GLOBAL, PLAYER }
 
         override fun run(ctx: MenuContext) {

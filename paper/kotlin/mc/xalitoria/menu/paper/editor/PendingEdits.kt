@@ -22,15 +22,16 @@ internal class PendingEdits(private val limit: Int = 50, private val perSourceLi
         val privileged: List<String> = emptyList(),
         val privilegedTotal: Int = privileged.size,
         val privilegedTruncated: Boolean = privilegedTotal > privileged.size,
+        val sourceKey: String? = clientIp,
     )
 
     private val counter = AtomicInteger()
     private val edits = LinkedHashMap<Int, Edit>()
 
     /**
-     * Holds [menu]. A later save of the same menu by the same sender replaces the earlier one. A single client IP is capped
-     * at [perSourceLimit] waiting edits so rotating sender names cannot evict other admins' pending edits; when overall [limit]
-     * is exceeded, the oldest goes.
+     * Holds [menu]. A later save of the same menu by the same sender replaces the earlier one. A single source (client IP
+     * or relay share session) is capped at [perSourceLimit] waiting edits so rotating sender names cannot evict other
+     * admins' pending edits; when overall [limit] is exceeded, the oldest goes.
      */
     @Synchronized
     fun add(
@@ -44,14 +45,16 @@ internal class PendingEdits(private val limit: Int = 50, private val perSourceLi
         privileged: List<String> = emptyList(),
         privilegedTotal: Int = privileged.size,
         privilegedTruncated: Boolean = privilegedTotal > privileged.size,
+        sourceKey: String? = clientIp,
     ): Edit {
-        edits.values.removeIf { it.from == from && it.name == name && it.clientIp == clientIp }
-        if (clientIp != null && perSourceLimit > 0) {
-            val sameIp = edits.entries.filter { it.value.clientIp == clientIp }.map { it.key }
-            val dropCount = sameIp.size - perSourceLimit + 1
-            for (i in 0 until dropCount.coerceAtLeast(0)) edits.remove(sameIp[i])
+        val effectiveSource = sourceKey ?: clientIp
+        edits.values.removeIf { it.from == from && it.name == name && it.sourceKey == effectiveSource }
+        if (effectiveSource != null && perSourceLimit > 0) {
+            val sameSource = edits.entries.filter { it.value.sourceKey == effectiveSource }.map { it.key }
+            val dropCount = sameSource.size - perSourceLimit + 1
+            for (i in 0 until dropCount.coerceAtLeast(0)) edits.remove(sameSource[i])
         }
-        val edit = Edit(counter.incrementAndGet(), from, name, menu, problems, now, clientIp, reason, privileged, privilegedTotal, privilegedTruncated)
+        val edit = Edit(counter.incrementAndGet(), from, name, menu, problems, now, clientIp, reason, privileged, privilegedTotal, privilegedTruncated, effectiveSource)
         edits[edit.id] = edit
         while (edits.size > limit) edits.remove(edits.keys.first())
         return edit

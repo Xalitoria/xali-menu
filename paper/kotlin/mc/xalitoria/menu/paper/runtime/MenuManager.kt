@@ -42,6 +42,63 @@ class LoadedMenu(val name: String, val menu: Menu, val usesVariables: Boolean = 
 
     /** The same for the items drawn in the player's own inventory, by the slot of that inventory. */
     val inventoryBySlot: Map<Int, List<Pair<String, Item>>> = slottedInventory(menu).filterKeys { it in Menu.INVENTORY_SLOTS }
+
+    /** Precomputed slot list for paged menus so `layout()` never rebuilds it on every draw/page-turn. */
+    val pagedSlots: List<Int> = menu.pages?.listed().orEmpty()
+
+    /** Precomputed slot->template map for paged menus. */
+    val pagedTemplates: Map<Int, Item> = menu.pages?.templates().orEmpty()
+
+    /** Precomputed slotted maps for each animation frame so `play()` never re-sorts items every frame. */
+    val animationFrames: List<Map<Int, List<Pair<String, Item>>>> = menu.animation?.frames?.map { slotted(it.items) }.orEmpty()
+
+    /** Items whose rendered stack may depend on page values (`{page}`, `{total}`, PAPI placeholders, or custom item properties). */
+    val pageDependentItems: Set<Item> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>()).apply {
+        menu.pages?.let { pages ->
+            fun record(item: Item) {
+                if (itemDependsOnPage(item)) add(item)
+            }
+            for (list in bySlot.values) for (pair in list) record(pair.second)
+            for (list in inventoryBySlot.values) for (pair in list) record(pair.second)
+            for (frame in animationFrames) for (list in frame.values) for (pair in list) record(pair.second)
+            pages.item?.let(::record)
+            pages.empty?.let(::record)
+            for (template in pagedTemplates.values) record(template)
+        }
+    }
+
+    companion object {
+        private fun textDependsOnPage(text: String): Boolean {
+            if ('%' in text) return true
+            var i = text.indexOf('{')
+            while (i >= 0) {
+                if (text.regionMatches(i, "{page", 0, 5, ignoreCase = true) ||
+                    text.regionMatches(i, "{total}", 0, 7, ignoreCase = true)
+                ) return true
+                i = text.indexOf('{', i + 1)
+            }
+            return false
+        }
+
+        internal fun itemDependsOnPage(item: Item): Boolean {
+            if (item.properties.isNotEmpty()) return true
+            if (textDependsOnPage(item.material)) return true
+            if (item.name?.let(::textDependsOnPage) == true) return true
+            if (item.itemName?.let(::textDependsOnPage) == true) return true
+            if (item.skull?.let(::textDependsOnPage) == true) return true
+            if (item.lore.any(::textDependsOnPage)) return true
+            val book = item.book
+            if (book != null && (textDependsOnPage(book.title) || textDependsOnPage(book.author) || book.pages.any(::textDependsOnPage))) return true
+            if (item.amount.fixed == null && textDependsOnPage(item.amount.text)) return true
+            if (item.unbreakable.fixed == null && textDependsOnPage(item.unbreakable.text)) return true
+            if (item.hideTooltip.fixed == null && textDependsOnPage(item.hideTooltip.text)) return true
+            if (item.damage?.let { it.fixed == null && textDependsOnPage(it.text) } == true) return true
+            if (item.glow?.let { it.fixed == null && textDependsOnPage(it.text) } == true) return true
+            if (item.maxStackSize?.let { it.fixed == null && textDependsOnPage(it.text) } == true) return true
+            if (item.model?.let { it.fixed == null && textDependsOnPage(it.text) } == true) return true
+            return false
+        }
+    }
 }
 
 /** [items] sorted into the slots they claim: per slot, lowest priority number first, equal ones by name (a file has no order). */
@@ -63,6 +120,7 @@ internal fun showsVariables(file: java.nio.file.Path): Boolean = try {
     false
 }
 
+/** Whether raw menu [text] references an `%xmenu_var*_%` placeholder. */
 internal fun showsVariables(text: String): Boolean = VARIABLE_PLACEHOLDER.containsMatchIn(text)
 
 private val VARIABLE_WINDOW = 100.milliseconds
@@ -167,26 +225,7 @@ class MenuManager(private val plugin: XaliMenu) {
             }
         }
 
-    /**
-     * Reads only the commands of every menu file. Commands must be registered when the server starts, before the
-     * plugins that add actions and conditions have all enabled, which a full read needs.
-     */
-    fun scan() = synchronized(reloadLock) {
-        val found = mutableMapOf<String, Labels>()
-        val all = sources.all()
-        sourceOf = all.associateBy { it.id }
-        for (source in all) {
-            try {
-                val config = ConfigFactory.parseFile(source.file.toFile(), MenuFormat.SAFE_PARSE)
-                found[source.id] = Labels(
-                    if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
-                    !config.hasPath("register") || config.getBoolean("register"),
-                )
-            } catch (e: Exception) {
-                plugin.logger fail "Menu '${source.id}' could not be read: ${e.message}".verbatim()
-            }
-        }
-        sources.problems.forEach { plugin.logger warn it.verbatim() }
+    private fun rebuildLabelMaps(found: Map<String, Labels>) {
         labelsOf = found
         val allLabels = LinkedHashMap<String, String>()
         val reg = LinkedHashMap<String, String>()
@@ -206,23 +245,67 @@ class MenuManager(private val plugin: XaliMenu) {
         interceptedMap = intercept
     }
 
+    /**
+     * Reads only the commands of every menu file. Commands must be registered when the server starts, before the
+     * plugins that add actions and conditions have all enabled, which a full read needs.
+     */
+    fun scan() = synchronized(reloadLock) {
+        val found = LinkedHashMap<String, Labels>()
+        val all = sources.all()
+        sourceOf = all.associateBy { it.id }
+        for (source in all) {
+            try {
+                val config = ConfigFactory.parseFile(source.file.toFile(), MenuFormat.SAFE_PARSE)
+                found[source.id] = Labels(
+                    if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
+                    !config.hasPath("register") || config.getBoolean("register"),
+                )
+            } catch (e: Exception) {
+                plugin.logger fail "Menu '${source.id}' could not be read: ${e.message}".verbatim()
+            }
+        }
+        sources.problems.forEach { plugin.logger warn it.verbatim() }
+        rebuildLabelMaps(found)
+    }
+
     /** Reads every .conf file of the menus folder again. A file that cannot be read is reported and left out; the rest still load. */
     fun load(): Int = synchronized(reloadLock) {
-        scan()
+        val all = sources.all()
+        sourceOf = all.associateBy { it.id }
+        sources.problems.forEach { plugin.logger warn it.verbatim() }
         val format = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
-        val found = mutableMapOf<String, LoadedMenu>()
-        val failed = mutableMapOf<String, String>()
-        for (source in sourceOf.values) {
+        val found = LinkedHashMap<String, LoadedMenu>()
+        val failed = LinkedHashMap<String, String>()
+        val labels = LinkedHashMap<String, Labels>()
+        for (source in all) {
             val name = source.id
-            try {
-                val read = format.readChecked(source.file)
-                found[name] = LoadedMenu(name, read.menu, showsVariables(source.file), read.warnings.map { it.toString() })
+            val text = try {
+                java.nio.file.Files.readString(source.file)
             } catch (e: Exception) {
                 failed[name] = e.message ?: e::class.simpleName.orEmpty()
                 plugin.logger fail "Menu '$name' could not be read: ${e.message}".verbatim()
+                continue
+            }
+            try {
+                val read = format.decodeChecked(text)
+                found[name] = LoadedMenu(name, read.menu, showsVariables(text), read.warnings.map { it.toString() })
+                labels[name] = Labels(read.menu.commands, read.menu.register)
+            } catch (e: Exception) {
+                failed[name] = e.message ?: e::class.simpleName.orEmpty()
+                plugin.logger fail "Menu '$name' could not be read: ${e.message}".verbatim()
+                // Preserve command label discovery if the HOCON itself was syntactically readable.
+                runCatching {
+                    val config = ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE)
+                    labels[name] = Labels(
+                        if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
+                        !config.hasPath("register") || config.getBoolean("register"),
+                    )
+                }
             }
         }
+        rebuildLabelMaps(labels)
         clearTextCache()
+        plugin.items.clearCache()
         failures = failed
         loaded = found
         activators = ActivatorIndex(found.mapValues { it.value.menu.openWith }, ::filterOf)
@@ -236,8 +319,10 @@ class MenuManager(private val plugin: XaliMenu) {
         /** The menu is in place; [problems] are what [problemsOf] finds in it. */
         data class Done(val problems: List<String>) : Reread
 
+        /** No menu file matched the requested name. */
         data object NoFile : Reread
 
+        /** Reading or decoding the menu file failed with [reason]. */
         data class Failed(val reason: String) : Reread
     }
 
@@ -250,18 +335,23 @@ class MenuManager(private val plugin: XaliMenu) {
         val source = MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } } ?: return@synchronized Reread.NoFile
         val key = source.id
         val entry = try {
-            val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).readChecked(source.file)
-            LoadedMenu(key, read.menu, showsVariables(source.file), read.warnings.map { it.toString() })
+            val text = java.nio.file.Files.readString(source.file)
+            val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).decodeChecked(text)
+            LoadedMenu(key, read.menu, showsVariables(text), read.warnings.map { it.toString() })
         } catch (e: Exception) {
             failures += key to (e.message ?: e::class.simpleName.orEmpty())
             return@synchronized Reread.Failed(e.message ?: e::class.simpleName.orEmpty())
         }
+        sourceOf = all.associateBy { it.id }
         clearTextCache()
+        plugin.items.clearCache()
         failures -= key
         val menus = loaded + (key to entry)
         loaded = menus
         activators = ActivatorIndex(menus.mapValues { it.value.menu.openWith }, ::filterOf)
-        scan()
+        val updatedLabels = LinkedHashMap(labelsOf)
+        updatedLabels[key] = Labels(entry.menu.commands, entry.menu.register)
+        rebuildLabelMaps(updatedLabels)
         Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn "Menu '$key': $it" } })
     }
 
@@ -382,8 +472,12 @@ class MenuManager(private val plugin: XaliMenu) {
         }
         fun visitGate(gate: Gate?) {
             if (gate != null) {
+                gate.pass.forEach(::visit)
                 gate.deny.forEach(::visit)
-                gate.require.forEach { it.deny.forEach(::visit) }
+                gate.require.forEach {
+                    it.pass.forEach(::visit)
+                    it.deny.forEach(::visit)
+                }
             }
         }
         fun visitItem(item: Item) {
@@ -549,7 +643,10 @@ class MenuManager(private val plugin: XaliMenu) {
         }
 
         plugin.bedrockForms.close(player)
-        val view = MenuView(plugin, target.name, menu, ctx, target.bySlot, target.inventoryBySlot, profile)
+        val view = MenuView(
+            plugin, target.name, menu, ctx, target.bySlot, target.inventoryBySlot, profile,
+            target.pagedSlots, target.pagedTemplates, target.animationFrames, target.pageDependentItems,
+        )
         val title = view.openTitle()
         val inventory = if (menu.type == "chest") {
             val rows = menu.size.coerceIn(9, 54) / 9 * 9
@@ -575,6 +672,10 @@ class MenuManager(private val plugin: XaliMenu) {
             // Another plugin canceled it.
             views.remove(player.uniqueId, view)
             plugin.screens.end(player, resync = hadOverlay || drawOverlay)
+            if (hadOverlay && !drawOverlay) {
+                // `screens.end(..., resync = false)` above already removed the previous overlay, so resync explicitly.
+                player.scheduler.runDelayed(plugin, { if (player.isOnline) player.updateInventory() }, null, 1)
+            }
             return
         }
         menu.refresh?.let { view.startRefresh(ticks(it)) }
@@ -590,11 +691,13 @@ class MenuManager(private val plugin: XaliMenu) {
      */
     fun detachAndClose(player: Player) {
         nextOpenToken(player)
-        val active = views[player.uniqueId]
+        val active = views.remove(player.uniqueId)
         active?.closing = true
+        active?.stopTasks()
+        plugin.screens.end(player, resync = false)
         plugin.bedrockForms.close(player)
         player.scheduler.run(plugin, {
-            if (!player.isOnline) return@run
+            if (!player.isOnline || !player.isConnected) return@run
             if (active == null || player.openInventory.topInventory === active.inventory) {
                 player.closeInventory()
             }
@@ -606,12 +709,19 @@ class MenuManager(private val plugin: XaliMenu) {
         !view.closing && views[view.player.uniqueId] === view && loaded[view.name]?.menu.let { it === view.menu || it == view.menu }
 
     /** The player closed [view], rather than it being replaced by another menu. */
-    fun closed(player: Player, view: MenuView) {
+    fun closed(player: Player, view: MenuView, runCloseActions: Boolean = true) {
         if (!views.remove(player.uniqueId, view)) return
+        val wasClosing = view.closing
         view.closing = true
         view.stopTasks()
-        plugin.screens.end(player)
-        plugin.actions.run(view.menu.onClose, view.ctx)
+        plugin.screens.end(player, resync = runCloseActions && player.isOnline && player.isConnected)
+        if (wasClosing || !runCloseActions || view.menu.onClose.isEmpty()) return
+        if (!player.isOnline || !player.isConnected || player.isDead) return
+        // Defer out of InventoryCloseEvent so commands/effects/addons in on-close never call openInventory synchronously inside close.
+        player.scheduler.run(plugin, {
+            if (!player.isOnline || !player.isConnected || player.isDead) return@run
+            plugin.actions.run(view.menu.onClose, view.ctx)
+        }, null)
     }
 
     /** The player left; there is nobody to run the close actions for. */
@@ -635,8 +745,10 @@ class MenuManager(private val plugin: XaliMenu) {
             val view = views.remove(id) ?: continue
             view.closing = true
             view.stopTasks()
+            // Clear display stacks before closing so even if off-region closeInventory throws on Folia shutdown, nothing remains in the window.
+            runCatching { view.inventory.clear() }
             runCatching { view.player.closeInventory() }
-            runCatching { plugin.screens.end(view.player) }
+            runCatching { plugin.screens.end(view.player, resync = false) }
         }
         plugin.bedrockForms.closeAll()
     }
@@ -654,16 +766,43 @@ class MenuManager(private val plugin: XaliMenu) {
 
     fun intercepted(): Map<String, String> = interceptedMap
 
+    private class InterceptCache(
+        val registered: Map<String, String>,
+        val intercepted: Map<String, String>,
+        val alreadyRegistered: Set<String>,
+        val alreadySize: Int,
+        val result: Map<String, String>,
+    )
+
+    @Volatile
+    private var interceptCache: InterceptCache? = null
+
     /**
      * Commands [MenuListener] intercepts: [intercepted] plus any single-word command in [registered] that was not
      * registered with Brigadier at startup (such as a menu added by an extension after startup or via `/xmenu reload`).
      */
     fun commandsToIntercept(alreadyRegistered: Set<String>): Map<String, String> {
-        val extra = registeredMap.filterKeys { it !in alreadyRegistered }
-        if (extra.isEmpty()) return interceptedMap
-        return LinkedHashMap<String, String>(interceptedMap.size + extra.size).apply {
-            putAll(extra)
-            putAll(interceptedMap)
+        val reg = registeredMap
+        val intercept = interceptedMap
+        val cached = interceptCache
+        if (cached != null &&
+            cached.registered === reg &&
+            cached.intercepted === intercept &&
+            cached.alreadySize == alreadyRegistered.size &&
+            (cached.alreadyRegistered === alreadyRegistered || cached.alreadyRegistered == alreadyRegistered)
+        ) {
+            return cached.result
         }
+        val extra = reg.filterKeys { it !in alreadyRegistered }
+        val result = if (extra.isEmpty()) {
+            intercept
+        } else {
+            LinkedHashMap<String, String>(intercept.size + extra.size).apply {
+                putAll(extra)
+                putAll(intercept)
+            }
+        }
+        interceptCache = InterceptCache(reg, intercept, alreadyRegistered, alreadyRegistered.size, result)
+        return result
     }
 }

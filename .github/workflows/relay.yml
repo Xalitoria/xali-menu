@@ -5,26 +5,26 @@ name: Relay
 on:
   push:
     branches: [main]
-    paths: ["relay/**", ".github/workflows/relay.yml"]
+    paths: ["relay/**", "editor/web/src/relay.js", "editor/web/src/relayCore.js", ".github/workflows/relay.yml"]
   pull_request:
-    paths: ["relay/**", ".github/workflows/relay.yml"]
+    paths: ["relay/**", "editor/web/src/relay.js", "editor/web/src/relayCore.js", ".github/workflows/relay.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: relay-deploy
-  cancel-in-progress: true
+  group: relay-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: node --test relay/test/*.test.js
@@ -33,8 +33,11 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
+    concurrency:
+      group: relay-deploy
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Check Cloudflare credentials

@@ -9,8 +9,10 @@ import java.util.function.UnaryOperator
 data class Variable(val name: String, val value: String, val expiry: Instant?) {
     constructor(name: String, value: String) : this(name, value, null)
 
+    /** Whether this variable has expired at or before [now]. */
     fun isExpired(now: Instant): Boolean = expiry != null && !now.isBefore(expiry)
 
+    /** Whether this variable has expired as of [Instant.now]. */
     fun isExpired(): Boolean = isExpired(Instant.now())
 
     /** The value as a number, if it is one. */
@@ -31,8 +33,10 @@ data class Variable(val name: String, val value: String, val expiry: Instant?) {
 
 /** Whose variables: everyone's, or one player's. */
 sealed interface Scope {
+    /** Shared across all players. */
     data object Global : Scope
 
+    /** Scoped to the single player identified by [id]. */
     data class Player(val id: UUID) : Scope
 }
 

@@ -35,7 +35,7 @@ const COMMON_ENTITIES = [
 /** Lists that the game does not name in its language file. */
 const FIXED = {
   'attribute-slot': ['any', 'mainhand', 'offhand', 'hand', 'head', 'chest', 'legs', 'feet', 'armor', 'body'].map((v) => [v, words(v)]),
-  'equippable-slot': ['HEAD', 'CHEST', 'LEGS', 'FEET', 'BODY', 'OFF_HAND'].map((v) => [v, words(v.toLowerCase())]),
+  'equippable-slot': ['HEAD', 'CHEST', 'LEGS', 'FEET', 'BODY', 'HAND', 'OFF_HAND', 'SADDLE'].map((v) => [v, words(v.toLowerCase())]),
   'fish-pattern': ['KOB', 'SUNSTREAK', 'SNOOPER', 'DASHER', 'BRINELY', 'SPOTTY', 'FLOPPER', 'STRIPEY', 'GLITTER', 'BLOCKFISH', 'BETTY', 'CLAYFISH'].map((v) => [v, words(v.toLowerCase())]),
   'dye-upper': DYES.map((v) => [v.toUpperCase(), words(v)]),
   component: ['enchantments', 'stored_enchantments', 'attribute_modifiers', 'unbreakable', 'can_break', 'can_place_on', 'dyed_color', 'trim', 'jukebox_playable',

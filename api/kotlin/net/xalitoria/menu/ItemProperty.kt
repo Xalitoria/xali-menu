@@ -3,22 +3,11 @@ package net.xalitoria.menu
 import org.bukkit.inventory.ItemStack
 
 /**
- * A custom property on a menu item, added by an addon or extension with [XaliMenuApi.registerItemProperty] or
- * [ExtensionContext.registerItemProperty]. In a menu file it is written directly on the item under its namespaced key:
+ * A custom property on a menu item, registered through [XaliMenuApi.registerItemProperty] or
+ * [ExtensionContext.registerItemProperty] and written on an item under its namespaced key. A scalar or list value is
+ * passed to [ItemPropertyType.create] as a [Settings] with a single `value` key.
  *
- * ```hocon
- * items.tools {
- *     material = chest
- *     slot = 0
- *     "essentials:kit-preview" { kit = "tools" }
- * }
- * ```
- *
- * A single scalar or list value (`"myplugin:tag" = "boss"`) is passed to [ItemPropertyType.create] as a [Settings]
- * with one key named `value`.
- *
- * Implement [ValidatedItemProperty] instead when the property also has load-time checks to report through
- * `/xmenu validate` without refusing the menu.
+ * Implement [ValidatedItemProperty] when the property also reports non-fatal load-time checks through `/xmenu validate`.
  */
 fun interface ItemProperty {
     /**

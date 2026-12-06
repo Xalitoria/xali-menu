@@ -6,11 +6,13 @@ import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.plugin.Plugin
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
 /** The server behind [Extensions]: XaliMenu itself, its plugin manager and its schedulers. */
 class PluginHost(private val menu: XaliMenu) : Extensions.Host {
+    private val pendingClose = ConcurrentHashMap.newKeySet<AutoCloseable>()
     override val plugin: Plugin get() = menu
 
     override val folder: Path get() = menu.dataPath.resolve("extensions")
@@ -32,9 +34,21 @@ class PluginHost(private val menu: XaliMenu) : Extensions.Host {
     /** A menu that was open when its extension went may still click an action of it, so its classes are kept for a while. */
     override fun release(loader: AutoCloseable) {
         if (menu.isEnabled && !menu.server.isStopping) {
-            menu.server.asyncScheduler.runDelayed(menu, { runCatching { loader.close() } }, RELEASE_SECONDS, TimeUnit.SECONDS)
+            pendingClose.add(loader)
+            menu.server.asyncScheduler.runDelayed(menu, {
+                if (pendingClose.remove(loader)) runCatching { loader.close() }
+            }, RELEASE_SECONDS, TimeUnit.SECONDS)
         } else {
+            pendingClose.remove(loader)
             runCatching { loader.close() }
+        }
+    }
+
+    override fun closePending() {
+        val iter = pendingClose.iterator()
+        while (iter.hasNext()) {
+            val loader = iter.next()
+            if (pendingClose.remove(loader)) runCatching { loader.close() }
         }
     }
 

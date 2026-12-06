@@ -12,44 +12,57 @@ class Settings(val values: Map<String, Any?>) {
     /** Whether [key] is written. */
     fun has(key: String): Boolean = values[key] != null
 
+    /** Returns [key] as text, or null if absent or structured (a list/object). */
     @JvmName("getString")
     fun string(key: String): String? = when (val value = values[key]) {
         null, is Map<*, *>, is List<*> -> null
         else -> value.toString()
     }
 
+    /** Returns [key] as text, or [fallback] if absent or structured. */
     @JvmName("getString")
     fun string(key: String, fallback: String): String = string(key) ?: fallback
 
     /** The text at [key]; an [IllegalArgumentException] naming the key if there is none, which the menu's loading reports. */
     fun requireString(key: String): String = string(key) ?: throw IllegalArgumentException("'$key' is missing")
 
+    /** Returns [key] as a 32-bit integer, or null if absent or out of range. */
     @JvmName("getInt")
     fun int(key: String): Int? = long(key)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
+    /** Returns [key] as a 32-bit integer, or [fallback] if absent or invalid. */
     @JvmName("getInt")
     fun int(key: String, fallback: Int): Int = int(key) ?: fallback
 
+    /** Returns [key] as a 64-bit integer, parsing trimmed text when written as a string. Non-integral floats read as absent. */
     @JvmName("getLong")
     fun long(key: String): Long? = when (val value = values[key]) {
-        is Number -> value.toLong()
+        is Byte, is Short, is Int, is Long -> (value as Number).toLong()
+        is Number -> {
+            val d = value.toDouble()
+            if (d.isFinite() && d == kotlin.math.truncate(d) && d >= Long.MIN_VALUE.toDouble() && d < 9223372036854775808.0) d.toLong() else null
+        }
         is String -> value.trim().toLongOrNull()
         else -> null
     }
 
+    /** Returns [key] as a 64-bit integer, or [fallback] if absent or invalid. */
     @JvmName("getLong")
     fun long(key: String, fallback: Long): Long = long(key) ?: fallback
 
+    /** Returns [key] as a finite floating-point number, parsing trimmed text when written as a string. */
     @JvmName("getDouble")
     fun double(key: String): Double? = when (val value = values[key]) {
-        is Number -> value.toDouble()
-        is String -> value.trim().toDoubleOrNull()
+        is Number -> value.toDouble().takeIf { it.isFinite() }
+        is String -> value.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
         else -> null
     }
 
+    /** Returns [key] as a floating-point number, or [fallback] if absent or invalid. */
     @JvmName("getDouble")
     fun double(key: String, fallback: Double): Double = double(key) ?: fallback
 
+    /** Returns [key] as a boolean, accepting `"true"` and `"false"` case-insensitively. */
     @JvmName("getBoolean")
     fun boolean(key: String): Boolean? = when (val value = values[key]) {
         is Boolean -> value
@@ -61,6 +74,7 @@ class Settings(val values: Map<String, Any?>) {
         else -> null
     }
 
+    /** Returns [key] as a boolean, or [fallback] if absent or invalid. */
     @JvmName("getBoolean")
     fun boolean(key: String, fallback: Boolean): Boolean = boolean(key) ?: fallback
 

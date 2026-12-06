@@ -174,12 +174,12 @@ class SchemaBuilder(
                 text == "false" -> JsonPrimitive(false)
                 text.startsWith("\"") && text.endsWith("\"") && text.length >= 2 -> JsonPrimitive(text.substring(1, text.length - 1))
                 Regex("""-?\d[\d_]*[Ll]?""").matches(text) -> JsonPrimitive(text.removeSuffix("L").removeSuffix("l").replace("_", "").toLong())
-                Regex("""-?\d[\d_]*\.\d+[Ff]?""").matches(text) -> JsonPrimitive(text.removeSuffix("f").removeSuffix("F").replace("_", "").toDouble())
+                Regex("""-?\d[\d_]*(?:\.\d+[Ff]?|[Ff])""").matches(text) -> JsonPrimitive(text.removeSuffix("f").removeSuffix("F").replace("_", "").toDouble())
                 Regex("""(\d+)\.(seconds|minutes|milliseconds)""").matches(text) -> {
                     val [n, unit] = text.split('.')
                     JsonPrimitive(n + when (unit) { "seconds" -> "s"; "minutes" -> "m"; else -> "ms" })
                 }
-                Regex("""\w+\.([A-Z_]+)""").matches(text) -> JsonPrimitive(text.substringAfterLast('.'))
+                Regex("""[\w.]+\.([A-Z][A-Z0-9_]*)""").matches(text) -> JsonPrimitive(text.substringAfterLast('.'))
                 else -> null
             }
         }

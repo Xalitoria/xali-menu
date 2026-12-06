@@ -32,21 +32,56 @@ const url64 = (bytes) => bytes.toString('base64url')
  */
 export function createRelay(options = {}) {
   const {
-    token = '', maxBody = 8 * 1024 * 1024, maxSessions = 1000, maxTtl = 4 * 3600, idle = 120, callTimeout = 30, pollWait = 25, origins = null, trustProxy = false,
+    token = '', maxBody = 8 * 1024 * 1024, maxSessions = 1000, maxTtl = 4 * 3600, idle = 120, callTimeout = 30, pollWait = 25, origins = null, trustProxy = false, trustCloudflare = false,
+    maxBufferedBytes = Math.max(maxBody * 3, 24 * 1024 * 1024),
+    maxCreatesPerMinute = 120,
   } = options
-  /** @type {Map<string, {secret: Buffer, expires: number, seen: number, queue: object[], waiting: Map<string, object>, poller: object|null}>} */
+  /** @type {Map<string, {secret: Buffer, expires: number, seen: number, queue: object[], waiting: Map<string, object>, poller: object|null, inFlight: number, bufferedBytes: number}>} */
   const sessions = new Map()
+  /** @type {Map<string, {count: number, resetAt: number}>} */
+  const createLimits = new Map()
 
   const isLoopback = (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
+  const isInternalHop = (ip) => {
+    const clean = ip.replace(/^::ffff:/i, '')
+    return isLoopback(ip) || /^10\./.test(clean) || /^192\.168\./.test(clean) || /^172\.(1[6-9]|2\d|3[01])\./.test(clean) || /^169\.254\./.test(clean) || /^(fc|fd|fe80)/i.test(clean)
+  }
   function clientIpOf(req) {
     const remote = req.socket?.remoteAddress ?? null
     if (trustProxy && isLoopback(remote)) {
-      const cf = req.headers['cf-connecting-ip']
-      if (typeof cf === 'string' && cf.trim()) return cf.trim()
+      if (trustCloudflare) {
+        const cf = req.headers['cf-connecting-ip']
+        if (typeof cf === 'string' && cf.trim()) return cf.trim()
+      }
       const xff = req.headers['x-forwarded-for']
-      if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim()
+      const raw = Array.isArray(xff) ? xff.join(',') : xff
+      if (typeof raw === 'string' && raw.trim()) {
+        const parts = raw.split(',').map((s) => s.trim()).filter(Boolean)
+        let rightmost = null
+        for (let i = parts.length - 1; i >= 0; i--) {
+          if (rightmost === null) rightmost = parts[i]
+          if (!isInternalHop(parts[i])) return parts[i]
+        }
+        if (rightmost) return rightmost
+      }
     }
     return remote
+  }
+
+  function allowCreate(ip) {
+    if (!ip || maxCreatesPerMinute <= 0) return true
+    const now = Date.now()
+    const bucket = createLimits.get(ip)
+    if (!bucket || bucket.resetAt <= now) {
+      if (createLimits.size >= 4096) {
+        for (const [k, v] of createLimits) if (v.resetAt <= now) createLimits.delete(k)
+      }
+      createLimits.set(ip, { count: 1, resetAt: now + 60_000 })
+      return true
+    }
+    if (bucket.count >= maxCreatesPerMinute) return false
+    bucket.count++
+    return true
   }
 
   const sweep = () => {
@@ -68,22 +103,33 @@ export function createRelay(options = {}) {
 
   function send(res, status, body, headers = {}) {
     if (res.writableEnded) return
-    if (body === undefined || body === null) { res.writeHead(status, headers); res.end(); return }
-    if (Buffer.isBuffer(body)) { res.writeHead(status, { 'Content-Type': 'application/octet-stream', ...headers }); res.end(body); return }
-    res.writeHead(status, { 'Content-Type': 'application/json', ...headers })
+    const base = { 'Cache-Control': 'no-store', ...headers }
+    if (body === undefined || body === null) { res.writeHead(status, base); res.end(); return }
+    if (Buffer.isBuffer(body)) { res.writeHead(status, { 'Content-Type': 'application/octet-stream', ...base }); res.end(body); return }
+    res.writeHead(status, { 'Content-Type': 'application/json', ...base })
     res.end(JSON.stringify(body))
   }
 
-  function readBody(req, res) {
+  function readBody(req, res, reply = (status, body) => send(res, status, body), limit = maxBody) {
+    const cl = Number(req.headers['content-length'])
+    if (Number.isFinite(cl) && cl > limit) {
+      reply(413, { error: 'The message is too big' })
+      req.resume()
+      return Promise.resolve(null)
+    }
     return new Promise((resolve) => {
       const chunks = []
       let size = 0
+      let settled = false
+      const done = (value) => { if (!settled) { settled = true; resolve(value) } }
       req.on('data', (chunk) => {
+        if (settled) return
         size += chunk.length
-        if (size > maxBody) { send(res, 413, { error: 'The message is too big' }); req.destroy(); resolve(null) } else chunks.push(chunk)
+        if (size > limit) { reply(413, { error: 'The message is too big' }); req.destroy(); done(null) } else chunks.push(chunk)
       })
-      req.on('end', () => resolve(Buffer.concat(chunks)))
-      req.on('error', () => resolve(null))
+      req.on('end', () => done(Buffer.concat(chunks)))
+      req.on('error', () => done(null))
+      req.on('close', () => { if (!req.complete) done(null) })
     })
   }
 
@@ -97,13 +143,22 @@ export function createRelay(options = {}) {
     return given.length === session.secret.length && timingSafeEqual(given, session.secret)
   }
 
-  /** Hands the oldest waiting call to a poll that is waiting, or answers the poll with what is queued. */
+  /** Hands waiting calls to a waiting poll, staying within the plugin's 4 MB poll body budget. */
+  const MAX_POLL_BYTES = 3_500_000
   function deliver(session) {
     if (!session.poller || session.queue.length === 0) return
     const { res, timer } = session.poller
     clearTimeout(timer)
     session.poller = null
-    const batch = session.queue.splice(0, 16)
+    const batch = []
+    let estimated = 2
+    while (session.queue.length > 0 && batch.length < 16) {
+      const next = session.queue[0]
+      const encodedSize = Math.ceil(next.data.length * 4 / 3) + 128
+      if (batch.length > 0 && estimated + encodedSize > MAX_POLL_BYTES) break
+      batch.push(session.queue.shift())
+      estimated += encodedSize
+    }
     send(res, 200, batch.map((call) => ({ id: call.id, data: url64(call.data), ...(call.ip ? { ip: call.ip } : {}) })))
   }
 
@@ -126,12 +181,15 @@ export function createRelay(options = {}) {
       const given = Buffer.from(bearerOf(req))
       const wanted = Buffer.from(token)
       if (token && !(given.length === wanted.length && timingSafeEqual(given, wanted))) return reply(401, { error: 'A token is needed to open a session' })
+      if (!allowCreate(clientIpOf(req))) return reply(429, { error: 'Too many sessions opened recently' })
       sweep()
       if (sessions.size >= maxSessions) return reply(503, { error: 'The relay is full' })
-      const body = await readBody(req, res)
+      const body = await readBody(req, res, reply, Math.min(maxBody, 16 * 1024))
       if (body === null) return
+      if (sessions.size >= maxSessions) return reply(503, { error: 'The relay is full' })
       let parsed = {}
       try { parsed = JSON.parse(body.toString() || '{}') } catch { /* the default */ }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {}
       let ttl = Number(parsed.ttl) || 3600
       ttl = Math.min(Math.max(ttl, 60), maxTtl)
       let id
@@ -143,7 +201,7 @@ export function createRelay(options = {}) {
         id = url64(randomBytes(16))
       }
       const secret = url64(randomBytes(24))
-      sessions.set(id, { secret: Buffer.from(secret), expires: Date.now() + ttl * 1000, seen: Date.now(), queue: [], waiting: new Map(), poller: null })
+      sessions.set(id, { secret: Buffer.from(secret), expires: Date.now() + ttl * 1000, seen: Date.now(), queue: [], waiting: new Map(), poller: null, inFlight: 0, bufferedBytes: 0 })
       return reply(201, { id, secret, ttl })
     }
 
@@ -172,11 +230,33 @@ export function createRelay(options = {}) {
       return
     }
     if (parts.length === 3 && parts[2] === 'call' && req.method === 'POST') {
-      if (session.queue.length + session.waiting.size >= 64) return reply(429, { error: 'Too many requests are waiting' })
-      const data = await readBody(req, res)
+      if (session.queue.length + session.waiting.size + session.inFlight >= 64) return reply(429, { error: 'Too many requests are waiting' })
+      const cl = Number(req.headers['content-length'])
+      if (Number.isFinite(cl) && cl > maxBody) return reply(413, { error: 'The message is too big' })
+      if (session.bufferedBytes + (Number.isFinite(cl) && cl > 0 ? cl : 0) > maxBufferedBytes) {
+        return reply(429, { error: 'Too many requests are waiting' })
+      }
+      session.inFlight++
+      let data
+      try {
+        data = await readBody(req, res, reply, Math.min(maxBody, Math.max(0, maxBufferedBytes - session.bufferedBytes)))
+      } finally {
+        session.inFlight = Math.max(0, session.inFlight - 1)
+      }
       if (data === null) return
+      if (sessions.get(id) !== session) return reply(404, { error: 'There is no such session, or it has ended' })
+      if (session.queue.length + session.waiting.size >= 64 || session.bufferedBytes + data.length > maxBufferedBytes) {
+        return reply(429, { error: 'Too many requests are waiting' })
+      }
+      if (res.destroyed || res.writableEnded) return
       const call = { id: url64(randomBytes(9)), data, ip: clientIpOf(req), timer: null, answer: (status, body) => reply(status, body) }
-      const drop = () => { clearTimeout(call.timer); session.waiting.delete(call.id); const at = session.queue.indexOf(call); if (at >= 0) session.queue.splice(at, 1) }
+      session.bufferedBytes += data.length
+      const drop = () => {
+        clearTimeout(call.timer)
+        if (session.waiting.delete(call.id)) session.bufferedBytes = Math.max(0, session.bufferedBytes - call.data.length)
+        const at = session.queue.indexOf(call)
+        if (at >= 0) session.queue.splice(at, 1)
+      }
       call.timer = setTimeout(() => { drop(); reply(504, { error: 'The server did not answer' }) }, callTimeout * 1000)
       session.waiting.set(call.id, call)
       res.on('close', drop)
@@ -185,25 +265,35 @@ export function createRelay(options = {}) {
     }
     if (parts.length === 4 && parts[2] === 'answer' && req.method === 'POST') {
       if (!authorized(session, req)) return reply(401, { error: 'Not the secret of this session' })
-      const data = await readBody(req, res)
+      const data = await readBody(req, res, reply)
       if (data === null) return
+      if (sessions.get(id) !== session) return reply(404, { error: 'There is no such session, or it has ended' })
       const call = session.waiting.get(parts[3])
-      if (call) { clearTimeout(call.timer); session.waiting.delete(call.id); call.answer(200, data) }
+      if (call) {
+        clearTimeout(call.timer)
+        session.waiting.delete(call.id)
+        session.bufferedBytes = Math.max(0, session.bufferedBytes - call.data.length)
+        call.answer(200, data)
+      }
       return reply(204, null)
     }
     return reply(404, { error: 'Unknown request' })
   }
 
   const server = createServer((req, res) => { handle(req, res).catch(() => send(res, 500, { error: 'Internal relay error' })) })
+  server.headersTimeout = 15_000
+  server.requestTimeout = Math.max(45_000, (Math.max(pollWait, callTimeout) + 15) * 1000)
   server.on('close', () => { clearInterval(timer); for (const id of [...sessions.keys()]) end(id) })
   server.sessions = sessions
   return server
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const origins = process.env.XM_RELAY_ORIGINS ? process.env.XM_RELAY_ORIGINS.split(',').map((s) => s.trim()) : null
+  const rawOrigins = (process.env.XM_RELAY_ORIGINS ?? '').trim()
+  const origins = !rawOrigins || rawOrigins === '*' ? null : rawOrigins.split(',').map((s) => s.trim()).filter(Boolean)
   const trustProxy = process.env.XM_RELAY_TRUST_PROXY === '1' || process.env.XM_RELAY_TRUST_PROXY === 'true'
-  const server = createRelay({ token: process.env.XM_RELAY_TOKEN ?? '', origins, trustProxy })
+  const trustCloudflare = process.env.XM_RELAY_TRUST_CF === '1' || process.env.XM_RELAY_TRUST_CF === 'true'
+  const server = createRelay({ token: process.env.XM_RELAY_TOKEN ?? '', origins, trustProxy, trustCloudflare })
   const port = Number(process.env.PORT ?? 8787)
   server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`XaliMenu relay on port ${port}`))
 }

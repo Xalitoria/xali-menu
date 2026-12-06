@@ -13,8 +13,8 @@ import kotlin.io.path.writeText
 
 /** A menu read from DeluxeMenus: [name] as it is listed in `config.yml`, and the [warnings] met on the way. */
 class ImportedMenu(val name: String, val source: String, val menu: Menu, val warnings: List<String>) {
-    /** The name as a file name, `<fileName>.conf`. */
-    val fileName: String get() = name.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+    /** The name as a file name, `<fileName>.conf` (never starting with `.`, which menu scanning skips as hidden). */
+    val fileName: String get() = name.replace(Regex("[^A-Za-z0-9_.-]"), "_").trimStart('.').ifEmpty { "menu" }
 }
 
 /** What [DeluxeMenusImporter.read] found: the menus that came across and a message for each one that did not. */
@@ -56,7 +56,12 @@ class DeluxeMenusImporter(private val format: MenuFormat, private val materials:
             val [source, section] = if (file == null) {
                 "config.yml" to entry
             } else {
-                val path = folder.resolve("gui_menus").resolve(file)
+                val guiMenusDir = folder.resolve("gui_menus").toAbsolutePath().normalize()
+                val path = guiMenusDir.resolve(file).normalize()
+                if (!path.startsWith(guiMenusDir)) {
+                    failures += "$name: gui_menus/$file escapes gui_menus folder"
+                    continue
+                }
                 if (!path.isRegularFile()) {
                     failures += "$name: gui_menus/$file not found"
                     continue

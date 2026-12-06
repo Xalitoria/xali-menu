@@ -24,9 +24,11 @@ data class SchemaFile(
     val poly: Map<String, Map<String, String>>,
 )
 
+/** Schema description of one serializable menu model type and its [fields]. */
 @Serializable
 data class TypeDef(val doc: String? = null, val fields: List<FieldDef>)
 
+/** Schema description of one HOCON field on a [TypeDef]. */
 @Serializable
 data class FieldDef(
     /** The key as a menu file writes it, in kebab-case. */

@@ -49,6 +49,7 @@ internal object MenuNames {
 
 /** The folders and files that plugins and extensions asked to have read as menus, until their owner goes. */
 class MenuRegistrations {
+    /** Registered external menu folder or single file owned by a plugin or extension. */
     class Registration(val owner: Any, val requested: String, val path: Path, val isFolder: Boolean)
 
     private val list = CopyOnWriteArrayList<Registration>()

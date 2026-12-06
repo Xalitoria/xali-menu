@@ -16,14 +16,24 @@ import java.util.Base64
  * encrypted relay and direct HTTP endpoints, and respects the target server's validation, IP policy and pending edits.
  */
 internal object EditorPush {
+    /** Destination endpoint parsed from a push link or relay code. */
     sealed interface Target {
+        /** Encrypted relay destination addressed by [relayUrl] and 12-char [code]. */
         data class Relay(val relayUrl: String, val code: String) : Target
+
+        /** Direct HTTP editor endpoint addressed by [serverUrl] and bearer [token]. */
         data class Direct(val serverUrl: String, val token: String) : Target
     }
 
+    /** Outcome of pushing a local menu file to a remote editor session. */
     sealed interface Result {
+        /** Remote server saved the menu (and optionally [reloaded] it). */
         data class Saved(val reloaded: Boolean, val problems: List<String>) : Result
+
+        /** Remote server held the edit as pending id [id] for admin review. */
         data class Held(val id: Int, val reason: String?, val problems: List<String>) : Result
+
+        /** Push failed with [reason]. */
         data class Failed(val reason: String) : Result
     }
 
@@ -80,13 +90,15 @@ internal object EditorPush {
                 .timeout(Duration.ofSeconds(25))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(sealed))
                 .build()
-            val response = Http.send(httpReq, HttpResponse.BodyHandlers.ofByteArray())
+            val response = Http.send(httpReq, HttpResponse.BodyHandlers.ofInputStream())
+            val bodyBytes = response.body().use { EditorRelay.readBounded(it, EditorRelay.MAX_RELAY_BODY) }
+                ?: return Result.Failed("The target relay returned an oversized reply.")
             when (response.statusCode()) {
                 404 -> return Result.Failed("The target link has expired or ended.")
                 504 -> return Result.Failed("The target server did not answer in time.")
                 !in 200..299 -> return Result.Failed("The target relay answered HTTP ${response.statusCode()}.")
             }
-            val plain = RelayCrypto.open(derived.key, derived.sessionId, "a", response.body())
+            val plain = RelayCrypto.open(derived.key, derived.sessionId, "a", bodyBytes)
                 ?: return Result.Failed("Could not decrypt the target server's reply (wrong link code?).")
             val reply = Wire.read<RelayReply>(plain.decodeToString())
                 ?: return Result.Failed("The target server returned an unreadable relay reply.")
@@ -112,8 +124,10 @@ internal object EditorPush {
                 .header("X-Editor-From", EditorRelay.clean(from))
                 .PUT(HttpRequest.BodyPublishers.ofString(body))
                 .build()
-            val response = Http.send(httpReq, HttpResponse.BodyHandlers.ofString())
-            interpretResponse(response.statusCode(), response.body())
+            val response = Http.send(httpReq, HttpResponse.BodyHandlers.ofInputStream())
+            val bodyBytes = response.body().use { EditorRelay.readBounded(it, EditorApi.MAX_BODY) }
+                ?: return Result.Failed("The target server returned an oversized reply.")
+            interpretResponse(response.statusCode(), bodyBytes.decodeToString())
         } catch (e: Exception) {
             Result.Failed(e.message ?: e::class.simpleName.orEmpty())
         }
@@ -139,10 +153,7 @@ internal object EditorPush {
         key to value
     }.toMap()
 
-    private fun validHttpUrl(url: String): Boolean {
-        val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank() && uri.userInfo == null
-    }
+    private fun validHttpUrl(url: String): Boolean = validDirectUrl(url)
 
     /** Direct pushes send a Bearer token, so require HTTPS everywhere except loopback addresses. */
     private fun validDirectUrl(url: String): Boolean {

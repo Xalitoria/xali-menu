@@ -17,6 +17,7 @@ import net.xalitoria.menu.Variable
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import kotlin.time.Duration
@@ -72,13 +73,14 @@ internal class Shard(
     private var failures = 0
     private var outage = false
     private var pollFailing = false
+    @Volatile
     private var writer: Job? = null
-    private var background = emptyList<Job>()
+    private val background = CopyOnWriteArrayList<Job>()
 
     init {
         if (connect == null) {
             ready = true
-            background = listOf(sweeper())
+            background.add(sweeper())
         }
     }
 
@@ -113,14 +115,14 @@ internal class Shard(
     /** Tries to open on a background thread, again and again, never on the thread that calls this. [after] is the wait before the first try. */
     fun openInBackground(after: Duration = Duration.ZERO) {
         if (connect == null) return
-        background += scope.launch(Dispatchers.IO) {
+        background.add(scope.launch(Dispatchers.IO) {
             var wait = 2.seconds
             delay(after)
             while (isActive && !openNow()) {
                 delay(wait)
                 wait = minOf(wait * 2, 30.seconds)
             }
-        }
+        })
     }
 
     fun get(key: Key): Variable? = cache[key]?.variable?.takeUnless { it.isExpired() }
@@ -255,10 +257,14 @@ internal class Shard(
     fun poll() {
         val sql = backend ?: return
         try {
+            var skippedPending = false
             for (row in sql.since(lastRev)) {
-                lastRev = maxOf(lastRev, row.rev)
-                // A change of ours is on its way and will be newer than this.
-                if (pending.containsKey(row.key)) continue
+                // A change of ours is on its way; stop advancing lastRev so any newer remote rev on this key is re-fetched once pending clears.
+                if (pending.containsKey(row.key)) {
+                    skippedPending = true
+                    continue
+                }
+                if (!skippedPending) lastRev = maxOf(lastRev, row.rev)
                 apply(row)
             }
             if (pollFailing) logger.info("The $name variable store answers again.")
@@ -273,12 +279,12 @@ internal class Shard(
 
     /** Drops what has expired from memory, and from the database for good. */
     fun sweep() {
-        cache.entries.removeIf { entry ->
-            entry.value.variable.isExpired().also { expired ->
-                if (expired) {
-                    decOwner(entry.key.owner)
-                    changed.tryEmit(entry.key)
-                }
+        for (entry in cache.entries) {
+            val key = entry.key
+            val value = entry.value
+            if (value.variable.isExpired() && cache.remove(key, value)) {
+                decOwner(key.owner)
+                changed.tryEmit(key)
             }
         }
         val sql = backend ?: return
@@ -326,7 +332,7 @@ internal class Shard(
                 }
             }
         }
-        background += jobs
+        background.addAll(jobs)
     }
 
     private fun sweeper(): Job = scope.launch(Dispatchers.IO) {

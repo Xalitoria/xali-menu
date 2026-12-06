@@ -20,7 +20,7 @@ export class Schema {
 
   /** @returns {{fields: Array, doc?: string}} */
   type(name) {
-    const type = this.data.types[name]
+    const type = Object.hasOwn(this.data.types, name) ? this.data.types[name] : null
     if (!type) throw new Error(`The schema has no type '${name}'`)
     return type
   }
@@ -30,10 +30,13 @@ export class Schema {
   field(typeName, key) { return this.fields(typeName).find((f) => f.key === key) }
 
   /** The names of the types of a base (`Action`...), sorted. */
-  variants(base) { return Object.keys(this.data.poly[base] ?? {}).sort() }
+  variants(base) { return Object.keys((Object.hasOwn(this.data.poly, base) ? this.data.poly[base] : null) ?? {}).sort() }
 
   /** The name in `types` of the variant [name] of [base], or null if there is none (a type another plugin added). */
-  variantType(base, name) { return this.data.poly[base]?.[name] ?? null }
+  variantType(base, name) {
+    const map = Object.hasOwn(this.data.poly, base) ? this.data.poly[base] : null
+    return map && typeof name === 'string' && Object.hasOwn(map, name) ? map[name] : null
+  }
 
   /** The type name to show the fields of [value], an object of the polymorphic [base]. */
   typeOfValue(base, value) { return this.variantType(base, value?.type) }

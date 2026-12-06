@@ -87,7 +87,8 @@ export class RelayServer extends Server {
       const parsed = (() => { try { return JSON.parse(new TextDecoder().decode(body)) } catch { return {} } })()
       throw new Error(parsed.error ?? `The server answered ${answer.status}`)
     }
-    return new Response(body, { status: answer.status, headers: { 'Content-Type': answer.type ?? 'application/json' } })
+    const nullBody = answer.status === 204 || answer.status === 205 || answer.status === 304
+    return new Response(nullBody ? null : body, { status: answer.status, headers: { 'Content-Type': answer.type ?? 'application/json' } })
   }
 
   /** The pack is read in parts of 1 MB as the zip asks for them, cached in IndexedDB by [hash] so unchanged packs transfer zero bytes. */

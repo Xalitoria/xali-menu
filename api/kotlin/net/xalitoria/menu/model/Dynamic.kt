@@ -18,9 +18,12 @@ data class DynamicInt(val text: String) {
     /** The number, when it is written as one; null while it holds placeholders. */
     val fixed: Int? get() = text.trim().toIntOrNull()
 
-    /** The number it works out to once [parse] has filled in the placeholders, or null if that is not a number. */
-    fun resolve(parse: (String) -> String): Int? = fixed ?: parse(text).trim().toDoubleOrNull()?.toInt()
+    /** The number it works out to once [parse] has filled in the placeholders, or null if that is not a finite number. */
+    fun resolve(parse: (String) -> String): Int? = fixed ?: parse(text).trim().toDoubleOrNull()
+        ?.takeIf { it.isFinite() && it >= Int.MIN_VALUE.toDouble() && it <= Int.MAX_VALUE.toDouble() }
+        ?.toInt()
 
+    /** Serializes fixed [DynamicInt] values as integers and placeholder expressions as strings. */
     object Serial : KSerializer<DynamicInt> {
         override val descriptor = PrimitiveSerialDescriptor("net.xalitoria.menu.model.DynamicInt", PrimitiveKind.STRING)
 
@@ -47,6 +50,7 @@ data class DynamicBoolean(val text: String) {
     /** The value it works out to once [parse] has filled in the placeholders, or null if that is not yes or no. */
     fun resolve(parse: (String) -> String): Boolean? = fixed ?: of(parse(text))
 
+    /** Serializes fixed [DynamicBoolean] values as booleans and placeholder expressions as strings. */
     object Serial : KSerializer<DynamicBoolean> {
         override val descriptor = PrimitiveSerialDescriptor("net.xalitoria.menu.model.DynamicBoolean", PrimitiveKind.STRING)
 

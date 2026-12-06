@@ -1000,6 +1000,7 @@ Notes for changes:
 
 ## See also
 
+- [Public API Wiki](wiki/Public-API.md) and [Extensions Wiki](wiki/Extensions.md) — addon and extension examples
 - [XaliFriends](../friends/README.md) and [XaliRedeem](../redeem/README.md) — plugins with menus built on XaliMenu
 - [XaliChat](../chat/README.md) — the text formatting XaliMenu shares
 - [Web editor](editor/README.md), [relay](relay/README.md) and [live tests](live/README.md)

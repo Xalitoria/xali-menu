@@ -19,10 +19,12 @@ import java.util.concurrent.TimeoutException
  * [net.xalitoria.menu.Catalog.elements] is called on the player's region thread, as a menu would, since that is the thread it promises.
  */
 internal class EditorElements(private val plugin: XaliMenu) {
+    /** Outcome of listing live catalog elements for the web editor preview. */
     sealed interface Result {
         /** [elements] are the first [LIMIT] of [total], sorted as asked and numbered. */
         data class Ok(val elements: List<Map<String, String>>, val total: Int) : Result
 
+        /** Listing failed or was rejected for [reason]. */
         data class Refused(val reason: String) : Result
     }
 
@@ -35,13 +37,15 @@ internal class EditorElements(private val plugin: XaliMenu) {
         }
         val player = Bukkit.getPlayerExact(owner) ?: return Result.Refused("$owner is not online, and a catalog lists for a player")
         val future = CompletableFuture<List<Map<String, String>>>()
-        player.scheduler.run(plugin, {
+        val scheduled = player.scheduler.run(plugin, {
             try {
                 future.complete(menu.pages!!.catalog.elements(Context(player, null, emptyMap(), plugin.actions)))
-            } catch (e: Exception) {
-                future.completeExceptionally(e)
+            } catch (t: Throwable) {
+                if (t is VirtualMachineError) throw t
+                future.completeExceptionally(t)
             }
         }, { future.completeExceptionally(IllegalStateException("$owner left the server")) })
+        if (scheduled == null) return Result.Refused("$owner left the server")
         val elements = try {
             future.get(WAIT_SECONDS, TimeUnit.SECONDS)
         } catch (e: TimeoutException) {

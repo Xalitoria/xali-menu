@@ -17,8 +17,11 @@ import org.bukkit.event.enchantment.PrepareItemEnchantEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.entity.ItemMergeEvent
 import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.inventory.BrewEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.CraftItemEvent
+import org.bukkit.event.inventory.FurnaceBurnEvent
+import org.bukkit.event.inventory.FurnaceSmeltEvent
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
@@ -26,6 +29,7 @@ import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryMoveItemEvent
 import org.bukkit.event.inventory.InventoryPickupItemEvent
+import org.bukkit.event.inventory.InventoryType
 import org.bukkit.event.inventory.PrepareAnvilEvent
 import org.bukkit.event.inventory.PrepareGrindstoneEvent
 import org.bukkit.event.inventory.PrepareItemCraftEvent
@@ -36,29 +40,46 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerItemConsumeEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.event.player.PlayerTakeLecternBookEvent
+import org.bukkit.inventory.BeaconInventory
+import org.bukkit.inventory.CartographyInventory
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.LoomInventory
+import org.bukkit.inventory.MerchantInventory
+import org.bukkit.inventory.StonecutterInventory
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+/** Bukkit event listener routing inventory clicks, close/quit cleanup, and world/chat/swap-hand activators into [XaliMenu]. */
 class MenuListener(private val plugin: XaliMenu) : Listener {
     /** Players who already have a next-tick inventory resync scheduled, preventing packet-flood amplification. */
-    private val resyncPending = ConcurrentHashMap.newKeySet<UUID>()
+    private val resyncPending = ConcurrentHashMap<UUID, Boolean>()
 
     /** Schedules at most one next-tick `player.updateInventory()` (and optional display-item sweep) per player. */
     private fun scheduleResync(player: Player, sweep: Boolean = false) {
         val id = player.uniqueId
-        if (!resyncPending.add(id)) return
-        player.scheduler.runDelayed(plugin, {
-            resyncPending.remove(id)
+        var alreadyScheduled = false
+        resyncPending.compute(id) { _, existing ->
+            if (existing != null) {
+                alreadyScheduled = true
+                existing || sweep
+            } else {
+                sweep
+            }
+        }
+        if (alreadyScheduled) return
+        val scheduled = player.scheduler.runDelayed(plugin, {
+            val shouldSweep = resyncPending.remove(id) ?: false
             if (!player.isOnline) return@runDelayed
-            if (sweep || player.gameMode == GameMode.CREATIVE) MenuClicks.sweepDisplayItems(player)
+            if (shouldSweep || player.gameMode == GameMode.CREATIVE) MenuClicks.sweepDisplayItems(player)
             player.updateInventory()
         }, { resyncPending.remove(id) }, 1)
+        if (scheduled == null) resyncPending.remove(id)
     }
 
     /**
@@ -87,6 +108,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     // HIGHEST, so that a plugin that un-cancels a click at a lower priority cannot let a vanilla move happen in a menu.
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onClick(event: InventoryClickEvent) {
+        if (plugin.anvils.isManaged(event.view)) return
         val view = event.inventory.getHolder(false) as? MenuView
         if (view == null) {
             // Even outside a menu, never allow a leaked menu display or anvil-input stack to be moved (including via number key or offhand swap).
@@ -305,14 +327,19 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onCrafterCraft(event: CrafterCraftEvent) {
-        val crafter = event.block.state as? org.bukkit.block.Crafter ?: return
-        if (crafter.inventory.contents.any(MenuClicks::isMenuDisplayItem) || MenuClicks.isMenuDisplayItem(event.result)) {
+        if (MenuClicks.isMenuDisplayItem(event.result)) {
+            event.isCancelled = true
+            return
+        }
+        val crafter = event.block.getState(false) as? org.bukkit.block.Crafter ?: return
+        if (crafter.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
             event.isCancelled = true
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareAnvil(event: PrepareAnvilEvent) {
+        if (plugin.anvils.isManaged(event.view)) return
         if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
             event.result = null
         }
@@ -458,13 +485,59 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         if (MenuClicks.isMenuDisplayItem(event.item)) event.isCancelled = true
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onFurnaceSmelt(event: FurnaceSmeltEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.source)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onFurnaceBurn(event: FurnaceBurnEvent) {
+        if (MenuClicks.isMenuDisplayItem(event.fuel)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBrew(event: BrewEvent) {
+        if (event.contents.contents.any(MenuClicks::isMenuDisplayItem)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onConsume(event: PlayerItemConsumeEvent) {
+        if (!MenuClicks.isMenuDisplayItem(event.item)) return
+        event.isCancelled = true
+        scheduleResync(event.player, sweep = true)
+    }
+
+    /** Blocks taking unmarked outputs from workstations when a leaked display item sits in an input slot, and blocks beacon consumption. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onWorkstationClick(event: InventoryClickEvent) {
+        val top = event.view.topInventory
+        val isResultWorkstation = top is MerchantInventory || top is StonecutterInventory || top is CartographyInventory || top is LoomInventory
+        if (isResultWorkstation && event.slotType == InventoryType.SlotType.RESULT) {
+            if (top.contents.any(MenuClicks::isMenuDisplayItem)) {
+                event.isCancelled = true
+                (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+            }
+            return
+        }
+        if (top is BeaconInventory && (top.contents.any(MenuClicks::isMenuDisplayItem) || MenuClicks.hasMarkedInClick(event))) {
+            event.isCancelled = true
+            (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
     @EventHandler
     fun onClose(event: InventoryCloseEvent) {
         val view = event.inventory.getHolder(false) as? MenuView ?: return
         val player = event.player as? Player ?: return
-        plugin.menus.closed(player, view)
-        // Resync on the next tick to repair any ghost item from a click right before Escape and sweep leaked display stacks.
-        scheduleResync(player, sweep = true)
+        val nonUserClose = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
+            event.reason == InventoryCloseEvent.Reason.DEATH ||
+            event.reason == InventoryCloseEvent.Reason.UNLOADED ||
+            event.reason == InventoryCloseEvent.Reason.CANT_USE
+        plugin.menus.closed(player, view, runCloseActions = !nonUserClose)
+        if (!nonUserClose && player.isOnline && player.isConnected) {
+            // Resync on the next tick to repair any ghost item from a click right before Escape and sweep leaked display stacks.
+            scheduleResync(player, sweep = true)
+        }
     }
 
     @EventHandler

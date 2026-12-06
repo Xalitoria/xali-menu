@@ -34,10 +34,13 @@ internal data class Row(val key: Key, val value: String, val expiry: Long?, val 
 internal sealed interface Write {
     val key: Key
 
+    /** Sets [key] to [value] with optional [expiry], optionally skipping if already present when [replace] is false. */
     class Put(override val key: Key, val value: String, val expiry: Long?, val replace: Boolean) : Write
 
+    /** Deletes [key] from the variable table. */
     class Remove(override val key: Key) : Write
 
+    /** Applies atomic numeric transform [change] to the current value of [key]. */
     class Change(override val key: Key, val change: (BigDecimal) -> BigDecimal) : Write
 }
 

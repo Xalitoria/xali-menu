@@ -9,10 +9,22 @@ plugins {
 
 repositories {
     mavenNexo()
-    maven("https://maven.enginehub.org/repo/")
-    maven("https://repo.codemc.io/repository/maven-releases/")
-    maven("https://repo.dmulloy2.net/repository/public/")
-    maven("https://repo.viaversion.com/")
+    maven("https://maven.enginehub.org/repo/") {
+        content {
+            includeGroupAndSubgroups("com.sk89q")
+            includeGroupAndSubgroups("org.enginehub")
+        }
+    }
+    maven("https://repo.codemc.io/repository/maven-releases/") {
+        content {
+            includeGroupAndSubgroups("com.github.retrooper")
+        }
+    }
+    maven("https://repo.viaversion.com/") {
+        content {
+            includeGroupAndSubgroups("com.viaversion")
+        }
+    }
     maven("https://repo.opencollab.dev/main/") {
         content {
             includeGroupByRegex("org\\.(geysermc|cloudburstmc)\\..*")

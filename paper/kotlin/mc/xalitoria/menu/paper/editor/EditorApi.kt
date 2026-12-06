@@ -43,9 +43,19 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
     val presence = EditorPresence()
     private val packRevision = AtomicLong(1)
 
+    /** Drops cached pack metadata/text/item caches and bumps pack revision (used on `/xmenu reload`). */
+    fun invalidatePackCache() {
+        packs.invalidateCache()
+        mc.xalitoria.menu.paper.runtime.clearTextCache()
+        plugin.items.clearCache()
+        packRevision.incrementAndGet()
+    }
+
     /** Bumps the resource-pack revision and drops cached hashes so active editor tabs automatically refresh their pack. */
     fun notifyPackUpdated(source: String) {
         packs.invalidateCache()
+        mc.xalitoria.menu.paper.runtime.clearTextCache()
+        plugin.items.clearCache()
         val rev = packRevision.incrementAndGet()
         if (presence.activeCount() > 0) {
             plugin.logger.info("$source reloaded its resource pack; notified active web-editor tabs (revision $rev).")
@@ -63,6 +73,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
         val ownerIp: String? = null,
         val ownerUuid: UUID? = null,
         val clientIp: String? = null,
+        val sourceKey: String? = clientIp,
     )
 
     /** A question: [path] is the part after `/v1`, with no query. */
@@ -176,10 +187,11 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 val [decision, matched] = evaluateAccess(who)
                 val [ipVerified, ipNotice] = accessStatus(who, decision)
                 val packFile = packs.pack()
+                val packUrl = packs.packUrl()
                 json(200, Info(
                     plugin = "XaliMenu", version = plugin.pluginMeta.version, owner = who.owner, shared = who.shared, readOnly = who.readOnly,
-                    menus = menus.names(), pack = packFile != null || packs.packUrl() != null, catalogs = catalogs(),
-                    packSize = packFile?.let { Files.size(it) }, packUrl = packs.packUrl(),
+                    menus = menus.names(), pack = packFile != null || packUrl != null, catalogs = catalogs(),
+                    packSize = packFile?.let { runCatching { Files.size(it) }.getOrNull() }, packUrl = packUrl,
                     autoReload = who.autoReload, initialMenu = who.initialMenu, config = serverConfig(), packHash = packs.packHash(),
                     serverVersion = plugin.server.minecraftVersion, packRevision = packRevision.get(),
                     ipVerified = ipVerified, ipNotice = ipNotice, clientName = matched?.name,
@@ -214,8 +226,8 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     peers = peers,
                     packRevision = packRevision.get(),
                     packHash = packs.packHash(),
-                    packSize = packFile?.let { Files.size(it) },
-                    packUrl = packs.packUrl(),
+                    packSize = packFile?.let { runCatching { Files.size(it) }.getOrNull() },
+                    packUrl = packs.packUrl(allowCached = true),
                     ipVerified = ipVerified,
                     ipNotice = ipNotice,
                     clientName = matched?.name,
@@ -226,10 +238,13 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 presence.remove(clientId)
                 Reply(204, JSON)
             }
-            menuRoute(path) != null && method == "GET" -> {
+            menuRoute(path)?.second == false && method == "GET" -> {
                 val name = menuRoute(path)!!.first
-                val menu = menus.read(name) ?: return error(404, "There is no menu '$name'")
-                json(200, MenuReply(menus.resolve(name) ?: name, Wire.tree(menu)))
+                when (val read = menus.readChecked(name)) {
+                    is EditorMenus.ReadResult.Ok -> json(200, MenuReply(menus.resolve(name) ?: name, Wire.tree(read.menu)))
+                    EditorMenus.ReadResult.NotFound -> error(404, "There is no menu '$name'")
+                    is EditorMenus.ReadResult.Failed -> error(422, read.reason)
+                }
             }
             menuRoute(path)?.second == false && method == "PUT" -> {
                 val name = menuRoute(path)!!.first
@@ -257,7 +272,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
             }
             path == listOf("pack") && method == "GET" -> {
                 val file = packs.pack() ?: return error(404, "There is no resource pack")
-                val size = Files.size(file)
+                val size = runCatching { Files.size(file) }.getOrNull() ?: return error(404, "There is no resource pack")
                 // A part of the pack, for a pack too big to send at once: the editor reads the directory of the zip and then only what it draws.
                 val part = call.range?.let { byteRange(it, size) }
                 if (call.range != null && part == null) return Reply(416, JSON, Wire.write(ErrorReply("That part is not in the pack")).toByteArray(), headers = mapOf("Content-Range" to "bytes */$size"))
@@ -274,6 +289,15 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
             }
             path == listOf("elements") && method == "POST" -> {
                 if (who.shared || who.readOnly) return error(403, "Live catalog previews are only available on admin edit links")
+                val [decision, _] = evaluateAccess(who)
+                if (decision != EditorGuard.SaveDecision.Allow) {
+                    val msg = when (decision) {
+                        EditorGuard.SaveDecision.PermissionRevoked -> "${who.owner} no longer has permission to preview live catalogs"
+                        is EditorGuard.SaveDecision.Hold -> "Live catalog previews require a verified admin IP (${decision.reason})"
+                        else -> "Live catalog previews are not allowed for this link"
+                    }
+                    return error(403, msg)
+                }
                 val request = body<ElementsRequest>(call)
                 val catalog = request?.catalog ?: return error(400, "The request has no 'catalog' object")
                 when (val result = elements.list(who.owner, Wire.config(catalog), request.sort, request.descending)) {
@@ -328,6 +352,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     privileged = scan.actions,
                     privilegedTotal = scan.totalFound,
                     privilegedTruncated = scan.truncated,
+                    sourceKey = who.sourceKey,
                 )
                 val privNote = if (scan.totalFound > 0) " [${scan.totalFound} privileged action(s)]" else ""
                 log(senderLabel, "held an edit of menu '$name' (#${edit.id}, $reason)$privNote")

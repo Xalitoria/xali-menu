@@ -13,9 +13,20 @@ import net.kyori.adventure.text.Component
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
 import java.math.BigDecimal
+import java.util.concurrent.ConcurrentHashMap
 
 /** The conditions XaliMenu comes with. Text may hold placeholders: PlaceholderAPI's, and `{name}` for the menu's arguments. */
 object Conditions {
+    private val compiledRegexes = ConcurrentHashMap<String, kotlin.text.Regex>()
+    private const val MAX_REGEX_CACHE = 512
+
+    private fun compileRegex(pattern: String): kotlin.text.Regex {
+        compiledRegexes[pattern]?.let { return it }
+        val compiled = kotlin.text.Regex(pattern)
+        if (compiledRegexes.size >= MAX_REGEX_CACHE) compiledRegexes.clear()
+        compiledRegexes[pattern] = compiled
+        return compiled
+    }
     fun register(registry: TypeRegistry) {
         registry.condition<Permission>()
         registry.condition<Money>()
@@ -29,7 +40,7 @@ object Conditions {
         PlayerConditions.register(registry)
     }
 
-    private fun number(ctx: MenuContext, text: String): BigDecimal? = ctx.parse(text).trim().toBigDecimalOrNull()
+    private fun number(ctx: MenuContext, text: String): BigDecimal? = net.xalitoria.menu.Variable.parseNumber(ctx.parse(text))
 
     private fun plain(component: Component?): String = component?.let(PLAIN::serialize).orEmpty()
 
@@ -65,13 +76,29 @@ object Conditions {
         override fun test(ctx: MenuContext): Boolean {
             val type = ItemFactory.material(ctx.parse(material)) ?: return false
             val wantedName = name?.let { plain(ctx.component(it)) }
-            val wantedLore = lore.map { plain(ctx.component(it)) }
+            val wantedLore = if (lore.isEmpty()) emptyList() else lore.map { plain(ctx.component(it)) }
+            val needsMeta = wantedName != null || wantedLore.isNotEmpty()
             var count = 0
             for (stack in ctx.player.inventory.contents) {
-                if (stack == null || stack.isEmpty || MenuClicks.isMenuDisplayItem(stack) || stack.type != type) continue
-                if (wantedName != null && plain(stack.itemMeta?.displayName()) != wantedName) continue
-                if (wantedLore.isNotEmpty() && stack.itemMeta?.lore().orEmpty().map(::plain) != wantedLore) continue
+                if (stack == null || stack.isEmpty || stack.type != type || MenuClicks.isMenuDisplayItem(stack)) continue
+                if (needsMeta) {
+                    val meta = stack.itemMeta
+                    if (wantedName != null && plain(meta?.displayName()) != wantedName) continue
+                    if (wantedLore.isNotEmpty()) {
+                        val actualLore = meta?.lore()
+                        if (actualLore == null || actualLore.size != wantedLore.size) continue
+                        var matches = true
+                        for (i in wantedLore.indices) {
+                            if (plain(actualLore[i]) != wantedLore[i]) {
+                                matches = false
+                                break
+                            }
+                        }
+                        if (!matches) continue
+                    }
+                }
                 count += stack.amount
+                if (count >= amount) return true
             }
             return count >= amount
         }
@@ -80,6 +107,7 @@ object Conditions {
     /** Compares [left] and [right] as numbers; if either is not one it never holds. */
     @Serializable @SerialName("compare")
     data class Compare(val left: String, val op: Op, val right: String) : Condition {
+        /** Numeric comparison operator evaluated by [Compare]. */
         enum class Op { GT, GTE, EQ, NEQ, LT, LTE }
 
         override fun test(ctx: MenuContext): Boolean {
@@ -100,6 +128,7 @@ object Conditions {
     /** Compares [input] with [value] as [op] says. Both may contain placeholders. */
     @Serializable @SerialName("text")
     data class Text(val input: String, val op: Op, val value: String) : Condition {
+        /** String comparison operator evaluated by [Text]. */
         enum class Op { EQUALS, EQUALS_IGNORE_CASE, CONTAINS }
 
         override fun test(ctx: MenuContext): Boolean {
@@ -117,7 +146,7 @@ object Conditions {
     @Serializable @SerialName("regex")
     data class Regex(val input: String, val pattern: String) : Condition {
         override fun test(ctx: MenuContext): Boolean = try {
-            kotlin.text.Regex(ctx.parse(pattern)).matches(ctx.parse(input))
+            compileRegex(ctx.parse(pattern)).matches(ctx.parse(input))
         } catch (e: IllegalArgumentException) {
             debug("Bad regex '{0}': {1}", pattern, e.message)
             false

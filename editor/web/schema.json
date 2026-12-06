@@ -1,5 +1,5 @@
 {
-  "version": "0.12.0",
+  "version": "0.12.1",
   "root": "Menu",
   "types": {
     "Accept": {
@@ -39,6 +39,7 @@
             "kind": "int"
           },
           "required": false,
+          "min": 0,
           "doc": "The custom model data an item must have."
         },
         {
@@ -150,7 +151,8 @@
               "WHITE"
             ]
           },
-          "required": false
+          "required": false,
+          "default": "PURPLE"
         },
         {
           "key": "style",
@@ -164,7 +166,8 @@
               "NOTCHED_20"
             ]
           },
-          "required": false
+          "required": false,
+          "default": "PROGRESS"
         },
         {
           "key": "progress",
@@ -172,6 +175,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 1.0,
           "min": 0.0,
           "max": 1.0
         },
@@ -312,7 +316,8 @@
               "PLAYER"
             ]
           },
-          "required": false
+          "required": false,
+          "default": "PLAYER"
         },
         {
           "key": "replace",
@@ -546,7 +551,8 @@
           },
           "required": false,
           "default": 256,
-          "min": 1
+          "min": 1,
+          "max": 1024
         },
         {
           "key": "cancel",
@@ -1009,6 +1015,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 1.0,
           "min": 0.0
         },
         {
@@ -1017,6 +1024,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 1.0,
           "min": 0.5,
           "max": 2.0
         },
@@ -2112,6 +2120,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 0.0,
           "doc": "Lowest selectable value."
         },
         {
@@ -2120,6 +2129,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 100.0,
           "doc": "Highest selectable value."
         },
         {
@@ -2128,6 +2138,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 1.0,
           "doc": "Increment between values on the slider."
         },
         {
@@ -3047,7 +3058,8 @@
               "PLAYER"
             ]
           },
-          "required": false
+          "required": false,
+          "default": "PLAYER"
         }
       ]
     },
@@ -3712,6 +3724,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 0.0,
           "min": 0.0
         },
         {
@@ -3818,6 +3831,7 @@
             "kind": "int"
           },
           "required": false,
+          "min": 0,
           "doc": "How many checks must hold, optional ones included. All non-optional checks must hold regardless."
         },
         {
@@ -4567,6 +4581,7 @@
           },
           "required": false,
           "default": [],
+          "min": 0,
           "doc": "The slots the elements go into."
         },
         {
@@ -4678,6 +4693,7 @@
             "kind": "number"
           },
           "required": false,
+          "default": 1.0,
           "min": 0.0
         },
         {

@@ -41,10 +41,29 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     /** The ids of every menu: the ones in `menus/` (and its folders) and the ones plugins keep. */
     fun names(): List<String> = sources().map { it.id }.sorted()
 
-    /** The menu [name] as it is in its file, or null if there is no such menu. */
-    fun read(name: String): ConfigObject? {
-        val file = find(name)?.file?.takeIf { it.exists() } ?: return null
-        return ConfigFactory.parseFile(file.toFile(), MenuFormat.SAFE_PARSE).resolve(MenuFormat.SAFE_RESOLVE).root()
+    private val saveLock = Any()
+
+    /** Outcome of reading a menu file for the editor. */
+    sealed interface ReadResult {
+        data class Ok(val menu: ConfigObject) : ReadResult
+        data object NotFound : ReadResult
+        data class Failed(val reason: String) : ReadResult
+    }
+
+    /** The menu [name] as it is in its file, or null if there is no such menu or it cannot be parsed. */
+    fun read(name: String): ConfigObject? = when (val res = readChecked(name)) {
+        is ReadResult.Ok -> res.menu
+        else -> null
+    }
+
+    /** Reads [name] and distinguishes missing files from HOCON parse errors. */
+    fun readChecked(name: String): ReadResult {
+        val file = find(name)?.file?.takeIf { it.exists() } ?: return ReadResult.NotFound
+        return try {
+            ReadResult.Ok(ConfigFactory.parseFile(file.toFile(), MenuFormat.SAFE_PARSE).resolve(MenuFormat.SAFE_RESOLVE).root())
+        } catch (e: Exception) {
+            ReadResult.Failed("Menu '$name' could not be parsed: ${e.message ?: e::class.simpleName}")
+        }
     }
 
     /** What reading and saving the menu came to. */
@@ -72,11 +91,11 @@ internal class EditorMenus(private val plugin: XaliMenu) {
      * menus folder or one a plugin registered. The comment at the head of the file stays; other comments are only in the `.bak`.
      * By default ([reload] = false) the file is written without changing the live loaded menus until `/xmenu reload` is run.
      */
-    fun save(name: String, menu: ConfigObject, reload: Boolean = false): Result {
+    fun save(name: String, menu: ConfigObject, reload: Boolean = false): Result = synchronized(saveLock) {
         val checked = check(name, menu)
-        if (checked is Result.Refused) return checked
+        if (checked is Result.Refused) return@synchronized checked
         val existing = findExact(name)
-        val target = existing?.file ?: file(name) ?: return Result.Refused(notAName(name))
+        val target = existing?.file ?: file(name) ?: return@synchronized Result.Refused(notAName(name))
         val key = existing?.id ?: name
         Files.createDirectories(target.parent)
         val heading = if (target.exists()) heading(Files.readString(target)) else ""
@@ -89,8 +108,8 @@ internal class EditorMenus(private val plugin: XaliMenu) {
         } finally {
             Files.deleteIfExists(temporary)
         }
-        if (!reload) return Result.Ok((checked as Result.Ok).problems, reloaded = false)
-        return when (val loaded = plugin.menus.reload(key)) {
+        if (!reload) return@synchronized Result.Ok((checked as Result.Ok).problems, reloaded = false)
+        when (val loaded = plugin.menus.reload(key)) {
             is MenuManager.Reread.Done -> Result.Ok(loaded.problems, reloaded = true)
             is MenuManager.Reread.Failed -> Result.Refused(loaded.reason)
             MenuManager.Reread.NoFile -> Result.Refused("The file was written but could not be found again")

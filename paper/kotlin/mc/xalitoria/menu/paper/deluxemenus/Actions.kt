@@ -1,9 +1,10 @@
 package mc.xalitoria.menu.paper.deluxemenus
 
 import mc.xalitoria.menu.paper.action.Actions
+import mc.xalitoria.menu.paper.action.Effects
 import net.xalitoria.menu.Action
 
-private val TAG = Regex("""^\s*\[([A-Za-z]+)]\s*(.*)$""")
+private val TAG = Regex("""^\s*\[([A-Za-z]+)]\s*(.*)$""", RegexOption.DOT_MATCHES_ALL)
 private val DELAY = Regex("""<delay=(\d+)>""", RegexOption.IGNORE_CASE)
 private val CHANCE = Regex("""<chance=(\d+(?:\.\d+)?)%?>""", RegexOption.IGNORE_CASE)
 
@@ -21,8 +22,12 @@ internal fun parseAction(line: String, warn: (String) -> Unit): Action? {
     val tag = match.groupValues[1].lowercase()
     var argument = match.groupValues[2]
 
-    val delay = DELAY.find(argument)?.groupValues?.get(1)?.toLong()
-    val chance = CHANCE.find(argument)?.groupValues?.get(1)?.toDouble()
+    val delayMatch = DELAY.find(argument)
+    val delay = delayMatch?.groupValues?.get(1)?.toLongOrNull()
+    if (delayMatch != null && delay == null) warn("delay '${delayMatch.value}' is out of range, so it is ignored")
+    val chanceMatch = CHANCE.find(argument)
+    val chance = chanceMatch?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+    if (chanceMatch != null && chance == null) warn("chance '${chanceMatch.value}' is out of range, so it is ignored")
     argument = argument.replace(DELAY, "").replace(CHANCE, "").trim()
 
     val action = when (tag) {
@@ -42,8 +47,8 @@ internal fun parseAction(line: String, warn: (String) -> Unit): Action? {
         "connect" -> Actions.Connect(argument)
         "givemoney" -> Actions.Money(argument)
         "takemoney" -> Actions.Money(argument, take = true)
-        "giveexp" -> Actions.Experience(argument)
-        "takeexp" -> Actions.Experience(argument, take = true)
+        "giveexp" -> experience(argument, take = false)
+        "takeexp" -> experience(argument, take = true)
         "givepermission" -> Actions.Permission(argument)
         "takepermission" -> Actions.Permission(argument, take = true)
         "sound" -> sound(argument, PLAYER)
@@ -62,6 +67,15 @@ internal fun parseAction(line: String, warn: (String) -> Unit): Action? {
     return action
         .let { if (chance != null) Actions.Chance(chance, it) else it }
         .let { if (delay != null) Actions.Delay(delay, it) else it }
+}
+
+private fun experience(argument: String, take: Boolean): Action {
+    val trimmed = argument.trim()
+    return if (trimmed.length > 1 && (trimmed.endsWith('L') || trimmed.endsWith('l'))) {
+        Effects.Levels(trimmed.dropLast(1).trim(), take = take)
+    } else {
+        Actions.Experience(trimmed, take = take)
+    }
 }
 
 private fun sound(argument: String, scope: Actions.Sound.Scope): Actions.Sound? {

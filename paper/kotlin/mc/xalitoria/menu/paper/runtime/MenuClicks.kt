@@ -1,17 +1,15 @@
 package mc.xalitoria.menu.paper.runtime
 
+import io.papermc.paper.datacomponent.DataComponentTypes
 import net.xalitoria.menu.Variable
 import net.xalitoria.menu.model.Clicks
 import net.xalitoria.menu.model.Handler
 import org.bukkit.NamespacedKey
-import org.bukkit.block.Container
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.BlockStateMeta
-import org.bukkit.inventory.meta.BundleMeta
 import org.bukkit.persistence.PersistentDataType
 import java.math.BigDecimal
 
@@ -140,8 +138,8 @@ object MenuClicks {
 
     /** Whether [stack] carries the anvil-input prompt marker directly. */
     fun isAnvilInputItem(stack: ItemStack?): Boolean =
-        stack != null && !stack.isEmpty && stack.hasItemMeta() &&
-            stack.itemMeta.persistentDataContainer.has(ANVIL_ITEM_MARK, PersistentDataType.BYTE)
+        stack != null && !stack.isEmpty &&
+            stack.persistentDataContainer.has(ANVIL_ITEM_MARK, PersistentDataType.BYTE)
 
     /**
      * Whether [stack] carries a XaliMenu display or anvil-input marker, or is a container (bundle or shulker/chest
@@ -150,16 +148,21 @@ object MenuClicks {
     fun isMenuDisplayItem(stack: ItemStack?): Boolean = containsMarkedItem(stack, depth = 0)
 
     private fun containsMarkedItem(stack: ItemStack?, depth: Int): Boolean {
-        if (stack == null || stack.isEmpty || depth > 4 || !stack.hasItemMeta()) return false
-        val meta = stack.itemMeta ?: return false
-        val pdc = meta.persistentDataContainer
+        if (stack == null || stack.isEmpty || depth > 4) return false
+        val pdc = stack.persistentDataContainer
         if (pdc.has(MENU_ITEM_MARK, PersistentDataType.BYTE) || pdc.has(ANVIL_ITEM_MARK, PersistentDataType.BYTE)) return true
-        if (meta is BundleMeta && meta.hasItems()) {
-            if (meta.items.any { containsMarkedItem(it, depth + 1) }) return true
+        if (!stack.hasItemMeta()) return false
+        val bundle = stack.getData(DataComponentTypes.BUNDLE_CONTENTS)
+        if (bundle != null) {
+            for (nested in bundle.contents()) {
+                if (containsMarkedItem(nested, depth + 1)) return true
+            }
         }
-        if (meta is BlockStateMeta && meta.hasBlockState()) {
-            val state = runCatching { meta.blockState }.getOrNull()
-            if (state is Container && state.inventory.contents.any { containsMarkedItem(it, depth + 1) }) return true
+        val container = stack.getData(DataComponentTypes.CONTAINER)
+        if (container != null) {
+            for (nested in container.contents()) {
+                if (containsMarkedItem(nested, depth + 1)) return true
+            }
         }
         return false
     }

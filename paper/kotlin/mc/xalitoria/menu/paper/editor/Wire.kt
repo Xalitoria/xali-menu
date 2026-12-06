@@ -158,7 +158,7 @@ internal object Wire {
 @Serializable internal data class RelayCreateRequest(val ttl: Int, val id: String? = null)
 
 /** What the relay says when a session is made. [ws] is true when the relay accepts Hibernatable WebSockets at `/s/<id>/ws`. */
-@Serializable internal data class RelaySession(val id: String, val secret: String, val ws: Boolean = false)
+@Serializable internal data class RelaySession(val id: String, val secret: String, val ws: Boolean = false, val ttl: Long? = null)
 
 /** One question the relay holds for the plugin: [data] is sealed, and base64url of a [RelayRequest] once opened. [fetch] asks the plugin to pull a large body over HTTP; [ip] is the browser's IP as seen by the relay. */
 @Serializable internal data class RelayCall(val id: String? = null, val data: String? = null, val fetch: Boolean = false, val ip: String? = null)

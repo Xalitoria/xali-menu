@@ -48,9 +48,11 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         val initialMenu: String? = null,
         val ownerIp: String? = null,
         val ownerUuid: UUID? = null,
+        val relayUrl: String = "",
     ) {
         @Volatile var running = true
         @Volatile var ws: WebSocket? = null
+        @Volatile var workerThread: Thread? = null
         val wsSendLock = Any()
         val stopSignal = CountDownLatch(1)
         val readySignal = CountDownLatch(1)
@@ -60,16 +62,20 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         val seen: MutableMap<String, Long> = java.util.Collections.synchronizedMap(LinkedHashMap())
     }
 
+    /** Outcome of opening a relay share session. */
     sealed interface Started {
+        /** Relay connected; [link] opens the hosted web editor for [share]. */
         data class Ok(val link: String, val share: Share) : Started
+
+        /** Relay failed to connect with [reason]. */
         data class Failed(val reason: String) : Started
     }
 
     private val shares = ConcurrentHashMap<String, Share>()
-    /** Dedicated session-loop threads (one per active session, capped by [MAX_SHARES]) so long-lived sockets/polls never starve call handling. */
+    /** Dedicated session-loop threads (capped above [MAX_SHARES] so draining poll threads never block new sessions). */
     private val sessionWorkers = ThreadPoolExecutor(
         MAX_SHARES,
-        MAX_SHARES,
+        MAX_SHARES * 2,
         60L,
         TimeUnit.SECONDS,
         SynchronousQueue(),
@@ -119,26 +125,30 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                     .header("Content-Type", "application/json")
                     .also { if (settings.relay.token.isNotBlank()) it.header("Authorization", "Bearer ${settings.relay.token}") }
                     .POST(HttpRequest.BodyPublishers.ofString(payload)).build()
-                val response = Http.send(request, HttpResponse.BodyHandlers.ofString())
+                val response = Http.send(request, HttpResponse.BodyHandlers.ofInputStream())
+                val responseBody = response.body().use { readBounded(it, MAX_CREATE_BODY)?.decodeToString() }
+                    ?: return Started.Failed("the relay returned an oversized session reply")
                 if (response.statusCode() == 409 && attempt == 1) continue
-                if (response.statusCode() != 201) return Started.Failed("the relay answered ${response.statusCode()}: ${response.body().take(120)}")
-                Wire.read<RelaySession>(response.body()) ?: return Started.Failed("the relay did not answer with a session")
+                if (response.statusCode() != 201) return Started.Failed("the relay answered ${response.statusCode()}: ${responseBody.take(120)}")
+                Wire.read<RelaySession>(responseBody) ?: return Started.Failed("the relay did not answer with a session")
             } catch (e: Exception) {
                 lastError = e.message ?: e::class.simpleName.orEmpty()
                 return Started.Failed(lastError)
             }
+            val effectiveSeconds = created.ttl?.takeIf { it > 0L }?.coerceAtMost(minutes * 60L) ?: (minutes * 60L)
             val share = Share(
                 owner = owner,
                 id = created.id,
                 secret = created.secret,
                 key = derived.key,
-                expires = now() + minutes * 60_000L,
+                expires = now() + effectiveSeconds * 1_000L,
                 readOnly = readOnly,
                 shared = shared,
                 autoReload = autoReload,
                 initialMenu = menu,
                 ownerIp = EditorGuard.normalizeIp(ownerIp),
                 ownerUuid = ownerUuid,
+                relayUrl = relay,
             )
             shares[share.id] = share
             try {
@@ -171,9 +181,21 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         return ending.size
     }
 
-    /** Stops all active sessions and shuts down the relay worker pools. */
+    /** Stops all active sessions and shuts down the relay worker pools without blocking server shutdown for long. */
     fun close() {
-        stop()
+        val active = shares.values.toList()
+        val tasks = active.map { share ->
+            CompletableFuture.runAsync({ end(share, tell = true) }, callWorkers)
+        }
+        runCatching { CompletableFuture.allOf(*tasks.toTypedArray()).get(3, TimeUnit.SECONDS) }
+        for (share in active) {
+            share.running = false
+            share.stopSignal.countDown()
+            share.readySignal.countDown()
+            shares.remove(share.id)
+            share.ws?.let { socket -> share.ws = null; runCatching { socket.abort() } }
+            share.workerThread?.interrupt()
+        }
         sessionWorkers.shutdownNow()
         callWorkers.shutdownNow()
     }
@@ -187,8 +209,10 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             share.ws = null
             runCatching { synchronized(share.wsSendLock) { socket.sendClose(WebSocket.NORMAL_CLOSURE, "ended").get(2, TimeUnit.SECONDS) } }
         }
+        share.workerThread?.takeIf { it !== Thread.currentThread() }?.interrupt()
         if (!tell) return
-        val relay = plugin.config.data.editor.relay.url.trim().trimEnd('/')
+        val relay = share.relayUrl.ifBlank { plugin.config.data.editor.relay.url.trim().trimEnd('/') }
+        if (relay.isBlank()) return
         runCatching {
             Http.send(HttpRequest.newBuilder(URI("$relay/s/${share.id}")).timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer ${share.secret}").DELETE().build(), HttpResponse.BodyHandlers.discarding())
         }
@@ -197,8 +221,10 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
     // ---- Hibernatable WebSocket loop (Cloudflare Workers)
 
     private fun runWebSocket(relay: String, share: Share) {
+        share.workerThread = Thread.currentThread()
         val endpoint = wsUri(relay, share.id)
-        var failures = 0
+        val failures = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
         while (share.running && now() < share.expires) {
             val closed = CountDownLatch(1)
             val listener = object : WebSocket.Listener {
@@ -206,7 +232,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                 private var oversized = false
 
                 override fun onOpen(webSocket: WebSocket) {
-                    failures = 0
+                    failures.set(0)
                     share.readySignal.countDown()
                     webSocket.request(1)
                 }
@@ -249,12 +275,18 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                 }
             }
 
+            val pendingSocket = Http.newWebSocket()
+                .header("Authorization", "Bearer ${share.secret}")
+                .buildAsync(endpoint, listener)
             val socket = try {
-                Http.newWebSocket()
-                    .header("Authorization", "Bearer ${share.secret}")
-                    .buildAsync(endpoint, listener)
-                    .get(15, TimeUnit.SECONDS)
+                pendingSocket.get(15, TimeUnit.SECONDS)
             } catch (e: Exception) {
+                // Abort any WebSocket that finishes connecting after a timeout or interruption so it never becomes a zombie listener.
+                pendingSocket.whenComplete { late, _ -> if (late != null) runCatching { late.abort() } }
+                if (e is InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
                 val handshake = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
                 val status = handshake?.response?.statusCode()
                 val detail = handshake?.let { "HTTP $status" } ?: generateSequence<Throwable>(e) { it.cause }.last().let { it.message ?: it::class.simpleName.orEmpty() }
@@ -268,17 +300,18 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                     poll(relay, share)
                     return
                 }
-                if (++failures == 1) {
+                val attemptCount = failures.incrementAndGet()
+                if (attemptCount == 1) {
                     plugin.logger.warning("Relay WebSocket connect failed for ${share.owner} ($detail); retrying...")
                 }
-                if (failures >= 10) {
+                if (attemptCount >= 10) {
                     share.startError = "WebSocket could not connect ($detail)"
                     share.readySignal.countDown()
                     plugin.logger.warning("The relay session of ${share.owner} ended: WebSocket could not connect ($detail)")
                     break
                 }
-                val delayMs = minOf(10_000L, 1_000L shl (failures - 1).coerceAtMost(3))
-                if (share.stopSignal.await(delayMs, TimeUnit.MILLISECONDS)) break
+                val delayMs = minOf(10_000L, 1_000L shl (attemptCount - 1).coerceAtMost(3))
+                if (runCatching { share.stopSignal.await(delayMs, TimeUnit.MILLISECONDS) }.getOrDefault(true)) break
                 continue
             }
 
@@ -286,7 +319,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             share.readySignal.countDown()
             // Keep the socket alive across NATs; Cloudflare answers "ping" with "pong" without waking the Durable Object.
             while (share.running && now() < share.expires) {
-                if (closed.await(WS_PING_SECONDS, TimeUnit.SECONDS)) break
+                if (runCatching { closed.await(WS_PING_SECONDS, TimeUnit.SECONDS) }.getOrDefault(true)) break
                 if (!share.running || now() >= share.expires) break
                 val pingOk = runCatching {
                     synchronized(share.wsSendLock) { socket.sendText("ping", true).get(10, TimeUnit.SECONDS) }
@@ -296,13 +329,17 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             if (share.ws === socket) share.ws = null
             runCatching { socket.abort() }
             if (share.running && now() < share.expires) {
-                if (++failures >= 10) break
-                if (share.stopSignal.await(minOf(10_000L, 1_000L * failures), TimeUnit.MILLISECONDS)) break
+                val attemptCount = failures.incrementAndGet()
+                if (attemptCount >= 10) break
+                if (runCatching { share.stopSignal.await(minOf(10_000L, 1_000L * attemptCount), TimeUnit.MILLISECONDS) }.getOrDefault(true)) break
             }
         }
-        share.readySignal.countDown()
-        if (shares[share.id] === share) end(share, tell = share.running)
-        share.running = false
+        } finally {
+            share.workerThread = null
+            share.readySignal.countDown()
+            if (shares[share.id] === share) end(share, tell = share.running)
+            share.running = false
+        }
     }
 
     private fun dispatchWsCall(relay: String, share: Share, callId: String, call: RelayCall, ws: WebSocket) {
@@ -329,7 +366,9 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
     // ---- HTTP long-polling loop (self-hosted relay.js fallback)
 
     private fun poll(relay: String, share: Share) {
+        share.workerThread = Thread.currentThread()
         var failures = 0
+        try {
         while (share.running && now() < share.expires) {
             try {
                 val request = HttpRequest.newBuilder(URI("$relay/s/${share.id}/poll?wait=25")).timeout(Duration.ofSeconds(40))
@@ -362,12 +401,16 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             } catch (e: InterruptedException) {
                 break
             } catch (e: Exception) {
+                if (!share.running) break
                 if (++failures >= 20) { plugin.logger.warning("The relay share of ${share.owner} ended: the relay could not be reached (${e.message})"); break }
                 runCatching { Thread.sleep(3000) }
             }
         }
-        if (shares[share.id] === share) end(share, tell = false)
-        share.running = false
+        } finally {
+            share.workerThread = null
+            if (shares[share.id] === share) end(share, tell = false)
+            share.running = false
+        }
     }
 
     /** Runs the request in [data] and returns the encrypted answer over [ws] (when small enough) or via HTTP POST. */
@@ -435,6 +478,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                     ownerIp = share.ownerIp,
                     ownerUuid = share.ownerUuid,
                     clientIp = EditorGuard.normalizeIp(clientIp),
+                    sourceKey = EditorGuard.normalizeIp(clientIp) ?: "relay:${share.id}",
                 ),
             )
         } catch (e: Exception) {
@@ -453,6 +497,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
         private const val FRESH = 2 * 60_000L
         private const val MAX_SEEN = 4096
         private const val MAX_SHARES = 20
+        private const val MAX_CREATE_BODY = 64 * 1024
         private const val MAX_WS_FRAME = 1024 * 1024
         internal const val MAX_RELAY_BODY = EditorApi.MAX_BODY + 256 * 1024
         internal const val MAX_POLL_BODY = 4 * 1024 * 1024
@@ -502,8 +547,8 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
             return URI("$wsBase/s/$sessionId/ws")
         }
 
-        /** The name a person gave, as plain text: no control characters, at most 32 long. */
-        fun clean(name: String?): String = name.orEmpty().filter { !it.isISOControl() && it != '§' && it != '&' }.trim().take(32).ifEmpty { "guest" }
+        /** The name a person gave, as plain text: no control characters or formatting/MiniMessage chars, at most 32 long. */
+        fun clean(name: String?): String = name.orEmpty().filter { !it.isISOControl() && it != '§' && it != '&' && it != '<' && it != '>' }.trim().take(32).ifEmpty { "guest" }
 
         /** The default relay URL paired with [site] (`https://menu.xali.to/relay`). */
         fun defaultRelay(site: String): String = "${site.trimEnd('/')}/relay"

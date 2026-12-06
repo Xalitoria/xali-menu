@@ -45,6 +45,7 @@ class Economy(private val plugin: Plugin) {
     /** Whether the whole of [amount] was taken. */
     fun withdraw(player: Player, amount: BigDecimal, currency: String?): Boolean {
         if (amount.signum() <= 0 || !amount.toDouble().let { it.isFinite() && it > 0.0 }) return false
+        if (!has(player, amount, currency)) return false
         economy?.let { eco ->
             return if (currency == null) eco.withdraw(plugin.name, player.uniqueId, amount).transactionSuccess()
             else eco.withdraw(plugin.name, player.uniqueId, player.world.name, currency, amount).transactionSuccess()

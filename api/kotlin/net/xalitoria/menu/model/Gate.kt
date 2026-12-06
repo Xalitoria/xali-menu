@@ -27,6 +27,7 @@ data class Gate(
     /** The checks, tried in order. */
     val require: List<Check> = [],
     /** How many checks must hold, optional ones included. All non-optional checks must hold regardless. */
+    @Within(min = 0)
     val minimum: Int? = null,
     val stopAtSuccess: Boolean = false,
     /** Run when the gate holds. */

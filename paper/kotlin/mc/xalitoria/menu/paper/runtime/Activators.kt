@@ -79,6 +79,7 @@ fun Activator.Chat.matches(message: String): Boolean = when (match) {
     }
 }
 
+/** Whether swapping hands while [sneaking] satisfies this activator's sneak requirement. */
 fun Activator.SwapHands.matches(sneaking: Boolean): Boolean = this.sneaking.accepts(sneaking)
 
 /**
@@ -115,8 +116,10 @@ fun Activator.Npc.matches(name: String, id: String, left: Boolean?, sneaking: Bo
 /** Whether a region called [id] is one the activator is for; ids are lower case in WorldGuard, and people write them as they like. */
 private fun matchesRegion(regions: List<String>, id: String) = regions.isEmpty() || regions.any { it.equals(id, ignoreCase = true) }
 
+/** Whether entering WorldGuard region [id] matches this activator. */
 fun Activator.RegionEnter.matches(id: String) = matchesRegion(regions, id)
 
+/** Whether leaving WorldGuard region [id] matches this activator. */
 fun Activator.RegionLeave.matches(id: String) = matchesRegion(regions, id)
 
 /** The regions a player entered and left, each in order of id. */

@@ -4,6 +4,7 @@ import org.bukkit.entity.Player
 
 /** An icon attached to a Bedrock `SimpleForm` button: a Bedrock texture path or an HTTP(S) URL. */
 data class FormIcon(val type: Type, val value: String) {
+    /** Whether [value] is a Bedrock resource-pack texture path or a remote HTTP(S) URL. */
     enum class Type { PATH, URL }
 }
 
@@ -27,11 +28,22 @@ data class ModalFormSpec(
 
 /** One component of a [CustomFormSpec]. */
 sealed interface CustomFieldSpec {
+    /** Static read-only text label. */
     data class Label(val text: String) : CustomFieldSpec
+
+    /** Single-line text input box. */
     data class Input(val text: String, val placeholder: String, val default: String) : CustomFieldSpec
+
+    /** Boolean switch control. */
     data class Toggle(val text: String, val default: Boolean) : CustomFieldSpec
+
+    /** Selection dropdown over [options]. */
     data class Dropdown(val text: String, val options: List<String>, val default: Int) : CustomFieldSpec
+
+    /** Continuous numeric slider from [min] to [max] in increments of [step]. */
     data class Slider(val text: String, val min: Float, val max: Float, val step: Float, val default: Float) : CustomFieldSpec
+
+    /** Discrete slider selecting among named [steps]. */
     data class StepSlider(val text: String, val steps: List<String>, val default: Int) : CustomFieldSpec
 }
 

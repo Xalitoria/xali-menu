@@ -139,7 +139,7 @@ test('relay accepts /relay prefix, health endpoint, and caller-chosen derived se
 })
 
 test('relay attaches client IP to polled calls and enforces strict Bearer prefix', async () => {
-  const { base, stop } = await start({ trustProxy: true })
+  const { base, stop } = await start({ trustProxy: true, trustCloudflare: true })
   try {
     const { id, secret } = await open(base)
     assert.equal((await fetch(`${base}/s/${id}/poll`, { headers: { Authorization: secret } })).status, 401, 'bare token without Bearer prefix must be rejected')
