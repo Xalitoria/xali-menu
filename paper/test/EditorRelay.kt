@@ -137,6 +137,7 @@ class EditorRelayTest {
 
     @Test
     fun unauthenticatedRelayIpMetadataRequiresExplicitTrustAndSafeTransport() {
+        assertTrue(mc.xalitoria.menu.paper.config.MainConfig.Editor.Relay().trustIp)
         assertNull(EditorRelay.trustedRelayIp("https://menu.xali.to/relay", trustIp = false, rawIp = "203.0.113.5"))
         assertNull(EditorRelay.trustedRelayIp("http://relay.example.com", trustIp = true, rawIp = "203.0.113.5"))
         assertEquals("203.0.113.5", EditorRelay.trustedRelayIp("https://menu.xali.to/relay", trustIp = true, rawIp = "203.0.113.5"))

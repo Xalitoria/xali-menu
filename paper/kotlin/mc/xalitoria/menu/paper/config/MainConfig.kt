@@ -147,10 +147,10 @@ data class MainConfig(
             val token: String = "",
             @YamlComment(
                 "Trust the browser IP reported in relay metadata for `verify-ip` checks (requires an https:// or loopback relay).",
-                "Off by default because relay IP metadata sits outside the end-to-end encrypted payload.",
+                "Enabled by default for the official HTTPS relay; set to false if using an untrusted third-party relay.",
             )
             @SerialName("trust-ip")
-            val trustIp: Boolean = false,
+            val trustIp: Boolean = true,
         )
     }
 

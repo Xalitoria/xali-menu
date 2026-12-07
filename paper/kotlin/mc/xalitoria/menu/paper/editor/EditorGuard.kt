@@ -114,6 +114,26 @@ internal object EditorGuard {
         return normalizeIp(remoteIp)
     }
 
+    /** Explains why [clientIp] did not match [referenceIps] (e.g. IPv6 browser vs IPv4 in-game, or loopback in-game). */
+    internal fun mismatchReason(clientIp: String, referenceIps: Collection<String>): String {
+        val client = parseIp(clientIp) ?: return "IP mismatch ($clientIp)"
+        val refs = referenceIps.mapNotNull(::parseIp)
+        if (refs.isEmpty()) return "IP mismatch ($clientIp)"
+        if (!client.isLoopbackAddress && refs.all { it.isLoopbackAddress }) {
+            return "IP mismatch ($clientIp — in-game IP is local/loopback)"
+        }
+        val clientIsV6 = client.address.size == 16
+        val refsAllV4 = refs.all { it.address.size == 4 }
+        val refsAllV6 = refs.all { it.address.size == 16 }
+        if (clientIsV6 && refsAllV4) {
+            return "IP mismatch ($clientIp — browser used IPv6 while in-game is IPv4)"
+        }
+        if (!clientIsV6 && refsAllV6) {
+            return "IP mismatch ($clientIp — browser used IPv4 while in-game is IPv6)"
+        }
+        return "IP mismatch ($clientIp)"
+    }
+
     /**
      * Decides whether a save request may write directly to disk, must be held in [PendingEdits], or must be refused.
      *
@@ -135,26 +155,32 @@ internal object EditorGuard {
         onlineAdminIps: Collection<String>,
         onlineNonAdminIps: Collection<String> = emptyList(),
         ipSharedWithOtherPlayer: Boolean = false,
+        relayTrustIpDisabled: Boolean = false,
     ): SaveDecision {
         if (readOnly) return SaveDecision.ReadOnly
         if (shared) return SaveDecision.Hold("shared link", "shared")
         if (!ownerStillAllowed) return SaveDecision.PermissionRevoked
         val sharedWithNonAdmin = clientIp != null && onlineNonAdminIps.any { ipsMatch(it, clientIp) }
+        val unavailableReason = if (relayTrustIpDisabled) {
+            "relay IP check disabled (set editor.relay.trust-ip: true in config.yml)"
+        } else {
+            "client IP unavailable"
+        }
         return when (policy) {
             VerifyIp.OFF -> SaveDecision.Allow
             VerifyIp.OWNER -> when {
                 ownerIp == null -> SaveDecision.Hold("console session (no player IP)", "ip-mismatch")
-                clientIp == null -> SaveDecision.Hold("client IP unavailable", "ip-mismatch")
+                clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
                 sharedWithNonAdmin || ipSharedWithOtherPlayer -> SaveDecision.Hold("shared IP ($clientIp)", "shared-ip")
                 ipsMatch(ownerIp, clientIp) -> SaveDecision.Allow
-                else -> SaveDecision.Hold("IP mismatch ($clientIp)", "ip-mismatch")
+                else -> SaveDecision.Hold(mismatchReason(clientIp, listOf(ownerIp)), "ip-mismatch")
             }
             VerifyIp.ADMIN -> when {
-                clientIp == null -> SaveDecision.Hold("client IP unavailable", "ip-mismatch")
+                clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
                 sharedWithNonAdmin -> SaveDecision.Hold("shared IP ($clientIp)", "shared-ip")
                 ownerIp != null && ipsMatch(ownerIp, clientIp) -> SaveDecision.Allow
                 onlineAdminIps.any { ipsMatch(it, clientIp) } -> SaveDecision.Allow
-                else -> SaveDecision.Hold("IP mismatch ($clientIp)", "ip-mismatch")
+                else -> SaveDecision.Hold(mismatchReason(clientIp, listOfNotNull(ownerIp) + onlineAdminIps), "ip-mismatch")
             }
         }
     }

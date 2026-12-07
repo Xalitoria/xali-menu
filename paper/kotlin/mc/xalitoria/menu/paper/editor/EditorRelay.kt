@@ -479,6 +479,7 @@ internal class EditorRelay(private val plugin: XaliMenu, private val api: Editor
                     ownerUuid = share.ownerUuid,
                     clientIp = EditorGuard.normalizeIp(clientIp),
                     sourceKey = EditorGuard.normalizeIp(clientIp) ?: "relay:${share.id}",
+                    viaRelay = true,
                 ),
             )
         } catch (e: Exception) {

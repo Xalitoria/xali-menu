@@ -74,6 +74,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
         val ownerUuid: UUID? = null,
         val clientIp: String? = null,
         val sourceKey: String? = clientIp,
+        val viaRelay: Boolean = false,
     )
 
     /** A question: [path] is the part after `/v1`, with no query. */
@@ -164,6 +165,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
             onlineAdminIps = adminIps,
             onlineNonAdminIps = nonAdminIps,
             ipSharedWithOtherPlayer = ipSharedWithOtherPlayer,
+            relayTrustIpDisabled = who.viaRelay && !plugin.config.data.editor.relay.trustIp,
         )
         return decision to matched
     }
