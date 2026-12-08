@@ -607,7 +607,7 @@ memory at once and is written in the background.
 - PlaceholderAPI: `%xmenu_var_<name>%` and `%xmenu_varp_<name>%` (the player the text is for), and
   `%xmenu_vart_<name>%` and `%xmenu_varpt_<name>%` for the time left (`1h 2m 3s`). A `:<default>` after the name is
   shown when the variable does not exist: `%xmenu_var_coins:0%`. Use them in `compare` and `text` conditions to gate
-  on a variable.
+  on a variable. All `%xmenu_...%` placeholders (plus active global variable names) are published via `getPlaceholders()` for `/papi parse` tab-completion and `/papi info xmenu`.
 
 An open menu follows its variables: when a variable changes (set, changed, removed, expired, or written by another server of a shared store),
 the menus that name a variable placeholder in their file are drawn again about a tenth of a second later, for a personal variable only the

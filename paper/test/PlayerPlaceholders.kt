@@ -7,6 +7,7 @@ import mc.xalitoria.menu.paper.runtime.Placeholders
 import mc.xalitoria.menu.paper.runtime.clearTextCache
 import mc.xalitoria.menu.paper.runtime.hasPlaceholder
 import mc.xalitoria.menu.paper.runtime.runActions
+import mc.xalitoria.menu.paper.variable.menuExpansionPlaceholders
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
@@ -170,5 +171,21 @@ class PlayerPlaceholders {
         assertFalse(ItemFactory.isStaticItem(Item(material = "stone", name = "&a{player_name}")))
         assertFalse(ItemFactory.isStaticItem(Item(material = "head:{player_name}")))
         assertFalse(ItemFactory.isStaticItem(Item(material = "stone", lore = ["&7World: {player_world}"])))
+    }
+
+    @Test
+    fun placeholderApiExpansionListsStaticAndGlobalVariableSuggestions() {
+        val base = menuExpansionPlaceholders()
+        assertTrue(base.all { it.startsWith("%xmenu_") && it.endsWith("%") }, "all entries must be full %xmenu_...% tokens for /papi parse")
+        assertTrue("%xmenu_page%" in base)
+        assertTrue("%xmenu_client_edition%" in base)
+        assertTrue("%xmenu_var_<name>%" in base)
+        assertTrue("%xmenu_varpt_<name>%" in base)
+
+        val withGlobals = menuExpansionPlaceholders(["coins", "daily_bonus", "coins", ""])
+        assertTrue("%xmenu_var_coins%" in withGlobals)
+        assertTrue("%xmenu_vart_coins%" in withGlobals)
+        assertTrue("%xmenu_var_daily_bonus%" in withGlobals)
+        assertEquals(base.size + 4, withGlobals.size)
     }
 }

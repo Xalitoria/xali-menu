@@ -35,6 +35,8 @@ class VariableExpansion(private val plugin: XaliMenu) : PlaceholderExpansion() {
     /** Stays registered when PlaceholderAPI reloads its expansions. */
     override fun persist() = true
 
+    override fun getPlaceholders(): List<String> = menuExpansionPlaceholders(plugin.variables.names(Scope.Global))
+
     override fun onRequest(player: OfflinePlayer?, params: String): String? {
         if (params in PAGE_VALUES) {
             val online = player as? Player ?: return null
@@ -81,4 +83,35 @@ class VariableExpansion(private val plugin: XaliMenu) : PlaceholderExpansion() {
         val left = Duration.between(Instant.now(), expiry).seconds.coerceAtLeast(0)
         return left.seconds.toString()
     }
+}
+
+private const val MAX_DYNAMIC_VARIABLES = 25
+
+private val MENU_STATIC_PLACEHOLDERS: List<String> = listOf(
+    "%xmenu_page%",
+    "%xmenu_pages%",
+    "%xmenu_total%",
+    "%xmenu_page_next%",
+    "%xmenu_page_prev%",
+    "%xmenu_client_edition%",
+    "%xmenu_client_device%",
+    "%xmenu_client_os%",
+    "%xmenu_client_input%",
+    "%xmenu_client_ui%",
+    "%xmenu_var_<name>%",
+    "%xmenu_varp_<name>%",
+    "%xmenu_vart_<name>%",
+    "%xmenu_varpt_<name>%",
+)
+
+/** Placeholder list reported to PlaceholderAPI for `/papi parse` tab-completion and `/papi info`. */
+internal fun menuExpansionPlaceholders(globalNames: Collection<String> = emptyList()): List<String> {
+    if (globalNames.isEmpty()) return MENU_STATIC_PLACEHOLDERS
+    val out = ArrayList<String>(MENU_STATIC_PLACEHOLDERS.size + minOf(globalNames.size, MAX_DYNAMIC_VARIABLES) * 2)
+    out.addAll(MENU_STATIC_PLACEHOLDERS)
+    for (name in globalNames.asSequence().filter { it.isNotBlank() }.distinct().sorted().take(MAX_DYNAMIC_VARIABLES)) {
+        out.add("%xmenu_var_$name%")
+        out.add("%xmenu_vart_$name%")
+    }
+    return out
 }
