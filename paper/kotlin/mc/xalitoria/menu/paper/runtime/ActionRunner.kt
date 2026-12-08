@@ -213,6 +213,9 @@ fun formatConsoleCommand(template: String, ctx: MenuContext): String {
                 value
             }
             if (!resolvedArg) {
+                if (expanded != raw) {
+                    validateConsoleValue(expanded, quotedHere, ctx)
+                }
                 out.append(expanded)
             } else {
                 validateConsoleValue(argValue, quotedHere, ctx)

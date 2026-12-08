@@ -18,10 +18,10 @@ interface MenuContext {
     val args: Map<String, String>
 
     /**
-     * [text] with the menu's arguments (`{name}`) and PlaceholderAPI's placeholders filled in. Arguments are typed by
-     * players, so what is put in has no `%` and no control characters, which could not otherwise be told from the text
-     * of the menu; [escape] is applied to each on top, for text that is read as something other than plain text (as
-     * `"` is in JSON).
+     * [text] with the menu's arguments (`{name}`), player placeholders (`{player_...}`), and PlaceholderAPI's
+     * placeholders filled in. Arguments are typed by players, so what is put in has no `%` and no control characters,
+     * which could not otherwise be told from the text of the menu; [escape] is applied to each on top, for text that
+     * is read as something other than plain text (as `"` is in JSON).
      */
     fun parse(text: String, escape: UnaryOperator<String>): String
 

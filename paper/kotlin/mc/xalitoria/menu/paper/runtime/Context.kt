@@ -1,5 +1,6 @@
 package mc.xalitoria.menu.paper.runtime
 
+import com.xalitoria.util.bukkit.placeholder.placeholderable
 import com.xalitoria.util.message.toComponent
 import com.xalitoria.util.message.verbatim
 import mc.xalitoria.menu.paper.hook.ItemsAdderTags
@@ -13,12 +14,19 @@ import org.bukkit.entity.Player
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.UnaryOperator
 
-/** PlaceholderAPI behind a seam, so what depends on it can run without a server. */
+/** PlaceholderAPI and util player placeholders behind seams, so what depends on them can run without a server. */
 object Placeholders {
     var resolver: (Player?, String) -> String = { player, text -> PlaceholderAPI.setPlaceholders(player, text) }
+    var playerResolver: (Player?, String) -> String = { player, text ->
+        if (player == null || "{player_" !in text) text else player.placeholderable.setPlaceholders(text)
+    }
 }
 
+private const val PERCENT_SHIELD = '\u0000'
 private val ARGUMENT = Regex("\\{([^{}]+)}")
+
+/** Whether [text] contains a util player placeholder (`{player_...}`). */
+internal fun hasPlayerPlaceholder(text: String): Boolean = "{player_" in text
 
 /** Whether [text] has a placeholder in it, of PlaceholderAPI (`%name%`) or an argument (`{name}`): what it comes to is known when it is used. */
 fun hasPlaceholder(text: String): Boolean = '%' in text || ARGUMENT.containsMatchIn(text)
@@ -91,15 +99,48 @@ class Context(
     override fun parse(text: String): String = parse(text, UnaryOperator.identity<String>())
 
     override fun parse(text: String, escape: UnaryOperator<String>): String {
-        // One pass, so an argument that looks like another's `{name}` stays as typed.
-        val result = if (values.isEmpty() || '{' !in text) text
-        else ARGUMENT.replace(text) { match -> values[match.groupValues[1]]?.let { escape.apply(clean(it)) } ?: match.value }
-        return if ('%' in result) Placeholders.resolver(player, result) else result
+        val hadPercent = '%' in text
+        val hasPlayer = hasPlayerPlaceholder(text)
+        // Fast path: only util `{player_...}` placeholders and no menu args or PAPI `%`.
+        if (!hadPercent && values.isEmpty()) {
+            return if (hasPlayer) Placeholders.playerResolver(player, text) else text
+        }
+        // One pass over `{...}`, so an argument cannot trigger another argument or `{player_...}`, and vice versa.
+        var shielded = false
+        val canShield = hadPercent && PERCENT_SHIELD !in text
+        val result = if ('{' !in text || (values.isEmpty() && !hasPlayer)) {
+            text
+        } else {
+            ARGUMENT.replace(text) { match ->
+                val key = match.groupValues[1]
+                val argVal = values[key]
+                if (argVal != null) {
+                    escape.apply(clean(argVal))
+                } else if (hasPlayer && key.startsWith("player_")) {
+                    val expanded = Placeholders.playerResolver(player, match.value)
+                    if (hadPercent && expanded != match.value && '%' in expanded) {
+                        if (canShield) {
+                            shielded = true
+                            expanded.filter { it != PERCENT_SHIELD }.replace('%', PERCENT_SHIELD)
+                        } else {
+                            expanded.filter { it != '%' }
+                        }
+                    } else {
+                        expanded
+                    }
+                } else {
+                    match.value
+                }
+            }
+        }
+        if (!hadPercent || '%' !in result) return result
+        val afterPapi = Placeholders.resolver(player, result)
+        return if (shielded) afterPapi.replace(PERCENT_SHIELD, '%') else afterPapi
     }
 
     /** The result of a text that cannot change (no placeholder, no argument) is kept. */
     override fun component(text: String): Component {
-        val dynamic = '%' in text || hasMatchingArg(text, values)
+        val dynamic = '%' in text || hasPlayerPlaceholder(text) || hasMatchingArg(text, values)
         if (!dynamic) {
             return cacheStatic(text) {
                 var expanded = text
@@ -111,7 +152,11 @@ class Context(
         var expanded = text
         if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
         if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
-        val parsed = if ('%' in expanded || hasMatchingArg(expanded, values)) parse(expanded, UnaryOperator<String> { it.verbatim() }) else expanded
+        val parsed = if ('%' in expanded || hasPlayerPlaceholder(expanded) || hasMatchingArg(expanded, values)) {
+            parse(expanded, UnaryOperator<String> { it.verbatim() })
+        } else {
+            expanded
+        }
         return parsed.toComponent()
     }
 

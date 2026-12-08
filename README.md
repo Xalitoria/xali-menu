@@ -295,7 +295,7 @@ importer carries `damage`, `rarity`, `hide_tooltip`, `enchantment_glint_override
 
 ### Actions
 
-An action is `{ type = "...", ... }`. Text in them takes colors and placeholders, and `{name}` for the menu's arguments, the
+An action is `{ type = "...", ... }`. Text in them takes colors, PlaceholderAPI placeholders (`%...%`), built-in player placeholders from `util` (`{player_name}`, `{player_level}`, `{player_world}`, `{player_health_rounded}`, etc.), and `{name}` for the menu's arguments, the
 page of a paged menu and the element a slot shows. A list of actions runs in order; one that fails is logged and the rest
 go on, and one that cannot do what the next depends on (`take-item` without enough items, `money` without enough money,
 `stop`) ends the list. So does a *failure* of an action that takes or records something (`money`, `experience`, `level`,
