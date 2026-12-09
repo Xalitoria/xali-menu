@@ -1,0 +1,1 @@
+[Repository](https://github.com/Xalitoria/xali-menu) · [README](https://github.com/Xalitoria/xali-menu/blob/main/README.md) · [Menu Reference](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md) · [Issues](https://github.com/Xalitoria/xali-menu/issues)
