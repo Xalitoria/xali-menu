@@ -95,8 +95,13 @@ export class App {
         if (path.length === 2 && path[0] === 'pages' && path[1] === 'sort') return this.catalogValues().map((name) => [name, name])
         return null
       },
-      // A key that takes a value of one of the game's registries (an enchantment, an effect, a dye color...) is a dropdown of them.
-      registry: (field) => registryChoices(field),
+      // A key that takes a value of one of the game's registries (an enchantment, an effect, a dye color...) or loaded menus is a searchable combobox.
+      registry: (field) => {
+        if (field?.owner === 'Action:open' && field?.key === 'menu' && this.menuNames.length > 0) {
+          return this.menuNames.map((id) => [id, id])
+        }
+        return registryChoices(field)
+      },
       extraVariants: (base) => {
         if (base === 'Catalog') return Object.keys(this.serverInfo?.catalogs ?? {})
         if (base === 'Action') return this.serverInfo?.actions ?? []

@@ -32,6 +32,12 @@ const COMMON_ENTITIES = [
   'strider', 'turtle', 'vex', 'villager', 'vindicator', 'wandering_trader', 'warden', 'witch', 'wither_skeleton', 'wolf', 'zombie',
 ]
 
+const COMMON_BLOCKS = [
+  'stone', 'deepslate', 'cobblestone', 'dirt', 'grass_block', 'oak_log', 'chest', 'ender_chest', 'barrel',
+  'crafting_table', 'furnace', 'anvil', 'enchanting_table', 'lectern', 'beacon', 'bell', 'brewing_stand',
+  'diamond_ore', 'emerald_ore', 'gold_ore', 'iron_ore', 'coal_ore', 'obsidian', 'spawner', 'vault',
+]
+
 /** Lists that the game does not name in its language file. */
 const FIXED = {
   'attribute-slot': ['any', 'mainhand', 'offhand', 'hand', 'head', 'chest', 'legs', 'feet', 'armor', 'body'].map((v) => [v, words(v)]),
@@ -43,6 +49,10 @@ const FIXED = {
   sound: COMMON_SOUNDS.map((v) => [v, v]),
   particle: COMMON_PARTICLES.map((v) => [v, words(v)]),
   'entity-type': COMMON_ENTITIES.map((v) => [v, words(v)]),
+  gamemode: ['SURVIVAL', 'CREATIVE', 'ADVENTURE', 'SPECTATOR'].map((v) => [v, words(v.toLowerCase())]),
+  'page-target': [['next', 'Next page'], ['previous', 'Previous page'], ['first', 'First page'], ['last', 'Last page']],
+  world: ['world', 'world_nether', 'world_the_end'].map((v) => [v, v]),
+  block: COMMON_BLOCKS.map((v) => [v, words(v)]),
 }
 
 /** The ids that [lang] names with keys of the form `prefix.<id>`, as `[id, name]`, in the order of the file. */
@@ -93,7 +103,7 @@ export function mergeServerRegistries(serverRegistries = {}) {
   for (const [name, ids] of Object.entries(serverRegistries ?? {})) {
     if (!Array.isArray(ids) || ids.length === 0) continue
     const labels = new Map(registries.get(name) ?? [])
-    const entries = ids.map((id) => [id, labels.get(id) ?? (name === 'sound' ? id : words(id))])
+    const entries = ids.map((id) => [id, labels.get(id) ?? (name === 'sound' || name === 'world' ? id : words(id))])
     registries.set(name, sorted(entries))
   }
 }
@@ -108,7 +118,10 @@ const KEYS = {
   'Trim.pattern': 'trim-pattern', 'Trim.material': 'trim-material',
   'Fish.pattern': 'fish-pattern', 'Fish.body-color': 'dye-upper', 'Fish.pattern-color': 'dye-upper',
   'Action:sound.sound': 'sound', 'Action:particle.particle': 'particle', 'Action:potion.effect': 'effect',
+  'Action:gamemode.mode': 'gamemode', 'Action:page.to': 'page-target', 'Action:teleport.world': 'world',
+  'BlockAt.world': 'world', 'Condition:near.world': 'world', 'Condition:world.names': 'world',
   'Catalog:entities.types': 'entity-type', 'Activator:entity.types': 'entity-type',
+  'Activator:block.types': 'block', 'ToolRule.blocks': 'block',
 }
 
 /** The name of the registry that the field [field] (as the schema has it, with its `owner`) takes values from, or null. */

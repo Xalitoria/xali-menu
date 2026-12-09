@@ -2,6 +2,7 @@
 // of type for actions, conditions and the like. The form changes the store and nothing else.
 
 import { h, doc } from './dom.js'
+import { createCombobox } from './combobox.js'
 import { summary } from './schema.js'
 import { services } from './services.js'
 import { renderMcTextCanvas } from './textpreview.js'
@@ -17,9 +18,6 @@ const FORMATTED = new Set([
   'title', 'name', 'item-name', 'lore', 'text', 'subtitle', 'prompt', 'pages', 'invalid', 'message',
   'content', 'prev-button', 'next-button', 'left-label', 'right-label', 'shift-left-label', 'shift-right-label', 'middle-label',
 ])
-
-/** The choice of a dropdown of a registry that stands for a value typed by hand. */
-const OTHER = '\u0000other'
 
 /** The first sentence of a comment, for the line under a label. */
 const firstSentence = (text) => (text ?? '').split(/(?<=\.)\s/)[0]
@@ -178,7 +176,7 @@ export class Form {
     const choices = type.kind === 'int' || type.kind === 'string' ? this.hooks.choices?.(path, field) : null
     if (choices) return this.choice(path, value, choices, type.kind === 'int')
     const listed = type.kind === 'string' ? this.hooks.registry?.(field) : null
-    if (listed) return this.registry(path, value, listed)
+    if (listed) return this.registry(path, value, listed, field)
     switch (type.kind) {
       case 'string': return this.text(path, value, field)
       case 'duration': return this.text(path, value, { ...field, placeholder: '5s, 500ms, 2m' })
@@ -222,22 +220,29 @@ export class Form {
   }
 
   /**
-   * A text value that is one of the [choices] of a registry of the game (`[value, label]`): a dropdown of them, and `Other…` for a value that is not
-   * in the list (another plugin's, a datapack's), which is then typed.
+   * A text value that is one of the [choices] of a registry of the game (`[value, label]`): a searchable tab-completion
+   * combobox that still accepts any custom key (another plugin's, a datapack's, or a placeholder) as typed.
    */
-  registry(path, value, choices) {
-    const custom = typeof value === 'string' && value !== '' && !choices.some(([v]) => v === value)
-    const input = h('input', { type: 'text', class: 'registry-other', value: custom ? value : '', placeholder: 'another key, such as mypack:thing', spellcheck: false, hidden: !custom,
-      oninput: () => this.store.set(path, input.value.trim(), true) })
-    const select = h('select', { onchange: () => {
-      input.hidden = select.value !== OTHER
-      if (select.value === OTHER) input.focus()
-      else this.store.set(path, select.value)
-    } },
-      value === undefined && h('option', { value: '', selected: true }, 'choose…'),
-      choices.map(([v, label]) => h('option', { value: v, selected: v === value }, label.toLowerCase() === v.replace(/_/g, ' ') || label === v ? label : `${label} (${v})`)),
-      h('option', { value: OTHER, selected: custom }, 'Other…'))
-    return h('div', { class: 'registry' }, select, input)
+  registry(path, value, choices, field = {}) {
+    return createCombobox({
+      value: value ?? '',
+      placeholder: field.placeholder ?? (field.default !== undefined ? String(field.default) : 'choose or type…'),
+      compact: Boolean(field.compact),
+      ariaLabel: field.key ?? '',
+      options: () => choices.map(([v, label]) => ({
+        value: v,
+        label: label && label !== v ? label : '',
+      })),
+      onInput: (text) => {
+        if (field.compact && !field.required && text === '') this.store.remove(path)
+        else this.store.set(path, text, true)
+      },
+      onCommit: (text) => {
+        const clean = text.trim()
+        if (!field.required && clean === '') this.store.remove(path)
+        else this.store.set(path, clean)
+      },
+    })
   }
 
   preview(element, key, text) {
@@ -409,10 +414,19 @@ export class Form {
       const entryPath = [...path, key]
       const id = entryPath.join('/')
       const rename = (to) => this.store.rename(path, key, to || key)
-      // A name from a registry is chosen from its list, unless it is not in it (typed by hand, or a plugin's).
-      const name = choices && choices.some(([v]) => v === key)
-        ? h('select', { class: 'key', title: 'Name', onchange: () => rename(name.value) },
-          choices.filter(([v]) => v === key || !(v in entries)).map(([v, label]) => h('option', { value: v, selected: v === key }, label)))
+      // A name from a registry uses a searchable combobox (still allowing custom/plugin keys by hand).
+      const name = choices
+        ? createCombobox({
+            value: key,
+            compact: true,
+            boxClass: 'key',
+            ariaLabel: 'Name',
+            options: () => choices.filter(([v]) => v === key || !(v in entries)).map(([v, label]) => ({
+              value: v,
+              label: label && label !== v ? label : '',
+            })),
+            onCommit: (to) => rename(to.trim()),
+          })
         : h('input', { type: 'text', class: 'key', value: key, title: 'Name', onchange: () => rename(name.value.trim()) })
       root.append(h('details', { class: 'card entry', open: !this.shut.has(id), ontoggle: (e) => (e.target.open ? this.shut.delete(id) : this.shut.add(id)) },
         h('summary', null, h('b', null, key), h('span', { class: 'sub' }, ` ${summary(entries[key])}`)),
