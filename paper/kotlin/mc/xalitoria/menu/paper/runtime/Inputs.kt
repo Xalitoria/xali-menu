@@ -32,6 +32,10 @@ class Prompt(
     val maxLength: Int = 256,
     /** The menu definition loaded when this prompt started; null when not started from a loaded menu. */
     val sourceMenu: Menu? = null,
+    /** Optional custom callback run instead of [then] when a reply is accepted. */
+    val onAccept: ((Context, String) -> Unit)? = null,
+    /** Optional custom callback run instead of [cancelled] when the prompt is cancelled or expires. */
+    val onDismiss: ((Context) -> Unit)? = null,
 ) {
     /** What a reply means to this prompt. */
     enum class Verdict {
@@ -78,7 +82,12 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         if (!waiting.remove(player.uniqueId, prompt)) return false
         dismiss(prompt)
         // From the event of a window closing, what the actions open can't be opened yet.
-        val runCancel = { if (player.isOnline && player.isConnected && !player.isDead && isCurrent(prompt)) prompt.ctx.run(prompt.cancelled) }
+        val runCancel = {
+            if (player.isOnline && player.isConnected && !player.isDead && isCurrent(prompt)) {
+                val custom = prompt.onDismiss
+                if (custom != null) custom(prompt.ctx) else prompt.ctx.run(prompt.cancelled)
+            }
+        }
         if (deferred) player.scheduler.run(plugin, { runCancel() }, null) else runCancel()
         return true
     }
@@ -127,8 +136,14 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         player.scheduler.run(plugin, {
             if (prompt.channel == Prompt.Channel.ANVIL) plugin.anvils.close(player)
             if (!player.isOnline || !player.isConnected || player.isDead || !isCurrent(prompt)) return@run
-            if (verdict == Prompt.Verdict.CANCEL) prompt.ctx.run(prompt.cancelled)
-            else prompt.ctx.with(mapOf("input" to reply.trim())).run(prompt.then)
+            if (verdict == Prompt.Verdict.CANCEL) {
+                val custom = prompt.onDismiss
+                if (custom != null) custom(prompt.ctx) else prompt.ctx.run(prompt.cancelled)
+            } else {
+                val trimmed = reply.trim()
+                val custom = prompt.onAccept
+                if (custom != null) custom(prompt.ctx, trimmed) else prompt.ctx.with(mapOf("input" to trimmed)).run(prompt.then)
+            }
         }, null)
         return verdict
     }

@@ -14,9 +14,11 @@ const bedrockPc = deviceById('bedrock-pc')
 const bedrockMobile = deviceById('bedrock-mobile')
 const bedrockConsole = deviceById('bedrock-console')
 
-test('devices cover Java PC and Bedrock PC, Mobile and Console', () => {
-  assert.equal(DEVICES.length, 4)
+test('devices cover Java 1.21.6+, Java Legacy and Bedrock PC, Mobile and Console', () => {
+  assert.equal(DEVICES.length, 5)
   assert.equal(javaPc.edition, 'JAVA')
+  assert.equal(javaPc.legacy, false)
+  assert.equal(deviceById('java-legacy').legacy, true)
   assert.equal(bedrockPc.ui, 'CLASSIC')
   assert.equal(bedrockMobile.input, 'TOUCH')
   assert.equal(bedrockMobile.ui, 'POCKET')

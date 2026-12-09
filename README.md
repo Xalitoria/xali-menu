@@ -550,6 +550,64 @@ items {
   both `floodgate` and `Geyser-Spigot` are installed, Floodgate is tried first and Geyser-Spigot is used as a fallback so
   Bedrock players logging in with Java accounts are still detected.
 
+### Java 1.21.6+ Dialog menus (with automatic Bedrock and legacy fallbacks)
+
+A menu can define a `dialog` block (or set `type = "dialog"`) to open as a native Minecraft Java Edition 1.21.6+
+Dialog screen, with automatic mapping to Bedrock Cumulus forms and automatic fallbacks for older Java clients (< 1.21.6
+through ViaVersion):
+
+**File** `plugins/XaliMenu/menus/status.conf`
+
+```hocon
+title = "&dChange Status"
+type = "dialog"
+commands = ["status"]
+dialog {
+    kind = "CONFIRMATION"               # AUTO | NOTICE | CONFIRMATION | MULTI_ACTION | DIALOG_LIST | SERVER_LINKS
+    can-close-with-escape = true
+    after-action = "WAIT_FOR_RESPONSE"  # CLOSE | NONE | WAIT_FOR_RESPONSE
+    body = [
+        { type = "text", text = "&7Update your profile status below." }
+        { type = "item", item { material = "name_tag", name = "&eCurrent Status" }, description = "&7%xmenu_var_status:None%" }
+    ]
+    inputs = [
+        { type = "text", id = "status", label = "&fStatus", label-visible = false, initial = "%xmenu_var_status:%", placeholder = "Type a status...", max-length = 120, match = "^[A-Za-z0-9 _-]+$", invalid = "&cLetters, numbers and spaces only." }
+        { type = "boolean", id = "visible", label = "&fShow publicly", initial = true, on-true = "yes", on-false = "no" }
+        { type = "number-range", id = "priority", label = "&fPriority", start = 1, end = 10, step = 1, initial = 5 }
+        { type = "single-option", id = "badge", label = "&fBadge", options = [{ id = "none", display = "&7None", initial = true }, { id = "star", display = "&e★ Star" }] }
+    ]
+    confirm {
+        label = "&aSave"
+        tooltip = "&7Apply changes"
+        actions = [
+            { type = "variable", name = "status", value = "{status}" }
+            { type = "message", text = "&aSaved: {status} ({visible}, {priority}, {badge})" }
+        ]
+    }
+    cancel { label = "&cCancel" }
+}
+```
+
+- **Dialog kinds**: `NOTICE` (one button), `CONFIRMATION` (`confirm` and `cancel`), `MULTI_ACTION` (multi-column
+  `buttons` grid, or auto-converted from the menu's `items` and `pages` when `buttons` is empty, plus optional `exit`),
+  `DIALOG_LIST` (opens listed child `dialogs` menus in a grid), and `SERVER_LINKS` (displays the server's links). `AUTO`
+  picks the matching kind from which keys are present.
+- **Body & inputs**: `body` takes `text` paragraphs and `item` previews (rendered with full item meta, custom models and
+  tooltips). `inputs` takes `text` (single-line or `multiline`, with optional `match` regex validation and flicker-free
+  retries keeping entered values), `boolean` (checkbox), `number-range` (slider), and `single-option` (cycling selector,
+  binding `{id}`, `{id}_display` and `{id}_index`). Buttons may run server-side `actions` or a client-side `click`
+  static action (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`).
+- **Automatic Bedrock mapping**: When `dialog.bedrock-mapping` is `true` (default) and no explicit `bedrock` section is
+  set on the menu, Bedrock players automatically receive a native Cumulus form (`CustomForm` when `inputs` are present,
+  with an Action dropdown if a `MULTI_ACTION` dialog has multiple buttons; `ModalForm` for `CONFIRMATION` without inputs;
+  `SimpleForm` for `NOTICE`, `MULTI_ACTION`, `DIALOG_LIST` and `SERVER_LINKS`). Setting `bedrock { ... }` on the menu
+  overrides automatic mapping.
+- **Automatic legacy Java fallbacks (< 1.21.6)**: Controlled by `dialog.fallback` (`AUTO`, `INVENTORY`, `ANVIL`, `CHAT`,
+  `MENU`) and `dialog.fallback-menu`. In `AUTO` mode, legacy Java clients open `fallback-menu` if set, otherwise the
+  menu's own `items` inventory if defined, otherwise an anvil prompt for single-text-input dialogs, otherwise an
+  auto-generated interactive chest GUI with toggle dyes, stepping sliders, cycling option compasses, anvil text editors
+  and clickable footer buttons.
+
 ### Opening a menu by what a player does
 
 Besides `commands`, a menu lists in `open-with` the things that open it. Each entry is an object whose `type` names it:
@@ -713,8 +771,8 @@ of opening or showing an item for everyone.
 ## Web editor
 
 `/xmenu edit [menu] [--auto-reload]` prints a short 12-character base64url link (`https://menu.xali.to/#<code>`) to the editor at <https://menu.xali.to>: a form for every key of the format (built from the plugin's own
-classes, with the comments as help), the window with its items, a **View as** device switcher (`Java (PC)`, `Bedrock (PC)`,
-`Bedrock (Mobile)`, `Bedrock (Console)`) with live previews of Bedrock forms and device compatibility notes, problem checks while you type, and a view of the server's Nexo / Oraxen / ItemsAdder resource
+classes, with the comments as help), the window with its items, a **View as** device switcher (`Java (1.21.6+)`, `Java (< 1.21.6)`, `Bedrock (PC)`,
+`Bedrock (Mobile)`, `Bedrock (Console)`) with live previews of Java dialogs, legacy fallbacks, Bedrock forms and device compatibility notes, problem checks while you type, and a view of the server's Nexo / Oraxen / ItemsAdder resource
 pack, glyphs, custom items and `config.yml` settings.
 
 - When no menu is named (`/xmenu edit`), **all menus** are available in the editor's switcher, by [namespace](#namespaces) (and you can create new ones in the root with **+ New**).

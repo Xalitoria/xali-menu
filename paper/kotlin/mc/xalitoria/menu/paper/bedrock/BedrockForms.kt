@@ -3,6 +3,9 @@ package mc.xalitoria.menu.paper.bedrock
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.runtime.Context
+import mc.xalitoria.menu.paper.runtime.DialogMenus
+import mc.xalitoria.menu.paper.runtime.DialogPlanner
+import mc.xalitoria.menu.paper.runtime.DialogValues
 import mc.xalitoria.menu.paper.runtime.LoadedMenu
 import mc.xalitoria.menu.paper.runtime.Prompt
 import mc.xalitoria.menu.paper.runtime.layoutPage
@@ -10,11 +13,19 @@ import mc.xalitoria.menu.paper.runtime.passes
 import mc.xalitoria.menu.paper.runtime.stillHolds
 import mc.xalitoria.menu.paper.runtime.stillPicksItem
 import mc.xalitoria.menu.paper.util.bedrockText
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.format.NamedTextColor
 import net.xalitoria.menu.model.BedrockButton
 import net.xalitoria.menu.model.BedrockField
 import net.xalitoria.menu.model.BedrockMenu
+import net.xalitoria.menu.model.DialogBodyElement
+import net.xalitoria.menu.model.DialogButton
+import net.xalitoria.menu.model.DialogInputField
+import net.xalitoria.menu.model.DialogMenu
 import net.xalitoria.menu.model.Item
 import net.xalitoria.menu.model.Menu
+import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -35,8 +46,10 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         val target: LoadedMenu,
         val opened: Context,
         val presentation: Presentation,
+        val mappedDialog: DialogMenu? = null,
         var page: Int = 0,
         @Volatile var pageValues: Map<String, String> = emptyMap(),
+        @Volatile var draftValues: Map<String, String> = emptyMap(),
         var sendCount: Int = 0,
     )
 
@@ -90,12 +103,33 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         return showMenu(player, session, runOnOpen = true)
     }
 
+    /**
+     * Opens [target]'s [dialog] automatically mapped onto a native Bedrock Cumulus form ([presentation]).
+     * Returns false if no Bedrock bridge is available or sending the form failed.
+     */
+    fun openMappedDialog(player: Player, target: LoadedMenu, dialog: DialogMenu, ctx: Context, presentation: Presentation): Boolean {
+        if (bridge == null) return false
+        val session = Session(target.name, target, ctx, presentation, mappedDialog = dialog)
+        sessions[player.uniqueId] = session
+        return showMenu(player, session, runOnOpen = true)
+    }
+
     private fun showMenu(player: Player, session: Session, runOnOpen: Boolean): Boolean {
-        val sent = when (session.presentation) {
-            Presentation.SimpleForm -> showSimple(player, session)
-            Presentation.ModalForm -> showModal(player, session)
-            Presentation.CustomForm -> showCustom(player, session)
-            else -> false
+        val dialog = session.mappedDialog
+        val sent = if (dialog != null) {
+            when (session.presentation) {
+                Presentation.SimpleForm -> showMappedSimple(player, session, dialog)
+                Presentation.ModalForm -> showMappedModal(player, session, dialog)
+                Presentation.CustomForm -> showMappedCustom(player, session, dialog, error = null)
+                else -> false
+            }
+        } else {
+            when (session.presentation) {
+                Presentation.SimpleForm -> showSimple(player, session)
+                Presentation.ModalForm -> showModal(player, session)
+                Presentation.CustomForm -> showCustom(player, session)
+                else -> false
+            }
         }
         if (!sent) {
             sessions.remove(player.uniqueId, session)
@@ -103,7 +137,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         }
         session.sendCount++
         if (runOnOpen) {
-            debug("{0} opened {1} (Bedrock {2})", player.name, session.name, session.presentation::class.simpleName)
+            val suffix = if (dialog != null) " mapped from dialog" else ""
+            debug("{0} opened {1} (Bedrock {2}{3})", player.name, session.name, session.presentation::class.simpleName, suffix)
             plugin.actions.run(session.target.menu.onOpen, session.opened.with(session.pageValues))
         }
         return true
@@ -407,6 +442,407 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 player.scheduler.run(plugin, {
                     if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
                         plugin.actions.run(cfg.onClose, ctx)
+                        plugin.actions.run(menu.onClose, ctx)
+                    }
+                }, null)
+            },
+        )
+    }
+
+    /** One clickable entry inside a Bedrock `SimpleForm` automatically mapped from a [DialogMenu]. */
+    private sealed interface MappedEntry {
+        val spec: SimpleButtonSpec
+
+        data class Button(override val spec: SimpleButtonSpec, val button: DialogButton, val ctx: Context, val isClose: Boolean = false) : MappedEntry
+        data class OpenMenu(override val spec: SimpleButtonSpec, val menuName: String) : MappedEntry
+        data class OpenUrl(override val spec: SimpleButtonSpec, val url: String) : MappedEntry
+        data class MenuItem(
+            override val spec: SimpleButtonSpec,
+            val item: Item,
+            val ctx: Context,
+            val candidates: List<Pair<String, Item>>? = null,
+        ) : MappedEntry
+        data class TurnPage(override val spec: SimpleButtonSpec, val delta: Int) : MappedEntry
+    }
+
+    private fun dialogBodyLines(dialog: DialogMenu, ctx: Context, stripPua: Boolean): List<String> = buildList {
+        for (element in dialog.body) {
+            when (element) {
+                is DialogBodyElement.Text -> {
+                    if (!element.view.passes(ctx, run = false)) continue
+                    val text = ctx.bedrockText(element.text, stripPua)
+                    if (text.isNotBlank()) add(text)
+                }
+                is DialogBodyElement.Item -> {
+                    if (!element.view.passes(ctx, run = false)) continue
+                    val name = element.item.name?.let { ctx.bedrockText(it, stripPua) }?.ifBlank { null }
+                        ?: BedrockPlanner.humanMaterial(ctx.parse(element.item.material))
+                    val desc = element.description?.let { ctx.bedrockText(it, stripPua) }?.ifBlank { null }
+                    add(if (desc != null) "$name\n$desc" else name)
+                }
+            }
+        }
+    }
+
+    private fun dialogTitle(dialog: DialogMenu, menu: Menu, ctx: Context, stripPua: Boolean): String =
+        ctx.bedrockText(dialog.title?.takeIf { it.isNotBlank() } ?: menu.title, stripPua)
+
+    private fun showMappedSimple(player: Player, session: Session, dialog: DialogMenu): Boolean {
+        val bridge = bridge ?: return false
+        val menu = session.target.menu
+        val defaults = plugin.config.data.bedrock
+        val iconTemplate = defaults.iconUrl
+        val stripPua = defaults.stripPrivateUseTitle
+        val hasItemsOrPages = menu.items.isNotEmpty() || menu.pages != null
+        val kind = dialog.effectiveKind(hasItemsOrPages)
+        var pageCtx = session.opened
+        val entries = mutableListOf<MappedEntry>()
+
+        fun addDialogButton(button: DialogButton, ctx: Context, isClose: Boolean = false) {
+            val label = ctx.bedrockText(button.label, stripPua)
+            val sub = button.tooltip?.let { ctx.bedrockText(it, stripPua) }?.ifBlank { null }
+            val fullLabel = if (sub != null) "$label\n§r§7$sub" else label
+            val icon = BedrockIcons.resolve(button.material?.let(ctx::parse), button.image?.let(ctx::parse), iconTemplate)
+            entries += MappedEntry.Button(SimpleButtonSpec(fullLabel, icon), button, ctx, isClose)
+        }
+
+        when (kind) {
+            DialogMenu.Kind.NOTICE -> {
+                val btn = dialog.action ?: DialogButton(label = "Done", validate = false)
+                if (btn.view.passes(pageCtx, run = false)) addDialogButton(btn, pageCtx, isClose = true)
+            }
+            DialogMenu.Kind.DIALOG_LIST -> {
+                for (childName in dialog.dialogs) {
+                    val child = plugin.menus.menu(childName) ?: continue
+                    val raw = child.menu.dialog?.externalTitle?.takeIf { it.isNotBlank() }
+                        ?: child.menu.dialog?.title?.takeIf { it.isNotBlank() }
+                        ?: child.menu.title
+                    val label = pageCtx.bedrockText(raw, stripPua)
+                    entries += MappedEntry.OpenMenu(SimpleButtonSpec(label, BedrockIcons.resolve("book", null, iconTemplate)), child.name)
+                }
+                dialog.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let { addDialogButton(it, pageCtx, isClose = true) }
+            }
+            DialogMenu.Kind.SERVER_LINKS -> {
+                for (link in Bukkit.getServer().serverLinks.links) {
+                    val label = link.type?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercaseChar() }
+                        ?: link.displayName()?.let { com.xalitoria.util.message.PLAIN.serialize(it) }
+                        ?: link.url.toString()
+                    entries += MappedEntry.OpenUrl(
+                        SimpleButtonSpec("$label\n§r§7${link.url}", BedrockIcons.resolve("paper", null, iconTemplate)),
+                        link.url.toString(),
+                    )
+                }
+                dialog.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let { addDialogButton(it, pageCtx, isClose = true) }
+            }
+            else -> {
+                if (dialog.buttons.isNotEmpty()) {
+                    for (btn in dialog.buttons) {
+                        if (!btn.view.passes(pageCtx, run = false)) continue
+                        addDialogButton(btn, pageCtx)
+                    }
+                } else if (hasItemsOrPages) {
+                    val autoCfg = BedrockMenu(skipFillers = dialog.skipFillers, prevButton = dialog.prevButton, nextButton = dialog.nextButton)
+                    val paged = menu.pages
+                    var hasPrev = false
+                    var hasNext = false
+                    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>())
+                    val pagedSlots = session.target.pagedSlots.toSet()
+
+                    if (paged != null) {
+                        val listed = runCatching { paged.catalog.elements(session.opened) }.getOrElse { emptyList() }
+                        val viewGate = paged.item?.view
+                        val listable: ((Map<String, String>) -> Boolean)? = viewGate?.let { gate -> { el -> gate.passes(session.opened.with(el), run = false) } }
+                        val layout = layoutPage(listed, session.target.pagedSlots, paged.sort, paged.descending, session.page, listable)
+                        session.page = layout.state.page
+                        session.pageValues = layout.state.values()
+                        pageCtx = session.opened.with(session.pageValues)
+                        hasPrev = layout.state.page > 0
+                        hasNext = layout.state.page + 1 < layout.state.pages
+
+                        if (layout.empty) {
+                            paged.empty?.let {
+                                val built = entryForItem(it, pageCtx, autoCfg, iconTemplate, stripPua)
+                                entries += MappedEntry.MenuItem(built.spec, built.item, built.ctx, built.candidates)
+                            }
+                        } else {
+                            val templates = session.target.pagedTemplates
+                            for ([slot, element] in layout.placed) {
+                                val elCtx = pageCtx.with(element)
+                                val template = templates.getValue(slot)
+                                if (template !== paged.item && !template.view.passes(elCtx, run = false)) continue
+                                val built = entryForItem(template, elCtx, autoCfg, iconTemplate, stripPua)
+                                entries += MappedEntry.MenuItem(built.spec, built.item, built.ctx, built.candidates)
+                            }
+                        }
+                    }
+
+                    for (slot in session.target.bySlot.keys.sorted()) {
+                        if (slot in pagedSlots) continue
+                        val candidates = session.target.bySlot[slot] ?: continue
+                        val item = candidates.firstOrNull { it.second.view.passes(pageCtx, run = false) }?.second ?: continue
+                        if (!seen.add(item)) continue
+                        if (dialog.skipFillers && BedrockPlanner.isFiller(item)) continue
+                        val built = entryForItem(item, pageCtx, autoCfg, iconTemplate, stripPua, candidates)
+                        entries += MappedEntry.MenuItem(built.spec, built.item, built.ctx, built.candidates)
+                    }
+                    if (hasPrev) {
+                        entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
+                    }
+                    if (hasNext) {
+                        entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.nextButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), 1)
+                    }
+                }
+                dialog.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let { addDialogButton(it, pageCtx, isClose = true) }
+            }
+        }
+
+        val title = dialogTitle(dialog, menu, pageCtx, stripPua)
+        val content = dialogBodyLines(dialog, pageCtx, stripPua).joinToString("\n\n")
+        val form = SimpleFormSpec(title, content, entries.map { it.spec })
+        val answered = AtomicBoolean(false)
+
+        return bridge.sendSimple(
+            player = player,
+            form = form,
+            onSelect = { index ->
+                if (!answered.compareAndSet(false, true)) return@sendSimple
+                player.scheduler.run(plugin, {
+                    if (sessions[player.uniqueId] !== session) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) {
+                        sessions.remove(player.uniqueId, session)
+                        return@run
+                    }
+                    val entry = entries.getOrNull(index)
+                    if (entry == null) {
+                        sessions.remove(player.uniqueId, session)
+                        return@run
+                    }
+                    when (entry) {
+                        is MappedEntry.TurnPage -> turn(player, relative = true, value = entry.delta)
+                        is MappedEntry.OpenMenu -> {
+                            sessions.remove(player.uniqueId, session)
+                            plugin.menus.open(player, entry.menuName)
+                        }
+                        is MappedEntry.OpenUrl -> {
+                            sessions.remove(player.uniqueId, session)
+                            player.sendMessage(Component.text(entry.url, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(entry.url)))
+                        }
+                        is MappedEntry.Button -> {
+                            sessions.remove(player.uniqueId, session)
+                            if (entry.button.view.stillHolds(entry.ctx) && entry.button.require.passes(entry.ctx, run = true)) {
+                                entry.button.click?.let { DialogMenus.runStaticAction(plugin, entry.ctx, it) }
+                                plugin.actions.run(entry.button.actions, entry.ctx)
+                            }
+                            if (entry.isClose) plugin.actions.run(menu.onClose, pageCtx)
+                        }
+                        is MappedEntry.MenuItem -> {
+                            val stillShown = if (entry.candidates != null) stillPicksItem(entry.candidates, entry.item, entry.ctx)
+                            else entry.item === menu.pages?.empty || entry.item.view.stillHolds(entry.ctx)
+                            if (!stillShown) {
+                                showMenu(player, session, runOnOpen = false)
+                                return@run
+                            }
+                            val choices = BedrockPlanner.choicesFor(entry.item)
+                            if (choices.isEmpty()) {
+                                sessions.remove(player.uniqueId, session)
+                            } else if (choices.size == 1) {
+                                val chosen = choices.first()
+                                val sentBefore = session.sendCount
+                                try {
+                                    if (chosen.handler.require.passes(entry.ctx, run = true)) {
+                                        plugin.actions.run(chosen.handler.actions, entry.ctx)
+                                    }
+                                } finally {
+                                    if (session.sendCount == sentBefore) sessions.remove(player.uniqueId, session)
+                                }
+                            } else {
+                                sessions.remove(player.uniqueId, session)
+                                showActionPicker(player, entry.item, entry.ctx, choices, entry.candidates)
+                            }
+                        }
+                    }
+                }, null)
+            },
+            onClose = {
+                if (!answered.compareAndSet(false, true)) return@sendSimple
+                player.scheduler.run(plugin, {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                        plugin.actions.run(menu.onClose, pageCtx)
+                    }
+                }, null)
+            },
+        )
+    }
+
+    private fun showMappedModal(player: Player, session: Session, dialog: DialogMenu): Boolean {
+        val bridge = bridge ?: return false
+        val menu = session.target.menu
+        val ctx = session.opened
+        val stripPua = plugin.config.data.bedrock.stripPrivateUseTitle
+
+        val confirm = dialog.confirm
+        val cancel = dialog.cancel
+        val title = dialogTitle(dialog, menu, ctx, stripPua)
+        val content = dialogBodyLines(dialog, ctx, stripPua).joinToString("\n\n")
+        val form = ModalFormSpec(
+            title = title,
+            content = content,
+            button1 = ctx.bedrockText(confirm?.label ?: "&aConfirm", stripPua),
+            button2 = ctx.bedrockText(cancel?.label ?: "&cCancel", stripPua),
+        )
+        val answered = AtomicBoolean(false)
+        return bridge.sendModal(
+            player = player,
+            form = form,
+            onChoose = { first ->
+                if (!answered.compareAndSet(false, true)) return@sendModal
+                player.scheduler.run(plugin, {
+                    if (!sessions.remove(player.uniqueId, session)) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
+                    val chosen = if (first) confirm else cancel
+                    if (chosen != null && chosen.view.stillHolds(ctx) && chosen.require.passes(ctx, run = true)) {
+                        chosen.click?.let { DialogMenus.runStaticAction(plugin, ctx, it) }
+                        plugin.actions.run(chosen.actions, ctx)
+                    }
+                    if (!first) plugin.actions.run(menu.onClose, ctx)
+                }, null)
+            },
+            onClose = {
+                if (!answered.compareAndSet(false, true)) return@sendModal
+                player.scheduler.run(plugin, {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                        plugin.actions.run(menu.onClose, ctx)
+                    }
+                }, null)
+            },
+        )
+    }
+
+    private fun showMappedCustom(player: Player, session: Session, dialog: DialogMenu, error: String?): Boolean {
+        val bridge = bridge ?: return false
+        val menu = session.target.menu
+        val ctx = session.opened
+        val stripPua = plugin.config.data.bedrock.stripPrivateUseTitle
+        val hasItemsOrPages = menu.items.isNotEmpty() || menu.pages != null
+        val kind = dialog.effectiveKind(hasItemsOrPages)
+
+        val specs = mutableListOf<CustomFieldSpec>()
+        val bindings = mutableListOf<DialogInputField>()
+
+        if (!error.isNullOrBlank()) {
+            specs += CustomFieldSpec.Label("§c${ctx.bedrockText(error, stripPua)}")
+        }
+        for (line in dialogBodyLines(dialog, ctx, stripPua)) {
+            specs += CustomFieldSpec.Label(line)
+        }
+        for (field in dialog.inputs) {
+            if (!field.view.passes(ctx, run = false)) continue
+            when (field) {
+                is DialogInputField.Text -> {
+                    val init = (session.draftValues[field.id] ?: ctx.parse(field.initial)).take(field.maxLength)
+                    specs += CustomFieldSpec.Input(
+                        ctx.bedrockText(field.label, stripPua),
+                        ctx.bedrockText(field.placeholder, stripPua),
+                        init,
+                    )
+                    bindings += field
+                }
+                is DialogInputField.Toggle -> {
+                    val checked = session.draftValues[field.id]?.let { DialogValues.parseToggle(field, it) } ?: field.initial
+                    specs += CustomFieldSpec.Toggle(ctx.bedrockText(field.label, stripPua), checked)
+                    bindings += field
+                }
+                is DialogInputField.NumberRange -> {
+                    val def = session.draftValues[field.id]?.toFloatOrNull()?.coerceIn(field.start, field.end)
+                        ?: DialogValues.defaultNumber(field)
+                    val step = (field.step ?: 1f).coerceAtLeast(0.01f)
+                    specs += CustomFieldSpec.Slider(ctx.bedrockText(field.label, stripPua), field.start, field.end, step, def)
+                    bindings += field
+                }
+                is DialogInputField.SingleOption -> {
+                    val options = field.options.map { ctx.bedrockText(it.display ?: it.id, stripPua) }
+                    val selectedId = session.draftValues[field.id]
+                    val idx = if (selectedId != null) {
+                        field.options.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: DialogValues.initialOptionIndex(field)
+                    } else {
+                        DialogValues.initialOptionIndex(field)
+                    }
+                    specs += CustomFieldSpec.Dropdown(ctx.bedrockText(field.label, stripPua), options, idx.coerceIn(0, options.lastIndex))
+                    bindings += field
+                }
+            }
+        }
+
+        // If a MULTI_ACTION dialog with inputs has multiple visible buttons, append a button picker dropdown.
+        val multiButtons = if (kind == DialogMenu.Kind.MULTI_ACTION) {
+            dialog.buttons.filter { it.view.passes(ctx, run = false) }
+        } else emptyList()
+        val hasActionPicker = multiButtons.size > 1
+        if (hasActionPicker) {
+            specs += CustomFieldSpec.Dropdown("Action", multiButtons.map { ctx.bedrockText(it.label, stripPua) }, 0)
+        }
+
+        val title = dialogTitle(dialog, menu, ctx, stripPua)
+        val answered = AtomicBoolean(false)
+        return bridge.sendCustom(
+            player = player,
+            form = CustomFormSpec(title, specs),
+            onSubmit = { rawValues ->
+                if (!answered.compareAndSet(false, true)) return@sendCustom
+                player.scheduler.run(plugin, {
+                    if (sessions[player.uniqueId] !== session) return@run
+                    if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) {
+                        sessions.remove(player.uniqueId, session)
+                        return@run
+                    }
+                    val chosenButton = when {
+                        hasActionPicker -> {
+                            val idx = rawValues.getOrNull(bindings.size)?.toIntOrNull()?.coerceIn(0, multiButtons.lastIndex) ?: 0
+                            multiButtons[idx]
+                        }
+                        multiButtons.size == 1 -> multiButtons.first()
+                        else -> DialogPlanner.primarySubmitButton(dialog, hasItemsOrPages)
+                    }
+                    val rawById = LinkedHashMap<String, String?>(bindings.size)
+                    bindings.forEachIndexed { i, field -> rawById[field.id] = rawValues.getOrNull(i) }
+                    val bound = DialogValues.bind(
+                        fields = bindings,
+                        rawById = rawById,
+                        parse = ctx::parse,
+                        messages = plugin.messageConfig.data.input,
+                        filler = plugin.filler,
+                        validate = DialogPlanner.shouldValidate(chosenButton, true),
+                        optionByIndex = true,
+                    )
+                    when (bound) {
+                        is DialogValues.Result.Invalid -> {
+                            session.draftValues = bound.drafts
+                            showMappedCustom(player, session, dialog, error = bound.error)
+                        }
+                        is DialogValues.Result.Valid -> {
+                            sessions.remove(player.uniqueId, session)
+                            if (!canSubmitCustom(menu, ctx)) {
+                                menu.open?.let { plugin.actions.run(it.deny, ctx) }
+                                return@run
+                            }
+                            val actionCtx = ctx.with(bound.scope)
+                            if (chosenButton != null && chosenButton.view.stillHolds(ctx) && chosenButton.require.passes(actionCtx, run = true)) {
+                                chosenButton.click?.let { DialogMenus.runStaticAction(plugin, actionCtx, it) }
+                                plugin.actions.run(chosenButton.actions, actionCtx)
+                            }
+                        }
+                    }
+                }, null)
+            },
+            onClose = {
+                if (!answered.compareAndSet(false, true)) return@sendCustom
+                player.scheduler.run(plugin, {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                        val cancelBtn = DialogPlanner.cancelButton(dialog, hasItemsOrPages)
+                        if (cancelBtn != null && cancelBtn.view.stillHolds(ctx) && cancelBtn.require.passes(ctx, run = true)) {
+                            cancelBtn.click?.let { DialogMenus.runStaticAction(plugin, ctx, it) }
+                            plugin.actions.run(cancelBtn.actions, ctx)
+                        }
                         plugin.actions.run(menu.onClose, ctx)
                     }
                 }, null)

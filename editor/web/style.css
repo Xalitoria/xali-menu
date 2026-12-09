@@ -1064,6 +1064,54 @@ input.layout-char { width: 3ch; text-align: center; font-family: ui-monospace, m
 .pocket-tag { position: absolute; right: 2px; bottom: 1px; font-size: 8px; font-weight: 700; padding: 0 2px; border-radius: 2px; background: #1d6b34; color: #fff; pointer-events: none; }
 @media (max-width: 640px) { .pocket-panes { grid-template-columns: 1fr; } }
 
+/* Java 1.21.6+ Dialog and Legacy Java Fallback previews inside the stage */
+.dialog-frame { width: min(560px, 100%); background: radial-gradient(circle at top, #1f222bcc, #111319e8); backdrop-filter: blur(8px); color: #fff; border: 1px solid #3c4254; border-radius: 8px; box-shadow: 0 18px 42px #000b; display: flex; flex-direction: column; max-height: 540px; overflow: hidden; }
+.dialog-header { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 18px 10px; border-bottom: 1px solid #ffffff14; }
+.dialog-title { display: inline-flex; align-items: center; }
+.dialog-warn-icon { display: inline-grid; place-items: center; width: 22px; height: 22px; font-size: 13px; background: #5a5a5a; color: #ffd447; border: 2px solid #a0a0a0; border-right-color: #2b2b2b; border-bottom-color: #2b2b2b; border-radius: 1px; cursor: help; }
+.dialog-scroll { flex: 1; overflow: auto; padding: 16px 24px; display: grid; gap: 14px; justify-items: center; }
+.dialog-body { width: 100%; max-width: 440px; display: grid; gap: 10px; justify-items: center; }
+.dialog-body-text { text-align: center; }
+.dialog-body-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; background: #00000044; border: 1px solid #ffffff1a; border-radius: 4px; }
+.dialog-item-icon { width: 32px; height: 32px; flex: none; display: grid; place-items: center; }
+.dialog-item-desc { display: grid; gap: 2px; min-width: 0; }
+.dialog-inputs { width: 100%; max-width: 420px; display: grid; gap: 12px; }
+.dialog-input { display: grid; gap: 5px; }
+.dialog-input.bool { display: flex; align-items: center; gap: 10px; }
+.dialog-input-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.dialog-input-label { display: inline-flex; align-items: center; }
+.dialog-tag { font-size: 11px; color: #b8c2d9; background: #00000055; padding: 1px 6px; border-radius: 4px; border: 1px solid #ffffff1c; }
+.dialog-textbox { width: 100%; padding: 7px 9px; background: #000000d9; color: #fff; border: 1px solid #a0a0a0; border-radius: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+.dialog-textbox.multi { resize: none; line-height: 1.4; }
+.dialog-checkbox { width: 20px; height: 20px; flex: none; display: inline-grid; place-items: center; background: #000000cc; border: 1px solid #a0a0a0; color: #7ef29d; font-weight: 700; font-size: 14px; }
+.dialog-checkbox.on { border-color: #fff; }
+.dialog-slider { width: 100%; accent-color: #8b8b8b; }
+.dialog-grid { width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(var(--dialog-cols, 2), minmax(0, 1fr)); gap: 8px; }
+.mc-dialog-btn { display: flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 12px; background: linear-gradient(#7d7d7d, #6a6a6a); color: #fff; border: 2px solid #a8a8a8; border-right-color: #363636; border-bottom-color: #363636; border-radius: 0; box-shadow: inset 0 0 0 1px #000; cursor: pointer; }
+.mc-dialog-btn:hover { background: linear-gradient(#8a92b2, #6f7797); border-color: #cfd5f0; border-right-color: #3a4060; border-bottom-color: #3a4060; }
+.mc-dialog-btn.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mc-dialog-btn.option { width: 100%; cursor: default; }
+.mc-dialog-btn.muted-sample { opacity: .75; }
+.mc-dialog-btn.single { min-width: 180px; }
+.dialog-footer { padding: 12px 18px 14px; border-top: 1px solid #ffffff14; background: #00000038; display: flex; justify-content: center; }
+.dialog-footer-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(340px, 100%); }
+.dialog-empty { margin: 8px 0; text-align: center; }
+.legacy-anvil-frame { width: min(440px, 100%); background: #c6c6c6; color: #3f3f3f; border: 3px solid #fff; border-right-color: #555; border-bottom-color: #555; border-radius: 3px; padding: 14px; display: grid; gap: 12px; box-shadow: 0 12px 28px #0009; }
+.legacy-anvil-head { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.legacy-anvil-hammer { font-size: 22px; }
+.legacy-anvil-bar .dialog-textbox { background: #3b3532; border: 2px solid #2b2522; }
+.legacy-anvil-slots { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.legacy-slot { width: 42px; height: 42px; display: grid; place-items: center; background: #8b8b8b; border: 2px solid #373737; border-right-color: #fff; border-bottom-color: #fff; }
+.legacy-slot.result { border-color: #2f8f46; }
+.legacy-plus { font-size: 20px; font-weight: 700; color: #555; }
+.legacy-hint { margin: 0; font-size: 12px; color: #444; text-align: center; }
+.legacy-chat-frame { width: min(460px, 100%); background: #14171fe6; color: #fff; border: 1px solid #3c4254; border-radius: 6px; padding: 14px; display: grid; gap: 8px; }
+.legacy-chat-title { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+.legacy-chat-line { background: #00000066; padding: 5px 8px; border-radius: 2px; }
+.legacy-chat-box { background: #000000aa; border: 1px solid #ffffff26; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; color: #b8c2d9; }
+.legacy-chest-frame { width: min(520px, 100%); }
+.legacy-chest-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; padding: 10px; background: #c6c6c6; }
+
 /* ============================================================================
    Responsive layout overhaul
    1) Medium / Tablet (821px - 1180px): 2-column stage + inspector; Items becomes a slide-over drawer

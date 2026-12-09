@@ -21,6 +21,10 @@ import net.xalitoria.menu.Settings
 import net.xalitoria.menu.model.Activator
 import net.xalitoria.menu.model.BedrockField
 import net.xalitoria.menu.model.BedrockMenu
+import net.xalitoria.menu.model.DialogBodyElement
+import net.xalitoria.menu.model.DialogButton
+import net.xalitoria.menu.model.DialogInputField
+import net.xalitoria.menu.model.DialogMenu
 import net.xalitoria.menu.model.Gate
 import net.xalitoria.menu.model.Item
 import net.xalitoria.menu.model.Menu
@@ -379,7 +383,8 @@ class MenuManager(private val plugin: XaliMenu) {
         val definition = entry.menu
         MenuArgs.problems(definition.args).forEach { problems += it }
         MenuArgs.unknown(definition.args, definition.complete).forEach { problems += "complete gives words for '$it', which isn't one of the args" }
-        if (definition.type != "chest") {
+        val isDialogType = definition.type.equals("dialog", ignoreCase = true)
+        if (definition.type != "chest" && !isDialogType) {
             val resolvedType = runCatching { InventoryType.valueOf(definition.type.uppercase()) }.getOrNull()
             if (resolvedType == null) {
                 problems += "inventory type '${definition.type}' doesn't exist"
@@ -437,6 +442,7 @@ class MenuManager(private val plugin: XaliMenu) {
             }
         }
         bedrockProblems(entry).forEach { problems += it }
+        dialogProblems(entry).forEach { problems += it }
         allActionsOf(definition).filterIsInstance<Actions.Open>().filter { !hasPlaceholder(it.menu) && menu(it.menu) == null }.forEach {
             problems += "opens the menu '${it.menu}', which doesn't exist"
         }
@@ -469,6 +475,68 @@ class MenuManager(private val plugin: XaliMenu) {
             }
             if (id != null && !seenIds.add(id)) add("bedrock.fields has duplicate id '$id'")
         }
+    }
+
+    /** Validates the `dialog` section of [entry], if present. */
+    private fun dialogProblems(entry: LoadedMenu): List<String> = buildList {
+        val definition = entry.menu
+        val cfg = definition.dialog
+        if (cfg == null) {
+            if (definition.type.equals("dialog", ignoreCase = true) && definition.items.isEmpty() && definition.pages == null) {
+                add("type is 'dialog' with neither a dialog section nor items")
+            }
+            return@buildList
+        }
+        cfg.fallbackMenu?.takeIf { it.isNotBlank() }?.let { target ->
+            if (target.equals(entry.name, ignoreCase = true)) add("dialog.fallback-menu points to '${entry.name}' itself")
+            else if (menu(target) == null) add("dialog.fallback-menu points to '$target', which doesn't exist")
+        }
+        if (cfg.fallback == DialogMenu.FallbackMode.MENU && cfg.fallbackMenu.isNullOrBlank()) {
+            add("dialog.fallback is MENU, which needs fallback-menu")
+        }
+        val effectiveKind = cfg.effectiveKind(definition.items.isNotEmpty() || definition.pages != null)
+        if (effectiveKind == DialogMenu.Kind.DIALOG_LIST) {
+            if (cfg.dialogs.isEmpty()) add("dialog.kind is DIALOG_LIST, which needs at least one menu in dialogs")
+            for (child in cfg.dialogs) {
+                if (child.equals(entry.name, ignoreCase = true)) add("dialog.dialogs lists '${entry.name}' itself")
+                else if (menu(child) == null) add("dialog.dialogs lists '$child', which doesn't exist")
+            }
+        }
+        if (effectiveKind == DialogMenu.Kind.MULTI_ACTION && cfg.buttons.isEmpty() && definition.items.isEmpty() && definition.pages == null) {
+            add("dialog.kind is MULTI_ACTION, which needs buttons or menu items")
+        }
+        val seenIds = HashSet<String>()
+        for (field in cfg.inputs) {
+            if (!seenIds.add(field.id)) add("dialog.inputs has duplicate id '${field.id}'")
+            if (field is DialogInputField.SingleOption) {
+                val seenOpts = HashSet<String>()
+                for (opt in field.options) {
+                    if (!seenOpts.add(opt.id)) add("dialog.inputs '${field.id}' has duplicate option id '${opt.id}'")
+                }
+            }
+        }
+        cfg.body.forEachIndexed { index, element ->
+            if (element is DialogBodyElement.Item) {
+                plugin.items.validate(element.item).forEach { add("dialog.body[${index}].item: $it") }
+            }
+        }
+        fun checkButton(label: String, button: DialogButton?) {
+            if (button == null) return
+            button.material?.takeIf { it.isNotBlank() && !hasPlaceholder(it) }?.let { mat ->
+                if (ItemFactory.material(mat) == null) add("$label: material '$mat' isn't an item")
+            }
+            val click = button.click
+            if (click != null && click.action == net.xalitoria.menu.model.DialogStaticAction.ActionKind.SHOW_DIALOG &&
+                !hasPlaceholder(click.value) && menu(click.value) == null
+            ) {
+                add("$label: click.value opens '${click.value}', which doesn't exist")
+            }
+        }
+        checkButton("dialog.action", cfg.action)
+        checkButton("dialog.confirm", cfg.confirm)
+        checkButton("dialog.cancel", cfg.cancel)
+        checkButton("dialog.exit", cfg.exit)
+        cfg.buttons.forEachIndexed { i, btn -> checkButton("dialog.buttons[$i]", btn) }
     }
 
     /** Every action reachable in [definition], walking nested actions (`delay`, `chance`, `all`, `random`, `run-for`, `input`) and gates' `deny` lists. */
@@ -539,6 +607,29 @@ class MenuManager(private val plugin: XaliMenu) {
             cfg.cancel?.let { c -> visitGate(c.require); c.actions.forEach(::visit) }
             cfg.onSubmit.forEach(::visit)
             cfg.onClose.forEach(::visit)
+        }
+        definition.dialog?.let { cfg ->
+            fun visitButton(button: DialogButton?) {
+                if (button == null) return
+                visitGate(button.view)
+                visitGate(button.require)
+                button.actions.forEach(::visit)
+            }
+            cfg.body.forEach { el ->
+                when (el) {
+                    is DialogBodyElement.Text -> visitGate(el.view)
+                    is DialogBodyElement.Item -> {
+                        visitGate(el.view)
+                        visitItem(el.item)
+                    }
+                }
+            }
+            cfg.inputs.forEach { visitGate(it.view) }
+            visitButton(cfg.action)
+            visitButton(cfg.confirm)
+            visitButton(cfg.cancel)
+            visitButton(cfg.exit)
+            cfg.buttons.forEach(::visitButton)
         }
     }
 
@@ -623,6 +714,78 @@ class MenuManager(private val plugin: XaliMenu) {
 
         val token = nextOpenToken(player)
         val profile = Clients.profile(player)
+        when (val dialogRoute = DialogPlanner.plan(menu, profile, Clients.dialogs(player), plugin.bedrockForms.available)) {
+            is DialogRoute.FallbackRedirect -> {
+                if (depth < 4) {
+                    val redirected = menu(dialogRoute.menu)
+                    if (redirected != null) {
+                        open(player, redirected, args, depth + 1)
+                        return
+                    }
+                    plugin.logger.warning("Menu '${target.name}' redirects legacy Java players to '${dialogRoute.menu}', which doesn't exist")
+                } else {
+                    plugin.logger.warning("Menu '${target.name}' exceeded the fallback redirect limit")
+                }
+            }
+            is DialogRoute.NativeDialog -> {
+                val hadInventory = closeCurrentViews(player)
+                plugin.bedrockForms.close(player)
+                if (hadInventory) {
+                    player.closeInventory()
+                    // Closing an inventory runs on the current tick and would dismiss a dialog opened before it.
+                    player.scheduler.runDelayed(plugin, {
+                        if (!player.isOnline || player.isDead || !isCurrentToken(player, token)) return@runDelayed
+                        if (views[player.uniqueId] != null || plugin.dialogFallbacks.session(player) != null) return@runDelayed
+                        if (menu(target.name)?.menu != menu) return@runDelayed
+                        plugin.dialogMenus.open(player, target, dialogRoute.dialog, ctx)
+                    }, null, 1)
+                } else {
+                    plugin.dialogMenus.open(player, target, dialogRoute.dialog, ctx)
+                }
+                return
+            }
+            is DialogRoute.BedrockMapped -> {
+                val hadInventory = closeCurrentViews(player)
+                plugin.dialogMenus.close(player)
+                if (hadInventory) {
+                    player.closeInventory()
+                    // Give Geyser a moment to close the chest screen before sending the form.
+                    player.scheduler.runDelayed(plugin, {
+                        if (!player.isOnline || !isCurrentToken(player, token)) return@runDelayed
+                        if (views[player.uniqueId] != null || plugin.bedrockForms.session(player) != null) return@runDelayed
+                        if (menu(target.name)?.menu != menu) return@runDelayed
+                        plugin.bedrockForms.openMappedDialog(player, target, dialogRoute.dialog, ctx, dialogRoute.presentation)
+                    }, null, 2)
+                    return
+                }
+                if (plugin.bedrockForms.openMappedDialog(player, target, dialogRoute.dialog, ctx, dialogRoute.presentation)) return
+            }
+            is DialogRoute.AnvilPrompt -> {
+                val hadInventory = closeCurrentViews(player)
+                plugin.dialogMenus.close(player)
+                plugin.bedrockForms.close(player)
+                if (hadInventory) player.closeInventory()
+                plugin.dialogFallbacks.openPrompt(player, target, dialogRoute.dialog, dialogRoute.field, ctx, Prompt.Channel.ANVIL)
+                return
+            }
+            is DialogRoute.ChatPrompt -> {
+                val hadInventory = closeCurrentViews(player)
+                plugin.dialogMenus.close(player)
+                plugin.bedrockForms.close(player)
+                if (hadInventory) player.closeInventory()
+                plugin.dialogFallbacks.openPrompt(player, target, dialogRoute.dialog, dialogRoute.field, ctx, Prompt.Channel.CHAT)
+                return
+            }
+            is DialogRoute.SynthesizedInventory -> {
+                closeCurrentViews(player)
+                plugin.dialogMenus.close(player)
+                plugin.bedrockForms.close(player)
+                plugin.dialogFallbacks.openInventory(player, target, dialogRoute.dialog, ctx)
+                return
+            }
+            DialogRoute.MenuInventory, null -> Unit
+        }
+
         when (val presentation = BedrockPlanner.plan(menu, profile, plugin.config.data.bedrock)) {
             is Presentation.Redirect -> {
                 if (depth < 4) {
@@ -638,11 +801,9 @@ class MenuManager(private val plugin: XaliMenu) {
             }
             Presentation.SimpleForm, Presentation.ModalForm, Presentation.CustomForm -> {
                 if (plugin.bedrockForms.available) {
-                    val hadInventory = views.remove(player.uniqueId)
-                    hadInventory?.closing = true
-                    hadInventory?.stopTasks()
-                    plugin.screens.end(player, resync = hadInventory != null)
-                    if (hadInventory != null) {
+                    val hadInventory = closeCurrentViews(player)
+                    plugin.dialogMenus.close(player)
+                    if (hadInventory) {
                         player.closeInventory()
                         // Give Geyser a moment to close the chest screen on Bedrock before sending the form (otherwise Bedrock drops it as USER_BUSY).
                         player.scheduler.runDelayed(plugin, {
@@ -659,13 +820,15 @@ class MenuManager(private val plugin: XaliMenu) {
             Presentation.Inventory -> Unit
         }
 
+        plugin.dialogMenus.close(player)
+        plugin.dialogFallbacks.close(player)
         plugin.bedrockForms.close(player)
         val view = MenuView(
             plugin, target.name, menu, ctx, target.bySlot, target.inventoryBySlot, profile,
             target.pagedSlots, target.pagedTemplates, target.animationFrames, target.pageDependentItems,
         )
         val title = view.openTitle()
-        val inventory = if (menu.type == "chest") {
+        val inventory = if (menu.type == "chest" || menu.type.equals("dialog", ignoreCase = true)) {
             val rows = menu.size.coerceIn(9, 54) / 9 * 9
             Bukkit.createInventory(view, rows, title)
         } else {
@@ -701,8 +864,19 @@ class MenuManager(private val plugin: XaliMenu) {
         plugin.actions.run(menu.onOpen, view.ctx)
     }
 
+    /** Marks any active inventory [MenuView] or fallback chest holder for [player] as closing and stops its tasks. @return whether an inventory was open */
+    private fun closeCurrentViews(player: Player): Boolean {
+        val hadView = views.remove(player.uniqueId)
+        hadView?.closing = true
+        hadView?.stopTasks()
+        plugin.screens.end(player, resync = hadView != null)
+        val hadFallback = plugin.dialogFallbacks.session(player) != null
+        if (hadFallback) plugin.dialogFallbacks.left(player)
+        return hadView != null || hadFallback
+    }
+
     /**
-     * Immediately marks any open menu as closing, cancels deferred Bedrock opens, closes any Bedrock form, and closes
+     * Immediately marks any open menu as closing, cancels deferred Bedrock opens, closes any Bedrock form or dialog, and closes
      * the inventory window on the player's scheduler. Used before proxy transfers (`connect`) so in-flight clicks
      * cannot execute during handoff.
      */
@@ -712,6 +886,8 @@ class MenuManager(private val plugin: XaliMenu) {
         active?.closing = true
         active?.stopTasks()
         plugin.screens.end(player, resync = false)
+        plugin.dialogMenus.close(player)
+        plugin.dialogFallbacks.close(player)
         plugin.bedrockForms.close(player)
         player.scheduler.run(plugin, {
             if (!player.isOnline || !player.isConnected) return@run
@@ -750,6 +926,8 @@ class MenuManager(private val plugin: XaliMenu) {
             it.closing = true
             it.stopTasks()
         }
+        plugin.dialogMenus.left(player)
+        plugin.dialogFallbacks.left(player)
         plugin.bedrockForms.left(player)
         plugin.screens.end(player, resync = false)
     }
@@ -767,6 +945,8 @@ class MenuManager(private val plugin: XaliMenu) {
             runCatching { view.player.closeInventory() }
             runCatching { plugin.screens.end(view.player, resync = false) }
         }
+        plugin.dialogMenus.closeAll()
+        plugin.dialogFallbacks.closeAll()
         plugin.bedrockForms.closeAll()
     }
 

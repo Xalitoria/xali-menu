@@ -97,7 +97,11 @@ export class App {
       },
       // A key that takes a value of one of the game's registries (an enchantment, an effect, a dye color...) or loaded menus is a searchable combobox.
       registry: (field) => {
-        if (field?.owner === 'Action:open' && field?.key === 'menu' && this.menuNames.length > 0) {
+        if (this.menuNames.length > 0 && (
+          (field?.owner === 'Action:open' && field?.key === 'menu')
+          || (field?.owner === 'BedrockMenu' && field?.key === 'menu')
+          || (field?.owner === 'DialogMenu' && (field?.key === 'fallback-menu' || field?.key === 'dialogs'))
+        )) {
           return this.menuNames.map((id) => [id, id])
         }
         return registryChoices(field)

@@ -13,8 +13,10 @@ import { GlyphBar } from './glyphbar.js'
 import { TEMPLATE, EMPTY, isPaged, listedSlots } from './pages.js'
 import { pagesView, valuesBar } from './pagesPanel.js'
 import { matrixEditor } from './layouteditor.js'
-import { DEVICES, deviceById, presentationFor, titleForDevice } from './bedrock.js'
+import { DEVICES, deviceById, titleForDevice } from './bedrock.js'
 import { bedrockBanner, bedrockFormView, pocketInventoryView } from './bedrockPreview.js'
+import { stagePresentationFor } from './dialog.js'
+import { dialogBanner, dialogView, legacyFallbackView } from './dialogPreview.js'
 import { evaluateItemMeta, itemPropertyGroup, GROUP_ORDER } from './itemMeta.js'
 
 const UNSAFE_KEY = 'xm-unsafe-mode'
@@ -25,8 +27,8 @@ function readUnsafeFlag() {
 /** The first fields of an item's form. */
 const ITEM_FIRST = ['material', 'skull', 'name', 'lore', 'amount', 'slot', 'slots', 'inventory-slots', 'view', 'click', 'accept', 'bedrock']
 
-/** The inventory types the menu file accepts and the editor can draw. */
-export const TYPES = [['chest', 'Chest'], ['hopper', 'Hopper (5 slots)'], ['dispenser', 'Dispenser (9 slots)'], ['dropper', 'Dropper (9 slots)'], ['shulker_box', 'Shulker box (27 slots)'], ['barrel', 'Barrel (27 slots)']]
+/** The inventory and dialog types the menu file accepts and the editor can draw. */
+export const TYPES = [['chest', 'Chest'], ['dialog', 'Dialog (Java 1.21.6+)'], ['hopper', 'Hopper (5 slots)'], ['dispenser', 'Dispenser (9 slots)'], ['dropper', 'Dropper (9 slots)'], ['shulker_box', 'Shulker box (27 slots)'], ['barrel', 'Barrel (27 slots)']]
 
 /** The rows a chest can have, as the choices of `size`. */
 export const SIZES = [1, 2, 3, 4, 5, 6].map((rows) => [String(rows * 9), `${rows} ${rows === 1 ? 'row' : 'rows'} (${rows * 9} slots)`])
@@ -38,6 +40,7 @@ export const GROUPS = [
   { id: 'matrix', label: 'Matrix', keys: ['matrix'], hint: 'Draw the whole menu as a single character grid mapped to items.' },
   { id: 'pages', label: 'Pages', keys: ['pages'], hint: 'List the elements of a catalog, a page at a time.' },
   { id: 'animation', label: 'Animation', keys: ['animation'], hint: 'Frames that play over the menu once it is open.' },
+  { id: 'dialog', label: 'Dialog', keys: ['dialog'], hint: 'Native Java 1.21.6+ dialog screen with automatic Bedrock form and legacy Java fallbacks.' },
   { id: 'bedrock', label: 'Bedrock', keys: ['bedrock'], hint: 'Bedrock Edition forms, device targeting and touch/controller interaction overrides.' },
 ]
 
@@ -168,10 +171,27 @@ export class EditorTab {
     this.lastBox = this.boxKey()
     const { app } = this
     const device = deviceById(this.device)
-    const presentation = presentationFor(this.menu, device, this.bedrockDefault)
+    const presentation = stagePresentationFor(this.menu, device, this.bedrockDefault)
     const isBedrock = device.edition === 'BEDROCK'
+    const isDialog = presentation.kind === 'dialog'
+    const isLegacyFallback = presentation.kind === 'anvil-fallback' || presentation.kind === 'chat-fallback' || presentation.kind === 'chest-fallback' || (presentation.kind === 'redirect' && presentation.fromDialog)
     const isPocketInventory = isBedrock && presentation.kind === 'inventory' && device.ui === 'POCKET'
-    this.stage.classList.toggle('bedrock-stage', isBedrock && (presentation.kind !== 'inventory' || isPocketInventory))
+    const nonCanvas = isDialog || isLegacyFallback || (isBedrock && (presentation.kind !== 'inventory' || isPocketInventory))
+    this.stage.classList.toggle('bedrock-stage', nonCanvas)
+    if (isDialog) {
+      fill(this.stage,
+        dialogBanner(app, device, presentation),
+        h('div', { class: 'bedrock-canvas dialog-canvas' }, dialogView(app, device, presentation)))
+      this.pager?.replaceWith(this.pager = this.pagerView())
+      return
+    }
+    if (isLegacyFallback) {
+      fill(this.stage,
+        dialogBanner(app, device, presentation),
+        h('div', { class: 'bedrock-canvas' }, legacyFallbackView(app, device, presentation)))
+      this.pager?.replaceWith(this.pager = this.pagerView())
+      return
+    }
     if (isBedrock && (presentation.kind !== 'inventory' || isPocketInventory)) {
       fill(this.stage,
         bedrockBanner(app, device, presentation, this.bedrockDefault),
@@ -182,7 +202,10 @@ export class EditorTab {
     const shown = app.shownMenu()
     const preview = isBedrock ? { ...shown, title: titleForDevice(shown, device) } : shown
     app.inventory.draw({ width, height }, { menu: preview, listed: new Set(listedSlots(this.menu.pages)), painting: app.painting, peers: app.peersForMenu(app.name) })
-    fill(this.stage, ...(isBedrock ? [bedrockBanner(app, device, presentation, this.bedrockDefault), this.app.inventory.root] : [this.app.inventory.root]))
+    const banner = isBedrock
+      ? bedrockBanner(app, device, presentation, this.bedrockDefault)
+      : (presentation.fromDialog ? dialogBanner(app, device, presentation) : null)
+    fill(this.stage, ...(banner ? [banner, this.app.inventory.root] : [this.app.inventory.root]))
     this.pager?.replaceWith(this.pager = this.pagerView())
     // The window opens in the middle of the stage, and stays where it was dragged to.
     if (this.app.centerStage) { this.pan = { x: 0, y: 0 }; this.app.centerStage = false }

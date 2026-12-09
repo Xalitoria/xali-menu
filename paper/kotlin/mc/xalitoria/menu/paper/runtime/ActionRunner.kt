@@ -58,17 +58,21 @@ class ActionRunner(private val plugin: XaliMenu) : Host {
     override fun close(player: Player) {
         plugin.menus.nextOpenToken(player)
         player.scheduler.run(plugin, {
+            plugin.dialogMenus.close(player)
+            plugin.dialogFallbacks.close(player)
             plugin.bedrockForms.close(player)
             player.closeInventory()
         }, null)
     }
 
     override fun refresh(player: Player) {
-        plugin.menus.view(player)?.draw(force = true) ?: plugin.bedrockForms.refresh(player)
+        plugin.menus.view(player)?.draw(force = true)
+            ?: if (!plugin.dialogMenus.refresh(player) && !plugin.dialogFallbacks.refresh(player)) plugin.bedrockForms.refresh(player) else Unit
     }
 
     override fun page(player: Player, relative: Boolean, value: Int) {
-        plugin.menus.view(player)?.turn(relative, value) ?: plugin.bedrockForms.turn(player, relative, value)
+        plugin.menus.view(player)?.turn(relative, value)
+            ?: if (!plugin.dialogMenus.turn(player, relative, value)) plugin.bedrockForms.turn(player, relative, value) else Unit
     }
 }
 

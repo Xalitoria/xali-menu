@@ -44,6 +44,7 @@ export function check(schema, menu, known = null, { normalized: alreadyNormalize
   const normalized = alreadyNormalized ? menu : normalize(schema, menu)
   slots(normalized, problems)
   bedrock(normalized, problems)
+  dialog(normalized, problems)
   safety(normalized, problems, known)
   return problems
 }
@@ -187,7 +188,7 @@ function slots(menu, problems) {
     if (count % 9 !== 0 || count < 9 || count > 54) problems.push({ path: ['size'], message: `size ${count} is not 9, 18, … 54` })
   } else {
     const type = String(menu.type ?? '').trim().toLowerCase()
-    if (type && !SAFE_CONTAINER_TYPES.has(type)) {
+    if (type && type !== 'dialog' && !SAFE_CONTAINER_TYPES.has(type)) {
       problems.push({ path: ['type'], message: `inventory type '${menu.type}' has vanilla slot/recipe logic; prefer chest, hopper, dispenser, dropper, shulker_box or barrel` })
     }
   }
@@ -244,6 +245,86 @@ function bedrock(menu, problems) {
   })
 }
 
+const DIALOG_INPUT_ID = /^[A-Za-z0-9_]+$/
+
+/** Dialog menu checks: input ids, option/range bounds, regex compilation and fallback/kind completeness. */
+function dialog(menu, problems) {
+  const cfg = menu.dialog
+  const isDialogType = String(menu.type ?? '').trim().toLowerCase() === 'dialog'
+  const hasItems = Object.keys(menu.items ?? {}).length > 0 || Boolean(menu.pages)
+  if (!isObject(cfg)) {
+    if (isDialogType && !hasItems) {
+      problems.push({ path: ['type'], message: "type is 'dialog' with neither a dialog section nor items" })
+    }
+    return
+  }
+  const rawKind = String(cfg.kind ?? 'AUTO').toUpperCase()
+  const kind = rawKind !== 'AUTO' ? rawKind
+    : (cfg.confirm || cfg.cancel) ? 'CONFIRMATION'
+      : (Array.isArray(cfg.dialogs) && cfg.dialogs.length) ? 'DIALOG_LIST'
+        : (Array.isArray(cfg.buttons) && cfg.buttons.length) ? 'MULTI_ACTION'
+          : (Array.isArray(cfg.inputs) && cfg.inputs.length) ? 'CONFIRMATION'
+            : cfg.action ? 'NOTICE'
+              : hasItems ? 'MULTI_ACTION' : 'NOTICE'
+
+  if (String(cfg.fallback ?? 'AUTO').toUpperCase() === 'MENU' && !String(cfg['fallback-menu'] ?? '').trim()) {
+    problems.push({ path: ['dialog', 'fallback-menu'], message: 'fallback is MENU, which needs fallback-menu' })
+  }
+  if (kind === 'DIALOG_LIST' && (!Array.isArray(cfg.dialogs) || cfg.dialogs.length === 0)) {
+    problems.push({ path: ['dialog', 'dialogs'], message: 'DIALOG_LIST needs at least one menu in dialogs' })
+  }
+  if (kind === 'MULTI_ACTION' && (!Array.isArray(cfg.buttons) || cfg.buttons.length === 0) && !hasItems) {
+    problems.push({ path: ['dialog', 'buttons'], message: 'MULTI_ACTION needs buttons or menu items' })
+  }
+
+  const inputs = Array.isArray(cfg.inputs) ? cfg.inputs : []
+  const seen = new Set()
+  inputs.forEach((field, index) => {
+    if (!isObject(field)) return
+    const type = String(field.type ?? '').toLowerCase()
+    const path = ['dialog', 'inputs', index]
+    if (typeof field.id === 'string') {
+      const id = field.id.trim()
+      if (!id || !DIALOG_INPUT_ID.test(id)) {
+        problems.push({ path: [...path, 'id'], message: `dialog input id '${field.id}' must use only letters, digits and underscores` })
+      } else if (seen.has(id)) {
+        problems.push({ path: [...path, 'id'], message: `duplicate input id '${id}'` })
+      } else {
+        seen.add(id)
+      }
+    }
+    if (type === 'text' && typeof field.match === 'string' && field.match) {
+      try { new RegExp(field.match) } catch (e) {
+        problems.push({ path: [...path, 'match'], message: `invalid regex '${field.match}': ${e.message}` })
+      }
+    }
+    if (type === 'number-range') {
+      const start = typeof field.start === 'number' ? field.start : 0
+      const end = typeof field.end === 'number' ? field.end : 100
+      if (end <= start) problems.push({ path: [...path, 'end'], message: `end (${end}) must be greater than start (${start})` })
+      if (typeof field.step === 'number' && field.step <= 0) problems.push({ path: [...path, 'step'], message: `step (${field.step}) must be positive` })
+      if (typeof field.initial === 'number' && (field.initial < start || field.initial > end)) {
+        problems.push({ path: [...path, 'initial'], message: `initial (${field.initial}) must be between ${start} and ${end}` })
+      }
+    }
+    if (type === 'single-option') {
+      const opts = Array.isArray(field.options) ? field.options : []
+      if (opts.length === 0) problems.push({ path: [...path, 'options'], message: 'single-option needs at least one option' })
+      let initials = 0
+      const optIds = new Set()
+      opts.forEach((opt, oi) => {
+        if (!isObject(opt)) return
+        if (opt.initial) initials++
+        const oid = String(opt.id ?? '').trim()
+        if (!oid) problems.push({ path: [...path, 'options', oi, 'id'], message: 'option id cannot be empty' })
+        else if (optIds.has(oid)) problems.push({ path: [...path, 'options', oi, 'id'], message: `duplicate option id '${oid}'` })
+        else optIds.add(oid)
+      })
+      if (initials > 1) problems.push({ path: [...path, 'options'], message: 'single-option can have at most one initial option' })
+    }
+  })
+}
+
 /**
  * Items whose material is not an item that [known] (see `knownItems`) lists: a key of the game that does not exist, or an item that the server's plugin of that source does not have,
  * with the one it was probably meant to be, as the plugin says it. A source the editor has no list of (heads, another plugin's items) and text with a placeholder are left alone.
@@ -276,6 +357,21 @@ function materials(menu, known, problems) {
       if (!isObject(frame?.items)) return
       for (const [id, item] of Object.entries(frame.items)) checkMaterial(item, ['animation', 'frames', fi, 'items', id], known, problems)
     })
+  }
+  if (isObject(menu.dialog)) {
+    if (Array.isArray(menu.dialog.body)) {
+      menu.dialog.body.forEach((el, bi) => {
+        if (isObject(el) && String(el.type ?? '').toLowerCase() === 'item' && isObject(el.item)) {
+          checkMaterial(el.item, ['dialog', 'body', bi, 'item'], known, problems)
+        }
+      })
+    }
+    const checkBtn = (btn, path) => { if (isObject(btn) && btn.material) checkMaterial({ material: btn.material }, path, known, problems) }
+    checkBtn(menu.dialog.action, ['dialog', 'action'])
+    checkBtn(menu.dialog.confirm, ['dialog', 'confirm'])
+    checkBtn(menu.dialog.cancel, ['dialog', 'cancel'])
+    checkBtn(menu.dialog.exit, ['dialog', 'exit'])
+    if (Array.isArray(menu.dialog.buttons)) menu.dialog.buttons.forEach((b, bi) => checkBtn(b, ['dialog', 'buttons', bi]))
   }
 }
 

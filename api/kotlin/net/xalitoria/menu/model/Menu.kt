@@ -21,7 +21,7 @@ data class Menu(
     @EncodeDefault
     @Within(9, 54)
     val size: Int = 54,
-    /** `chest`, or the name of another inventory type, such as `hopper` or `dispenser`. */
+    /** `chest`, `dialog`, or the name of another inventory type, such as `hopper` or `dispenser`. */
     val type: String = "chest",
     /** The commands that open the menu. An entry of several words is not registered as a command. */
     val commands: List<String> = [],
@@ -61,6 +61,8 @@ data class Menu(
     val pages: Pages? = null,
     /** How this menu is displayed and interacted with by Bedrock Edition players (through Floodgate or Geyser). */
     val bedrock: BedrockMenu? = null,
+    /** Native Java 1.21.6+ dialog screen for this menu, with automatic Bedrock form and legacy Java fallback mappings. */
+    val dialog: DialogMenu? = null,
 ) {
     init {
         matrix?.map?.forEach { [character, name] ->

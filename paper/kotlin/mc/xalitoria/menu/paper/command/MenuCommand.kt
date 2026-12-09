@@ -290,7 +290,12 @@ object MenuCommand {
         }
         val menu = entry.menu
         val frames = menu.animation?.frames?.size
-        val kind = listOfNotNull("paged".takeIf { menu.pages != null }, "animated".takeIf { frames != null }, "bedrock".takeIf { menu.bedrock != null }).ifEmpty { listOf("simple") }.joinToString(", ")
+        val kind = listOfNotNull(
+            "dialog".takeIf { menu.dialog != null || menu.type.equals("dialog", ignoreCase = true) },
+            "paged".takeIf { menu.pages != null },
+            "animated".takeIf { frames != null },
+            "bedrock".takeIf { menu.bedrock != null },
+        ).ifEmpty { listOf("simple") }.joinToString(", ")
         sender info toolMsg.infoHeader(plugin.filler, entry.name, kind)
         fun line(label: String, value: Any?) {
             if (value != null) sender info toolMsg.infoLine(plugin.filler, label, value.toString())
@@ -312,6 +317,16 @@ object MenuCommand {
                 b.ui.takeIf { it.isNotEmpty() }?.joinToString("/", prefix = "ui="),
             ).joinToString(", ")
             line("bedrock", if (scope.isEmpty()) target else "$target ($scope)")
+        }
+        menu.dialog?.let { d ->
+            val effective = d.effectiveKind(menu.items.isNotEmpty() || menu.pages != null)
+            val details = listOfNotNull(
+                "${d.inputs.size} inputs".takeIf { d.inputs.isNotEmpty() },
+                "${d.buttons.size} buttons".takeIf { d.buttons.isNotEmpty() },
+                "bedrock=${if (d.bedrockMapping) "auto" else "off"}",
+                "fallback=${d.fallbackMenu?.let { "menu:$it" } ?: d.fallback.name.lowercase()}",
+            ).joinToString(", ")
+            line("dialog", "$effective ($details)")
         }
         line("open-with", menu.openWith.joinToString { it::class.simpleName.orEmpty() }.ifEmpty { null })
         line("open gate", menu.open?.let { "${it.require.size} checks" })
@@ -361,16 +376,34 @@ object MenuCommand {
             return Command.SINGLE_SUCCESS
         }
         val view = plugin.menus.view(target)
-        val bedrockSession = if (view == null) plugin.bedrockForms.session(target) else null
-        if (view == null && bedrockSession == null) {
+        val dialogSession = if (view == null) plugin.dialogMenus.session(target) else null
+        val fallbackSession = if (view == null && dialogSession == null) plugin.dialogFallbacks.session(target) else null
+        val bedrockSession = if (view == null && dialogSession == null && fallbackSession == null) plugin.bedrockForms.session(target) else null
+        if (view == null && dialogSession == null && fallbackSession == null && bedrockSession == null) {
             sender fail toolMsg.inspectClosed(plugin.filler, target.name)
+            return Command.SINGLE_SUCCESS
+        }
+        if (dialogSession != null) {
+            val profile = Clients.profile(target)
+            val kind = dialogSession.dialog.effectiveKind(dialogSession.target.menu.items.isNotEmpty() || dialogSession.target.menu.pages != null)
+            sender info toolMsg.inspectHeader(plugin.filler, target.name, dialogSession.name)
+            sender info "client: ${profile.edition.name.lowercase()} (${profile.os.name.lowercase()}, ${profile.input.name.lowercase()}, ${profile.ui.name.lowercase()})".verbatim()
+            sender info "java dialog: $kind, ${dialogSession.renderedInputs.size} inputs, page ${dialogSession.page + 1}".verbatim()
+            return Command.SINGLE_SUCCESS
+        }
+        if (fallbackSession != null) {
+            val profile = Clients.profile(target)
+            sender info toolMsg.inspectHeader(plugin.filler, target.name, fallbackSession.name)
+            sender info "client: ${profile.edition.name.lowercase()} (${profile.os.name.lowercase()}, ${profile.input.name.lowercase()}, ${profile.ui.name.lowercase()})".verbatim()
+            sender info "legacy dialog fallback chest: ${fallbackSession.drafts.size} inputs, page ${fallbackSession.page + 1}".verbatim()
             return Command.SINGLE_SUCCESS
         }
         if (bedrockSession != null) {
             val profile = Clients.profile(target)
             sender info toolMsg.inspectHeader(plugin.filler, target.name, bedrockSession.name)
             sender info "client: ${profile.edition.name.lowercase()} (${profile.os.name.lowercase()}, ${profile.input.name.lowercase()}, ${profile.ui.name.lowercase()})".verbatim()
-            sender info "bedrock form: ${bedrockSession.presentation::class.simpleName}, page ${bedrockSession.page + 1}".verbatim()
+            val mapped = if (bedrockSession.mappedDialog != null) " (auto-mapped from dialog)" else ""
+            sender info "bedrock form: ${bedrockSession.presentation::class.simpleName}$mapped, page ${bedrockSession.page + 1}".verbatim()
             return Command.SINGLE_SUCCESS
         }
         // The view belongs to the player's region thread; the report is made there and sent from there.

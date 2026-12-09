@@ -8,6 +8,7 @@ import { mcTextCanvas } from './textpreview.js'
 import { viewOf } from './scale.js'
 import { TEMPLATE } from './pages.js'
 import { titleForDevice, simpleFormButtons, pocketGrid, compatibilityNotes } from './bedrock.js'
+import { dialogToBedrockForm, dialogCompatibilityNotes } from './dialog.js'
 import { inventoryEntries } from './placement.js'
 
 const DEFAULT_MODES = [
@@ -24,15 +25,20 @@ const mcText = (text, options = {}) => mcTextCanvas(services.text, text, options
  */
 export function bedrockBanner(app, device, presentation, defaultMode) {
   const menu = app.store.value
-  const notes = compatibilityNotes(menu, device, defaultMode)
+  const notes = presentation.fromDialog
+    ? dialogCompatibilityNotes(menu, device)
+    : [...compatibilityNotes(menu, device, defaultMode), ...dialogCompatibilityNotes(menu, device)]
+  const suffix = presentation.fromDialog ? ' (auto-mapped from dialog)' : ''
   const label = {
     inventory: `Inventory (${device.ui === 'POCKET' ? 'Pocket UI · 6-col' : 'Classic UI · 9-col'})`,
     redirect: `Redirects to ${presentation.menu}`,
-    simple: menu.bedrock?.buttons?.length ? 'Bedrock SimpleForm (custom buttons)' : 'Bedrock SimpleForm (auto-converted)',
-    modal: 'Bedrock ModalForm',
-    custom: 'Bedrock CustomForm',
+    simple: presentation.fromDialog
+      ? `Bedrock SimpleForm${suffix}`
+      : (menu.bedrock?.buttons?.length ? 'Bedrock SimpleForm (custom buttons)' : 'Bedrock SimpleForm (auto-converted)'),
+    modal: `Bedrock ModalForm${suffix}`,
+    custom: `Bedrock CustomForm${suffix}`,
   }[presentation.kind] ?? presentation.kind
-  const modeSelect = h('select', {
+  const modeSelect = !presentation.fromDialog && h('select', {
     class: 'small bedrock-mode-select',
     title: 'Simulated config.yml bedrock.default-mode',
     onchange: () => { app.editor.bedrockDefault = modeSelect.value; app.editor.drawStage() },
@@ -42,6 +48,7 @@ export function bedrockBanner(app, device, presentation, defaultMode) {
       h('span', { class: 'bedrock-pill' }, `${device.label} · ${label}`),
       h('div', { class: 'bedrock-banner-actions' },
         modeSelect,
+        presentation.fromDialog && h('button', { class: 'small', onclick: () => { app.editor.popover = 'dialog'; app.draw() } }, 'Dialog settings'),
         h('button', { class: 'small', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, 'Bedrock settings'))),
     notes.length > 0 && h('ul', { class: 'bedrock-notes' },
       notes.map((n) => h('li', { class: n.level }, n.message))))
@@ -112,8 +119,10 @@ export function pocketInventoryView(app, device) {
 export function bedrockFormView(app, device, presentation) {
   const menu = app.store.value
   const shown = app.shownMenu()
-  const cfg = menu.bedrock ?? {}
-  const title = titleForDevice(shown, device)
+  const mapped = presentation.fromDialog ? dialogToBedrockForm(menu, shown, { page: app.page, pages: app.previewPages() }) : null
+  const cfg = mapped ?? (menu.bedrock ?? {})
+  const title = mapped ? mapped.title : titleForDevice(shown, device)
+  const targetPopover = mapped ? 'dialog' : 'bedrock'
   const narrow = device.device === 'MOBILE'
 
   if (presentation.kind === 'redirect') {
@@ -140,8 +149,8 @@ export function bedrockFormView(app, device, presentation) {
       h('div', { class: 'bedrock-body' },
         cfg.content && h('div', { class: 'bedrock-content' }, mcText(cfg.content, contentOpts)),
         h('div', { class: 'bedrock-modal-actions' },
-          h('button', { class: 'bedrock-btn', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, mcText(confirmText, modalBtnOpts)),
-          h('button', { class: 'bedrock-btn', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, mcText(cancelText, modalBtnOpts)))))
+          h('button', { class: 'bedrock-btn', onclick: () => { app.editor.popover = targetPopover; app.draw() } }, mcText(confirmText, modalBtnOpts)),
+          h('button', { class: 'bedrock-btn', onclick: () => { app.editor.popover = targetPopover; app.draw() } }, mcText(cancelText, modalBtnOpts)))))
   }
 
   if (presentation.kind === 'custom') {
@@ -149,19 +158,19 @@ export function bedrockFormView(app, device, presentation) {
     return h('div', { class: `bedrock-frame ${narrow ? 'mobile' : 'wide'}` },
       h('div', { class: 'bedrock-header' }, h('span', { class: 'bedrock-title' }, mcText(title, titleOpts)), h('span', { class: 'bedrock-x' }, '×')),
       h('div', { class: 'bedrock-body' },
-        fields.length === 0 && h('p', { class: 'muted' }, 'No custom form fields yet. Open Bedrock settings to add inputs, toggles, dropdowns or sliders.'),
+        fields.length === 0 && h('p', { class: 'muted' }, 'No custom form fields yet. Open settings to add inputs, toggles, dropdowns or sliders.'),
         h('div', { class: 'bedrock-fields' }, fields.map((field) => renderField(field, fieldOpts))),
-        h('button', { class: 'bedrock-btn submit', onclick: () => { app.editor.popover = 'bedrock'; app.draw() } }, mcText('Submit', { scale: 2, color: '#1e1e1f', shadow: false }))))
+        h('button', { class: 'bedrock-btn submit', onclick: () => { app.editor.popover = targetPopover; app.draw() } }, mcText('Submit', { scale: 2, color: '#1e1e1f', shadow: false }))))
   }
 
-  // SimpleForm (explicit buttons or auto-converted from menu items + pages)
-  const { buttons } = simpleFormButtons(menu, shown, { page: app.page, pages: app.previewPages() })
+  // SimpleForm (explicit buttons, auto-mapped from dialog, or auto-converted from menu items + pages)
+  const { buttons } = mapped ? { buttons: mapped.buttons } : simpleFormButtons(menu, shown, { page: app.page, pages: app.previewPages() })
   const view = viewOf(2)
   return h('div', { class: `bedrock-frame ${narrow ? 'mobile' : 'wide'}` },
     h('div', { class: 'bedrock-header' }, h('span', { class: 'bedrock-title' }, mcText(title, titleOpts)), h('span', { class: 'bedrock-x' }, '×')),
     h('div', { class: 'bedrock-body' },
       cfg.content && h('div', { class: 'bedrock-content' }, mcText(cfg.content, contentOpts)),
-      buttons.length === 0 && h('p', { class: 'muted' }, 'No visible buttons on this form. Add menu items with click actions, or define bedrock.buttons.'),
+      buttons.length === 0 && h('p', { class: 'muted' }, 'No visible buttons on this form. Add menu items with click actions, or define buttons.'),
       h('div', { class: 'bedrock-buttons' }, buttons.map((btn) => {
         const picked = btn.id && btn.id === app.picked.item
         const thumb = buttonIcon(btn, view)
@@ -171,7 +180,7 @@ export function bedrockFormView(app, device, presentation) {
             if (btn.paging) app.turnPage(btn.paging)
             else if (btn.id) app.pickItem(btn.id)
             else if (btn.paged) app.pickItem(TEMPLATE)
-            else { app.editor.popover = 'bedrock'; app.draw() }
+            else { app.editor.popover = targetPopover; app.draw() }
           },
         },
         thumb && h('span', { class: 'bedrock-btn-icon' }, thumb),

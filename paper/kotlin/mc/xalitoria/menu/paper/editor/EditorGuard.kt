@@ -18,7 +18,7 @@ internal object EditorGuard {
         "on-open", "on-close", "on-start", "on-end", "on-submit", "on-cancel",
     )
     private val ACTION_CONTEXT_KEYS = DIRECT_ACTION_KEYS + setOf(
-        "items", "click", "accept", "bedrock", "animation", "frames", "pages",
+        "items", "click", "accept", "bedrock", "dialog", "animation", "frames", "pages",
     )
     private val ITEM_MAP_KEYS = setOf("items", "map", "templates")
     internal const val MAX_WALK_DEPTH = 64

@@ -1,5 +1,5 @@
 {
-  "version": "0.13.0",
+  "version": "0.14.0",
   "root": "Menu",
   "types": {
     "Accept": {
@@ -3537,6 +3537,839 @@
         }
       ]
     },
+    "DialogBodyElement:item": {
+      "doc": "Item stack rendered inside the dialog body with an optional adjacent description.",
+      "fields": [
+        {
+          "key": "item",
+          "type": {
+            "kind": "object",
+            "type": "Item"
+          },
+          "required": true,
+          "doc": "Item definition rendered in the dialog body."
+        },
+        {
+          "key": "description",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Optional text description shown beside the item."
+        },
+        {
+          "key": "description-width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 200,
+          "min": 1,
+          "max": 1024,
+          "doc": "Maximum width in pixels of `description`."
+        },
+        {
+          "key": "show-decorations",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether stack count and durability bar decorations are drawn on the item."
+        },
+        {
+          "key": "show-tooltip",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether hovering the item displays its full tooltip."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 16,
+          "min": 1,
+          "max": 256,
+          "doc": "Rendered icon width in pixels."
+        },
+        {
+          "key": "height",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 16,
+          "min": 1,
+          "max": 256,
+          "doc": "Rendered icon height in pixels."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false,
+          "doc": "Must hold for this body element to appear."
+        }
+      ]
+    },
+    "DialogBodyElement:text": {
+      "doc": "Formatted text paragraph shown in the dialog body.",
+      "fields": [
+        {
+          "key": "text",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Text shown in the dialog body. Colors, placeholders and `\\n` line breaks are allowed."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 200,
+          "min": 1,
+          "max": 1024,
+          "doc": "Maximum line width in pixels before wrapping."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false,
+          "doc": "Must hold for this body element to appear."
+        }
+      ]
+    },
+    "DialogButton": {
+      "doc": "One clickable button in a `DialogMenu`.",
+      "fields": [
+        {
+          "key": "label",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Label shown on the button. Colors and placeholders are allowed."
+        },
+        {
+          "key": "tooltip",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Optional hover tooltip shown on the button in Java dialogs and as lore in inventory fallbacks."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 150,
+          "min": 1,
+          "max": 1024,
+          "doc": "Button width in pixels in Java dialogs."
+        },
+        {
+          "key": "validate",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "doc": "Whether clicking this button validates input fields before running `actions`. Defaults to true on `confirm` and `buttons`, false on `cancel` and `exit`."
+        },
+        {
+          "key": "click",
+          "type": {
+            "kind": "object",
+            "type": "DialogStaticAction"
+          },
+          "required": false,
+          "doc": "Optional client-side static click action (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`)."
+        },
+        {
+          "key": "image",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Optional Bedrock button icon (`https://` URL, Bedrock texture path, or vanilla item key) when mapped to a Bedrock `SimpleForm`."
+        },
+        {
+          "key": "material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Optional item material used for this button in auto-generated legacy inventory fallbacks."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false,
+          "doc": "Must hold for this button to appear."
+        },
+        {
+          "key": "require",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false,
+          "doc": "Must hold for `actions` to run when clicked."
+        },
+        {
+          "key": "actions",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "poly",
+              "base": "Action"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Server-side actions run in order when clicked. Input values are in scope as `{id}`."
+        }
+      ]
+    },
+    "DialogInputField:boolean": {
+      "doc": "Boolean checkbox or toggle switch.",
+      "fields": [
+        {
+          "key": "id",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "label",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "initial",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": false,
+          "doc": "Initial checked state."
+        },
+        {
+          "key": "on-true",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "true",
+          "doc": "Value bound to `{id}` when checked."
+        },
+        {
+          "key": "on-false",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "false",
+          "doc": "Value bound to `{id}` when unchecked."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false
+        }
+      ]
+    },
+    "DialogInputField:number-range": {
+      "doc": "Numeric slider control over a range from `start` to `end`.",
+      "fields": [
+        {
+          "key": "id",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "label",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "start",
+          "type": {
+            "kind": "number"
+          },
+          "required": false,
+          "default": 0.0,
+          "doc": "Lowest selectable value."
+        },
+        {
+          "key": "end",
+          "type": {
+            "kind": "number"
+          },
+          "required": false,
+          "default": 100.0,
+          "doc": "Highest selectable value."
+        },
+        {
+          "key": "step",
+          "type": {
+            "kind": "number"
+          },
+          "required": false,
+          "default": 1.0,
+          "min": 1.0E-4,
+          "doc": "Increment between selectable values, or omitted for continuous movement."
+        },
+        {
+          "key": "initial",
+          "type": {
+            "kind": "number"
+          },
+          "required": false,
+          "doc": "Starting value; defaults to the midpoint in Java dialogs or `start` on Bedrock."
+        },
+        {
+          "key": "label-format",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "options.generic_value",
+          "doc": "Translation key or format pattern combining label and value (`options.generic_value` by default)."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 200,
+          "min": 1,
+          "max": 1024,
+          "doc": "Slider width in pixels."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false
+        }
+      ]
+    },
+    "DialogInputField:single-option": {
+      "doc": "Single-choice cycling selector in Java dialogs, mapped to a dropdown on Bedrock.",
+      "fields": [
+        {
+          "key": "id",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "label",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "options",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "DialogOption"
+            }
+          },
+          "required": true,
+          "doc": "Selectable entries in order."
+        },
+        {
+          "key": "label-visible",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether `label` is shown before the chosen option in Java dialogs."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 200,
+          "min": 1,
+          "max": 1024,
+          "doc": "Selector width in pixels."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false
+        }
+      ]
+    },
+    "DialogInputField:text": {
+      "doc": "Single-line or multiline text input box.",
+      "fields": [
+        {
+          "key": "id",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "label",
+          "type": {
+            "kind": "string"
+          },
+          "required": true
+        },
+        {
+          "key": "label-visible",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether `label` is visible in the Java dialog."
+        },
+        {
+          "key": "initial",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "",
+          "doc": "Initial text placed in the box. Placeholders are allowed."
+        },
+        {
+          "key": "placeholder",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "",
+          "doc": "Hint text shown when empty on Bedrock `CustomForm`. Java dialogs do not display placeholders."
+        },
+        {
+          "key": "max-length",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 256,
+          "min": 1,
+          "max": 1024,
+          "doc": "Maximum number of characters allowed."
+        },
+        {
+          "key": "width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 200,
+          "min": 1,
+          "max": 1024,
+          "doc": "Input width in pixels."
+        },
+        {
+          "key": "multiline",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": false,
+          "doc": "Enables multiline editing when true or when `maxLines` or `height` is set."
+        },
+        {
+          "key": "max-lines",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "min": 1,
+          "max": 64,
+          "doc": "Maximum number of lines in multiline mode."
+        },
+        {
+          "key": "height",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "min": 1,
+          "max": 512,
+          "doc": "Box height in pixels in multiline mode."
+        },
+        {
+          "key": "match",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Optional regular expression the trimmed reply must match on submission."
+        },
+        {
+          "key": "invalid",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Error message shown when `match` fails."
+        },
+        {
+          "key": "view",
+          "type": {
+            "kind": "object",
+            "type": "Gate"
+          },
+          "required": false
+        }
+      ]
+    },
+    "DialogMenu": {
+      "doc": "Native Java 1.21.6+ dialog screen for a menu, with automatic Bedrock Cumulus form and legacy Java fallback mappings.\n\nA menu with `dialog` opens as a Paper dialog on Java 1.21.6+ clients, automatically converts to a matching Bedrock form (`CustomForm`, `ModalForm` or `SimpleForm`) when `bedrock` is absent and `bedrockMapping` is enabled, and falls back to `fallbackMenu`, the menu's own `items`, an anvil/chat prompt, or an auto-generated chest menu on older Java clients.",
+      "fields": [
+        {
+          "key": "kind",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "AUTO",
+              "NOTICE",
+              "CONFIRMATION",
+              "MULTI_ACTION",
+              "DIALOG_LIST",
+              "SERVER_LINKS"
+            ]
+          },
+          "required": false,
+          "default": "AUTO",
+          "doc": "Layout kind of the dialog. `AUTO` picks `CONFIRMATION` when `confirm`, `cancel` or `inputs` are set, `DIALOG_LIST` when `dialogs` are set, `MULTI_ACTION` when `buttons` are set (or the menu has items or pages), or `NOTICE` otherwise."
+        },
+        {
+          "key": "title",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Title shown at the top of the dialog. Falls back to the menu's `title` when absent."
+        },
+        {
+          "key": "external-title",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Short title shown on parent buttons when this dialog is listed in a `DIALOG_LIST` dialog."
+        },
+        {
+          "key": "can-close-with-escape",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether pressing Escape closes the dialog. Setting this to false requires clicking a button."
+        },
+        {
+          "key": "pause",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": false,
+          "doc": "Whether the dialog pauses singleplayer worlds. Has no effect on multiplayer servers."
+        },
+        {
+          "key": "after-action",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "CLOSE",
+              "NONE",
+              "WAIT_FOR_RESPONSE"
+            ]
+          },
+          "required": false,
+          "default": "CLOSE",
+          "doc": "What the client does immediately after a button click: `CLOSE`, `NONE` (stay open), or `WAIT_FOR_RESPONSE`."
+        },
+        {
+          "key": "body",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "poly",
+              "base": "DialogBodyElement"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Static paragraphs and item previews shown above inputs and buttons."
+        },
+        {
+          "key": "inputs",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "poly",
+              "base": "DialogInputField"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Interactive input controls whose submitted values are bound to `{id}` in button actions."
+        },
+        {
+          "key": "action",
+          "type": {
+            "kind": "object",
+            "type": "DialogButton"
+          },
+          "required": false,
+          "doc": "Single footer button of a `NOTICE` dialog. Defaults to a plain Done button when absent."
+        },
+        {
+          "key": "confirm",
+          "type": {
+            "kind": "object",
+            "type": "DialogButton"
+          },
+          "required": false,
+          "doc": "Primary (yes or save) footer button of a `CONFIRMATION` dialog."
+        },
+        {
+          "key": "cancel",
+          "type": {
+            "kind": "object",
+            "type": "DialogButton"
+          },
+          "required": false,
+          "doc": "Secondary (no or cancel) footer button of a `CONFIRMATION` dialog."
+        },
+        {
+          "key": "buttons",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "DialogButton"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Clickable buttons of a `MULTI_ACTION` dialog, arranged in `columns`. When empty on `MULTI_ACTION`, visible menu items and paged elements are converted into buttons automatically."
+        },
+        {
+          "key": "dialogs",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Child menu ids listed as buttons in a `DIALOG_LIST` dialog."
+        },
+        {
+          "key": "exit",
+          "type": {
+            "kind": "object",
+            "type": "DialogButton"
+          },
+          "required": false,
+          "doc": "Optional footer exit button for `MULTI_ACTION`, `DIALOG_LIST` and `SERVER_LINKS` dialogs."
+        },
+        {
+          "key": "columns",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 2,
+          "min": 1,
+          "max": 8,
+          "doc": "Number of button columns in `MULTI_ACTION`, `DIALOG_LIST` and `SERVER_LINKS` dialogs."
+        },
+        {
+          "key": "button-width",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 150,
+          "min": 1,
+          "max": 1024,
+          "doc": "Default button width in pixels for `DIALOG_LIST` and `SERVER_LINKS` dialogs."
+        },
+        {
+          "key": "timeout",
+          "type": {
+            "kind": "duration"
+          },
+          "required": false,
+          "doc": "Optional timeout after which an unanswered dialog session is cleared."
+        },
+        {
+          "key": "fallback",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "AUTO",
+              "INVENTORY",
+              "ANVIL",
+              "CHAT",
+              "MENU"
+            ]
+          },
+          "required": false,
+          "default": "AUTO",
+          "doc": "How legacy Java clients (older than 1.21.6) open this menu: `AUTO`, `INVENTORY`, `ANVIL`, `CHAT` or `MENU`."
+        },
+        {
+          "key": "fallback-menu",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Menu id to open for legacy Java clients when `fallback` is `MENU` (or `AUTO` with this set)."
+        },
+        {
+          "key": "bedrock-mapping",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Whether Bedrock clients automatically receive a native Cumulus form mapped from this dialog when `bedrock` is absent."
+        },
+        {
+          "key": "skip-fillers",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "Skip decorative items without click actions when auto-converting menu items into `MULTI_ACTION` dialog buttons."
+        },
+        {
+          "key": "prev-button",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&e« Previous ({page_prev}/{pages})",
+          "doc": "Label for the previous-page button on an auto-converted paged `MULTI_ACTION` dialog."
+        },
+        {
+          "key": "next-button",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&eNext ({page_next}/{pages}) »",
+          "doc": "Label for the next-page button on an auto-converted paged `MULTI_ACTION` dialog."
+        }
+      ]
+    },
+    "DialogOption": {
+      "doc": "One selectable entry of a `DialogInputField.SingleOption` control.",
+      "fields": [
+        {
+          "key": "id",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Value bound to `{id}` when this entry is selected."
+        },
+        {
+          "key": "display",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "doc": "Formatted label displayed on the selector. Defaults to `id` when absent."
+        },
+        {
+          "key": "initial",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": false,
+          "doc": "Whether this entry starts selected. At most one entry in a control may set this to true."
+        }
+      ]
+    },
+    "DialogStaticAction": {
+      "doc": "Client-side static click action attached to a `DialogButton`.",
+      "fields": [
+        {
+          "key": "action",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "OPEN_URL",
+              "COPY_TO_CLIPBOARD",
+              "SUGGEST_COMMAND",
+              "RUN_COMMAND",
+              "SHOW_DIALOG"
+            ]
+          },
+          "required": true,
+          "doc": "Kind of static click action."
+        },
+        {
+          "key": "value",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Target URL, clipboard text, command, or menu id (for `SHOW_DIALOG`). Placeholders are allowed."
+        }
+      ]
+    },
     "Equippable": {
       "doc": "Makes an item wearable in `slot` (`HEAD`, `CHEST`, `LEGS`, `FEET`, `BODY`, `OFF_HAND`...). `model` is the key of the equipment model drawn on the wearer, `cameraOverlay` the key of a texture drawn over the view of the wearer.",
       "fields": [
@@ -4365,7 +5198,7 @@
           },
           "required": false,
           "default": "chest",
-          "doc": "`chest`, or the name of another inventory type, such as `hopper` or `dispenser`."
+          "doc": "`chest`, `dialog`, or the name of another inventory type, such as `hopper` or `dispenser`."
         },
         {
           "key": "commands",
@@ -4527,6 +5360,15 @@
           },
           "required": false,
           "doc": "How this menu is displayed and interacted with by Bedrock Edition players (through Floodgate or Geyser)."
+        },
+        {
+          "key": "dialog",
+          "type": {
+            "kind": "object",
+            "type": "DialogMenu"
+          },
+          "required": false,
+          "doc": "Native Java 1.21.6+ dialog screen for this menu, with automatic Bedrock form and legacy Java fallback mappings."
         }
       ]
     },
@@ -4918,6 +5760,16 @@
       "text": "Condition:text",
       "variable-exists": "Condition:variable-exists",
       "world": "Condition:world"
+    },
+    "DialogBodyElement": {
+      "item": "DialogBodyElement:item",
+      "text": "DialogBodyElement:text"
+    },
+    "DialogInputField": {
+      "boolean": "DialogInputField:boolean",
+      "number-range": "DialogInputField:number-range",
+      "single-option": "DialogInputField:single-option",
+      "text": "DialogInputField:text"
     }
   }
 }

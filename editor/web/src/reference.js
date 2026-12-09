@@ -8,6 +8,8 @@ const BASES = [
   ['Activator', 'Activators', 'What opens a menu besides its commands, with `type` naming the activator.'],
   ['Catalog', 'Catalogs', 'A list of things a menu draws from, such as the players or the menus, with `type` naming the catalog.'],
   ['BedrockField', 'Bedrock form fields', 'An interactive control or label of a Bedrock `CUSTOM` form, with `type` naming the field.'],
+  ['DialogBodyElement', 'Dialog body elements', 'A static paragraph or item preview shown inside a Java dialog body, with `type` naming the element.'],
+  ['DialogInputField', 'Dialog input fields', 'An interactive input control inside a Java dialog (automatically mapped to Bedrock `CUSTOM` forms and legacy fallbacks), with `type` naming the input.'],
 ]
 
 const baseTitle = (base) => BASES.find(([name]) => name === base)?.[1] ?? base

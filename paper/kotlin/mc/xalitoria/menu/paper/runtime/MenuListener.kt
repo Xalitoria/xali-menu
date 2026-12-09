@@ -109,6 +109,24 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onClick(event: InventoryClickEvent) {
         if (plugin.anvils.isManaged(event.view)) return
+        val fallback = event.inventory.getHolder(false) as? DialogFallbacks.FallbackHolder
+        if (fallback != null) {
+            event.isCancelled = true
+            (event.whoClicked as? Player)?.let { player ->
+                if (MenuClicks.needsResyncAfterCancel(
+                        click = event.click,
+                        creative = player.gameMode == GameMode.CREATIVE,
+                        legacyClient = Clients.isLegacyInventoryClient(player),
+                        bedrock = Clients.isBedrock(player),
+                        preHashedClient = Clients.isPreHashedClickClient(player),
+                    )
+                ) {
+                    scheduleResync(player, sweep = player.gameMode == GameMode.CREATIVE)
+                }
+            }
+            plugin.dialogFallbacks.handleClick(event, fallback)
+            return
+        }
         val view = event.inventory.getHolder(false) as? MenuView
         if (view == null) {
             // Even outside a menu, never allow a leaked menu display or anvil-input stack to be moved (including via number key or offhand swap).
@@ -233,7 +251,8 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     /** Stops creative-mode clients from spawning or keeping cloned copies of menu display items. */
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onCreative(event: InventoryCreativeEvent) {
-        val inMenu = event.inventory.getHolder(false) is MenuView
+        val holder = event.inventory.getHolder(false)
+        val inMenu = holder is MenuView || holder is DialogFallbacks.FallbackHolder
         val marked = MenuClicks.isMenuDisplayItem(event.cursor) || MenuClicks.isMenuDisplayItem(event.currentItem)
         if (!inMenu && !marked) return
         event.isCancelled = true
@@ -284,7 +303,8 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrag(event: InventoryDragEvent) {
-        val inMenu = event.inventory.getHolder(false) is MenuView
+        val holder = event.inventory.getHolder(false)
+        val inMenu = holder is MenuView || holder is DialogFallbacks.FallbackHolder
         val marked = MenuClicks.isMenuDisplayItem(event.oldCursor) || MenuClicks.isMenuDisplayItem(event.cursor)
         if (!inMenu && !marked) return
         event.isCancelled = true
@@ -294,16 +314,21 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     fun onDragMonitor(event: InventoryDragEvent) {
         if (event.isCancelled) return
-        val view = event.inventory.getHolder(false) as? MenuView ?: return
+        val holder = event.inventory.getHolder(false)
+        val name = when (holder) {
+            is MenuView -> holder.name
+            is DialogFallbacks.FallbackHolder -> holder.name
+            else -> return
+        }
         val player = event.whoClicked as? Player ?: return
-        plugin.logger.warning("Another plugin un-cancelled an inventory drag in menu '${view.name}' for ${player.name}; resyncing inventory.")
+        plugin.logger.warning("Another plugin un-cancelled an inventory drag in menu '$name' for ${player.name}; resyncing inventory.")
         scheduleResync(player, sweep = true)
     }
 
     /** Recipe-book auto-fill moves items without firing InventoryClickEvent; block it while any menu is open. */
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onRecipeBookClick(event: PlayerRecipeBookClickEvent) {
-        if (plugin.menus.view(event.player) == null) return
+        if (plugin.menus.view(event.player) == null && plugin.dialogFallbacks.session(event.player) == null) return
         event.isCancelled = true
         scheduleResync(event.player)
     }
@@ -527,8 +552,14 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler
     fun onClose(event: InventoryCloseEvent) {
-        val view = event.inventory.getHolder(false) as? MenuView ?: return
         val player = event.player as? Player ?: return
+        val fallback = event.inventory.getHolder(false) as? DialogFallbacks.FallbackHolder
+        if (fallback != null) {
+            plugin.dialogFallbacks.handleClose(player, fallback)
+            if (player.isOnline && player.isConnected) scheduleResync(player, sweep = true)
+            return
+        }
+        val view = event.inventory.getHolder(false) as? MenuView ?: return
         val nonUserClose = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
             event.reason == InventoryCloseEvent.Reason.DEATH ||
             event.reason == InventoryCloseEvent.Reason.UNLOADED ||

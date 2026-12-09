@@ -8,10 +8,11 @@ import { inventoryEntries } from './placement.js'
 
 /** Simulated client devices available in the editor's "View as" selector. */
 export const DEVICES = [
-  { id: 'java', label: 'Java (PC)', edition: 'JAVA', device: 'PC', os: 'JAVA', input: 'KEYBOARD_MOUSE', ui: 'JAVA' },
-  { id: 'bedrock-pc', label: 'Bedrock (PC)', edition: 'BEDROCK', device: 'PC', os: 'WINDOWS', input: 'KEYBOARD_MOUSE', ui: 'CLASSIC' },
-  { id: 'bedrock-mobile', label: 'Bedrock (Mobile)', edition: 'BEDROCK', device: 'MOBILE', os: 'ANDROID', input: 'TOUCH', ui: 'POCKET' },
-  { id: 'bedrock-console', label: 'Bedrock (Console)', edition: 'BEDROCK', device: 'CONSOLE', os: 'XBOX', input: 'CONTROLLER', ui: 'CLASSIC' },
+  { id: 'java', label: 'Java (1.21.6+)', edition: 'JAVA', legacy: false, device: 'PC', os: 'JAVA', input: 'KEYBOARD_MOUSE', ui: 'JAVA' },
+  { id: 'java-legacy', label: 'Java (< 1.21.6)', edition: 'JAVA', legacy: true, device: 'PC', os: 'JAVA', input: 'KEYBOARD_MOUSE', ui: 'JAVA' },
+  { id: 'bedrock-pc', label: 'Bedrock (PC)', edition: 'BEDROCK', legacy: false, device: 'PC', os: 'WINDOWS', input: 'KEYBOARD_MOUSE', ui: 'CLASSIC' },
+  { id: 'bedrock-mobile', label: 'Bedrock (Mobile)', edition: 'BEDROCK', legacy: false, device: 'MOBILE', os: 'ANDROID', input: 'TOUCH', ui: 'POCKET' },
+  { id: 'bedrock-console', label: 'Bedrock (Console)', edition: 'BEDROCK', legacy: false, device: 'CONSOLE', os: 'XBOX', input: 'CONTROLLER', ui: 'CLASSIC' },
 ]
 
 export function deviceById(id) {

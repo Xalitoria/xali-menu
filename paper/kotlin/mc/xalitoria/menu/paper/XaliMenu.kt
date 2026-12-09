@@ -42,6 +42,8 @@ import mc.xalitoria.menu.paper.runtime.ActivatorListener
 import mc.xalitoria.menu.paper.runtime.Anvils
 import mc.xalitoria.menu.paper.runtime.Clients
 import mc.xalitoria.menu.paper.runtime.Deposits
+import mc.xalitoria.menu.paper.runtime.DialogFallbacks
+import mc.xalitoria.menu.paper.runtime.DialogMenus
 import mc.xalitoria.menu.paper.runtime.Dialogs
 import mc.xalitoria.menu.paper.runtime.Inputs
 import mc.xalitoria.menu.paper.runtime.ItemFactory
@@ -105,6 +107,12 @@ class XaliMenu : JavaPlugin() {
         private set
 
     lateinit var dialogs: Dialogs
+        private set
+
+    lateinit var dialogMenus: DialogMenus
+        private set
+
+    lateinit var dialogFallbacks: DialogFallbacks
         private set
 
     lateinit var deposits: Deposits
@@ -230,6 +238,8 @@ class XaliMenu : JavaPlugin() {
         pm.registerEvents(inputs, this)
         deposits = Deposits(this)
         dialogs = Dialogs(this).also { pm.registerEvents(it, this) }
+        dialogMenus = DialogMenus(this).also { pm.registerEvents(it, this) }
+        dialogFallbacks = DialogFallbacks(this)
         anvils = Anvils(this).also { pm.registerEvents(it, this) }
         // A paper of an anvil left in somebody's hands by a window that was cut off before this start (a reload) is taken away,
         // and any players already online have their textured profiles cached for heads without hitting Mojang.

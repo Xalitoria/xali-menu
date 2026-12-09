@@ -1,6 +1,6 @@
 # Menu file reference
 
-Every key of a menu file, XaliMenu 0.13.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
+Every key of a menu file, XaliMenu 0.14.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
 which comes from the plugin's classes and their comments, so it lists what the plugin reads. Do not edit it by hand: change the comment on
 the key, then run `./gradlew :menu:editor:schema` and the command above.
 
@@ -23,6 +23,10 @@ A value that is a list may be written as the one value, and an enum in any case 
 - [Book](#book)
 - [Check](#check)
 - [Clicks](#clicks)
+- [DialogButton](#dialogbutton)
+- [DialogMenu](#dialogmenu)
+- [DialogOption](#dialogoption)
+- [DialogStaticAction](#dialogstaticaction)
 - [Equippable](#equippable)
 - [Firework](#firework)
 - [FireworkEffect](#fireworkeffect)
@@ -44,6 +48,8 @@ A value that is a list may be written as the one value, and an enum in any case 
 - [Activators](#activators)
 - [Catalogs](#catalogs)
 - [Bedrock form fields](#bedrock-form-fields)
+- [Dialog body elements](#dialog-body-elements)
+- [Dialog input fields](#dialog-input-fields)
 
 ## Menu
 
@@ -61,7 +67,7 @@ A menu, as stored in `menus/<name>.conf`; the file name is the menu's name.
 
 - `type`: text; default `"chest"`
 
-  `chest`, or the name of another inventory type, such as `hopper` or `dispenser`.
+  `chest`, `dialog`, or the name of another inventory type, such as `hopper` or `dispenser`.
 
 - `commands`: list of text; default `[]`
 
@@ -122,6 +128,10 @@ A menu, as stored in `menus/<name>.conf`; the file name is the menu's name.
 - `bedrock`: [BedrockMenu](#bedrockmenu)
 
   How this menu is displayed and interacted with by Bedrock Edition players (through Floodgate or Geyser).
+
+- `dialog`: [DialogMenu](#dialogmenu)
+
+  Native Java 1.21.6+ dialog screen for this menu, with automatic Bedrock form and legacy Java fallback mappings.
 
 ## Accept
 
@@ -404,6 +414,176 @@ What a click on an item does, per kind of click. `any` handles the kinds with no
 - `shift-right`: [Handler](#handler)
 
 - `middle`: [Handler](#handler)
+
+## DialogButton
+
+One clickable button in a `DialogMenu`.
+
+- `label`: text; required
+
+  Label shown on the button. Colors and placeholders are allowed.
+
+- `tooltip`: text
+
+  Optional hover tooltip shown on the button in Java dialogs and as lore in inventory fallbacks.
+
+- `width`: whole number; default `150`; 1 to 1024
+
+  Button width in pixels in Java dialogs.
+
+- `validate`: `true` or `false`
+
+  Whether clicking this button validates input fields before running `actions`. Defaults to true on `confirm` and `buttons`, false on `cancel` and `exit`.
+
+- `click`: [DialogStaticAction](#dialogstaticaction)
+
+  Optional client-side static click action (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`).
+
+- `image`: text
+
+  Optional Bedrock button icon (`https://` URL, Bedrock texture path, or vanilla item key) when mapped to a Bedrock `SimpleForm`.
+
+- `material`: text
+
+  Optional item material used for this button in auto-generated legacy inventory fallbacks.
+
+- `view`: [Gate](#gate)
+
+  Must hold for this button to appear.
+
+- `require`: [Gate](#gate)
+
+  Must hold for `actions` to run when clicked.
+
+- `actions`: list of [an action](#actions); default `[]`
+
+  Server-side actions run in order when clicked. Input values are in scope as `{id}`.
+
+## DialogMenu
+
+Native Java 1.21.6+ dialog screen for a menu, with automatic Bedrock Cumulus form and legacy Java fallback mappings.
+
+A menu with `dialog` opens as a Paper dialog on Java 1.21.6+ clients, automatically converts to a matching Bedrock form (`CustomForm`, `ModalForm` or `SimpleForm`) when `bedrock` is absent and `bedrockMapping` is enabled, and falls back to `fallbackMenu`, the menu's own `items`, an anvil/chat prompt, or an auto-generated chest menu on older Java clients.
+
+- `kind`: one of `AUTO`, `NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, `SERVER_LINKS`; default `"AUTO"`
+
+  Layout kind of the dialog. `AUTO` picks `CONFIRMATION` when `confirm`, `cancel` or `inputs` are set, `DIALOG_LIST` when `dialogs` are set, `MULTI_ACTION` when `buttons` are set (or the menu has items or pages), or `NOTICE` otherwise.
+
+- `title`: text
+
+  Title shown at the top of the dialog. Falls back to the menu's `title` when absent.
+
+- `external-title`: text
+
+  Short title shown on parent buttons when this dialog is listed in a `DIALOG_LIST` dialog.
+
+- `can-close-with-escape`: `true` or `false`; default `true`
+
+  Whether pressing Escape closes the dialog. Setting this to false requires clicking a button.
+
+- `pause`: `true` or `false`; default `false`
+
+  Whether the dialog pauses singleplayer worlds. Has no effect on multiplayer servers.
+
+- `after-action`: one of `CLOSE`, `NONE`, `WAIT_FOR_RESPONSE`; default `"CLOSE"`
+
+  What the client does immediately after a button click: `CLOSE`, `NONE` (stay open), or `WAIT_FOR_RESPONSE`.
+
+- `body`: list of [a dialog body element](#dialog-body-elements); default `[]`
+
+  Static paragraphs and item previews shown above inputs and buttons.
+
+- `inputs`: list of [a dialog input field](#dialog-input-fields); default `[]`
+
+  Interactive input controls whose submitted values are bound to `{id}` in button actions.
+
+- `action`: [DialogButton](#dialogbutton)
+
+  Single footer button of a `NOTICE` dialog. Defaults to a plain Done button when absent.
+
+- `confirm`: [DialogButton](#dialogbutton)
+
+  Primary (yes or save) footer button of a `CONFIRMATION` dialog.
+
+- `cancel`: [DialogButton](#dialogbutton)
+
+  Secondary (no or cancel) footer button of a `CONFIRMATION` dialog.
+
+- `buttons`: list of [DialogButton](#dialogbutton); default `[]`
+
+  Clickable buttons of a `MULTI_ACTION` dialog, arranged in `columns`. When empty on `MULTI_ACTION`, visible menu items and paged elements are converted into buttons automatically.
+
+- `dialogs`: list of text; default `[]`
+
+  Child menu ids listed as buttons in a `DIALOG_LIST` dialog.
+
+- `exit`: [DialogButton](#dialogbutton)
+
+  Optional footer exit button for `MULTI_ACTION`, `DIALOG_LIST` and `SERVER_LINKS` dialogs.
+
+- `columns`: whole number; default `2`; 1 to 8
+
+  Number of button columns in `MULTI_ACTION`, `DIALOG_LIST` and `SERVER_LINKS` dialogs.
+
+- `button-width`: whole number; default `150`; 1 to 1024
+
+  Default button width in pixels for `DIALOG_LIST` and `SERVER_LINKS` dialogs.
+
+- `timeout`: time, such as `5s`, `500ms` or `1m`
+
+  Optional timeout after which an unanswered dialog session is cleared.
+
+- `fallback`: one of `AUTO`, `INVENTORY`, `ANVIL`, `CHAT`, `MENU`; default `"AUTO"`
+
+  How legacy Java clients (older than 1.21.6) open this menu: `AUTO`, `INVENTORY`, `ANVIL`, `CHAT` or `MENU`.
+
+- `fallback-menu`: text
+
+  Menu id to open for legacy Java clients when `fallback` is `MENU` (or `AUTO` with this set).
+
+- `bedrock-mapping`: `true` or `false`; default `true`
+
+  Whether Bedrock clients automatically receive a native Cumulus form mapped from this dialog when `bedrock` is absent.
+
+- `skip-fillers`: `true` or `false`; default `true`
+
+  Skip decorative items without click actions when auto-converting menu items into `MULTI_ACTION` dialog buttons.
+
+- `prev-button`: text; default `"&e« Previous ({page_prev}/{pages})"`
+
+  Label for the previous-page button on an auto-converted paged `MULTI_ACTION` dialog.
+
+- `next-button`: text; default `"&eNext ({page_next}/{pages}) »"`
+
+  Label for the next-page button on an auto-converted paged `MULTI_ACTION` dialog.
+
+## DialogOption
+
+One selectable entry of a `DialogInputField.SingleOption` control.
+
+- `id`: text; required
+
+  Value bound to `{id}` when this entry is selected.
+
+- `display`: text
+
+  Formatted label displayed on the selector. Defaults to `id` when absent.
+
+- `initial`: `true` or `false`; default `false`
+
+  Whether this entry starts selected. At most one entry in a control may set this to true.
+
+## DialogStaticAction
+
+Client-side static click action attached to a `DialogButton`.
+
+- `action`: one of `OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`; required
+
+  Kind of static click action.
+
+- `value`: text; required
+
+  Target URL, clipboard text, command, or menu id (for `SHOW_DIALOG`). Placeholders are allowed.
 
 ## Equippable
 
@@ -1844,3 +2024,195 @@ An on/off switch whose value (`true` or `false`) is bound to `{id}` on submit.
 - `default`: `true` or `false`; default `false`
 
   Initial state of the switch.
+
+## Dialog body elements
+
+A static paragraph or item preview shown inside a Java dialog body, with `type` naming the element.
+
+[`item`](#dialogbodyelement-item), [`text`](#dialogbodyelement-text)
+
+### DialogBodyElement `item`
+
+Item stack rendered inside the dialog body with an optional adjacent description.
+
+- `item`: [Item](#item); required
+
+  Item definition rendered in the dialog body.
+
+- `description`: text
+
+  Optional text description shown beside the item.
+
+- `description-width`: whole number; default `200`; 1 to 1024
+
+  Maximum width in pixels of `description`.
+
+- `show-decorations`: `true` or `false`; default `true`
+
+  Whether stack count and durability bar decorations are drawn on the item.
+
+- `show-tooltip`: `true` or `false`; default `true`
+
+  Whether hovering the item displays its full tooltip.
+
+- `width`: whole number; default `16`; 1 to 256
+
+  Rendered icon width in pixels.
+
+- `height`: whole number; default `16`; 1 to 256
+
+  Rendered icon height in pixels.
+
+- `view`: [Gate](#gate)
+
+  Must hold for this body element to appear.
+
+### DialogBodyElement `text`
+
+Formatted text paragraph shown in the dialog body.
+
+- `text`: text; required
+
+  Text shown in the dialog body. Colors, placeholders and `\n` line breaks are allowed.
+
+- `width`: whole number; default `200`; 1 to 1024
+
+  Maximum line width in pixels before wrapping.
+
+- `view`: [Gate](#gate)
+
+  Must hold for this body element to appear.
+
+## Dialog input fields
+
+An interactive input control inside a Java dialog (automatically mapped to Bedrock `CUSTOM` forms and legacy fallbacks), with `type` naming the input.
+
+[`boolean`](#dialoginputfield-boolean), [`number-range`](#dialoginputfield-number-range), [`single-option`](#dialoginputfield-single-option), [`text`](#dialoginputfield-text)
+
+### DialogInputField `boolean`
+
+Boolean checkbox or toggle switch.
+
+- `id`: text; required
+
+- `label`: text; required
+
+- `initial`: `true` or `false`; default `false`
+
+  Initial checked state.
+
+- `on-true`: text; default `"true"`
+
+  Value bound to `{id}` when checked.
+
+- `on-false`: text; default `"false"`
+
+  Value bound to `{id}` when unchecked.
+
+- `view`: [Gate](#gate)
+
+### DialogInputField `number-range`
+
+Numeric slider control over a range from `start` to `end`.
+
+- `id`: text; required
+
+- `label`: text; required
+
+- `start`: number; default `0`
+
+  Lowest selectable value.
+
+- `end`: number; default `100`
+
+  Highest selectable value.
+
+- `step`: number; default `1`; at least 0.0001
+
+  Increment between selectable values, or omitted for continuous movement.
+
+- `initial`: number
+
+  Starting value; defaults to the midpoint in Java dialogs or `start` on Bedrock.
+
+- `label-format`: text; default `"options.generic_value"`
+
+  Translation key or format pattern combining label and value (`options.generic_value` by default).
+
+- `width`: whole number; default `200`; 1 to 1024
+
+  Slider width in pixels.
+
+- `view`: [Gate](#gate)
+
+### DialogInputField `single-option`
+
+Single-choice cycling selector in Java dialogs, mapped to a dropdown on Bedrock.
+
+- `id`: text; required
+
+- `label`: text; required
+
+- `options`: list of [DialogOption](#dialogoption); required
+
+  Selectable entries in order.
+
+- `label-visible`: `true` or `false`; default `true`
+
+  Whether `label` is shown before the chosen option in Java dialogs.
+
+- `width`: whole number; default `200`; 1 to 1024
+
+  Selector width in pixels.
+
+- `view`: [Gate](#gate)
+
+### DialogInputField `text`
+
+Single-line or multiline text input box.
+
+- `id`: text; required
+
+- `label`: text; required
+
+- `label-visible`: `true` or `false`; default `true`
+
+  Whether `label` is visible in the Java dialog.
+
+- `initial`: text; default `""`
+
+  Initial text placed in the box. Placeholders are allowed.
+
+- `placeholder`: text; default `""`
+
+  Hint text shown when empty on Bedrock `CustomForm`. Java dialogs do not display placeholders.
+
+- `max-length`: whole number; default `256`; 1 to 1024
+
+  Maximum number of characters allowed.
+
+- `width`: whole number; default `200`; 1 to 1024
+
+  Input width in pixels.
+
+- `multiline`: `true` or `false`; default `false`
+
+  Enables multiline editing when true or when `maxLines` or `height` is set.
+
+- `max-lines`: whole number; 1 to 64
+
+  Maximum number of lines in multiline mode.
+
+- `height`: whole number; 1 to 512
+
+  Box height in pixels in multiline mode.
+
+- `match`: text
+
+  Optional regular expression the trimmed reply must match on submission.
+
+- `invalid`: text
+
+  Error message shown when `match` fails.
+
+- `view`: [Gate](#gate)

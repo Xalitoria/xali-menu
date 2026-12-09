@@ -15,8 +15,9 @@ import { templateOf, tokens, keysOf } from './inline.js'
 
 /** Keys whose text is shown in the game with colors, so the form previews it. */
 const FORMATTED = new Set([
-  'title', 'name', 'item-name', 'lore', 'text', 'subtitle', 'prompt', 'pages', 'invalid', 'message',
-  'content', 'prev-button', 'next-button', 'left-label', 'right-label', 'shift-left-label', 'shift-right-label', 'middle-label',
+  'title', 'external-title', 'name', 'item-name', 'lore', 'text', 'subtitle', 'prompt', 'pages', 'invalid', 'message',
+  'content', 'label', 'tooltip', 'description', 'display',
+  'prev-button', 'next-button', 'left-label', 'right-label', 'shift-left-label', 'shift-right-label', 'middle-label',
 ])
 
 /** The first sentence of a comment, for the line under a label. */
