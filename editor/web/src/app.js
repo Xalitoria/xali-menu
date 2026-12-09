@@ -26,7 +26,7 @@ import { RelayServer } from './relay.js'
 import { registryChoices, mergeServerRegistries } from './registry.js'
 import { t } from './i18n.js'
 import { createPrefsStore } from './prefs.js'
-import { openPrefsDialog } from './prefsPanel.js'
+import { openCookieConsentModal, openPrefsDialog } from './prefsPanel.js'
 
 /** The name that the admin sees on the edits sent through a shared link; asked once for the tab. */
 function askName() {
@@ -1159,4 +1159,7 @@ export async function boot() {
   const app = new App(root, schema, prefs)
   window.editor = app
   await app.start()
+  if (prefs.needsConsent) {
+    openCookieConsentModal(prefs, { onNotice: (msg) => app.setStatus(msg) })
+  }
 }
