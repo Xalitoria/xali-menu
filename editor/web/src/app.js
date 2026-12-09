@@ -24,6 +24,9 @@ import { EditorTab, TYPES, SIZES } from './editorTab.js'
 import { RawTab } from './rawTab.js'
 import { RelayServer } from './relay.js'
 import { registryChoices, mergeServerRegistries } from './registry.js'
+import { t } from './i18n.js'
+import { createPrefsStore } from './prefs.js'
+import { openPrefsDialog } from './prefsPanel.js'
 
 /** The name that the admin sees on the edits sent through a shared link; asked once for the tab. */
 function askName() {
@@ -70,9 +73,10 @@ function clearDraft() {
 }
 
 export class App {
-  constructor(root, schema) {
+  constructor(root, schema, prefs = createPrefsStore()) {
     this.root = root
     this.schema = schema
+    this.prefs = prefs
     this.store = new Store({})
     this.store.normalizer = (menu) => normalize(schema, menu)
     this.form = new Form(schema, this.store, {
@@ -801,6 +805,12 @@ export class App {
       open: h('button', { onclick: () => { this.fileMenuOpen = false; this.pickFile() } }, 'Open file'),
       download: h('button', { onclick: () => { this.fileMenuOpen = false; this.download() } }, 'Download .conf'),
       save: h('button', { class: 'primary', onclick: () => this.save() }, 'Save to server'),
+      prefs: h('button', {
+        class: 'icon-btn prefs-trigger',
+        title: t('prefs.buttonTitle'),
+        'aria-label': t('prefs.button'),
+        onclick: () => openPrefsDialog(this.prefs, { onNotice: (msg) => this.setStatus(msg) }),
+      }, '⚙'),
     }
     this.fileMenuBtn = h('button', { class: 'menu-drop-btn', title: 'File & link actions', onclick: () => { this.fileMenuOpen = !this.fileMenuOpen; this.refreshHeader() } }, 'File ▾')
     this.fileMenuPop = h('div', { class: 'menu-drop', hidden: true },
@@ -821,7 +831,8 @@ export class App {
         h('div', { class: 'header-actions' },
           h('div', { class: 'btn-group' }, this.buttons.undo, this.buttons.redo),
           h('div', { class: 'menu-drop-wrap' }, this.fileMenuBtn, this.fileMenuPop),
-          this.buttons.save)),
+          this.buttons.save,
+          this.buttons.prefs)),
       this.bannersWrap,
       this.tabs,
       h('main', null, this.view))
@@ -1142,9 +1153,10 @@ export class App {
 }
 
 export async function boot() {
+  const prefs = createPrefsStore()
   const root = document.getElementById('app')
   const schema = await Schema.load()
-  const app = new App(root, schema)
+  const app = new App(root, schema, prefs)
   window.editor = app
   await app.start()
 }
