@@ -117,10 +117,11 @@ export class Form {
     const missing = end.required && chain.value === undefined
     // A control that holds other controls (an object, a map, a list of objects) gets the whole width, with its label above it.
     const block = isBlock(end.type) || Boolean(editorFor(end)?.block)
+    const toggle = end.type.kind === 'boolean' && !editorFor(end)
     const deep = chain.levels.length > 0
     // `require › require` (a gate holds a list of the same name) is one name to read.
     const label = chain.labels.filter((l, i, all) => l !== all[i - 1]).join(' › ')
-    return h('div', { class: `field ${missing ? 'missing' : ''} ${block ? 'block' : ''} ${deep ? 'chained' : ''}`, 'data-key': field.key },
+    return h('div', { class: `field ${missing ? 'missing' : ''} ${block ? 'block' : ''} ${toggle ? 'toggle' : ''} ${deep ? 'chained' : ''}`, 'data-key': field.key },
       h('label', { title: (deep ? end.doc : field.doc) ?? '' },
         label, end.required && h('span', { class: 'req', title: 'required' }, '*')),
       h('div', { class: 'control' }, control),
