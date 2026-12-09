@@ -78,7 +78,13 @@ class ExtensionLoading {
     private val host = FakeHost()
     /** What the menus say the namespace of an owner is; nothing, until a test says. */
     private var namespaces: (Any, String) -> String? = { _, _ -> null }
-    private val extensions = Extensions(host, registry) { owner, namespace -> namespaces(owner, namespace) }
+    private var menuIds: (Any, String) -> String? = { _, _ -> null }
+    private val extensions = Extensions(
+        host = host,
+        registry = registry,
+        namespaceOf = { owner, namespace -> namespaces(owner, namespace) },
+        menuIdOf = { owner, name -> menuIds(owner, name) },
+    )
 
     @BeforeTest
     fun setUp() {
@@ -281,7 +287,7 @@ class ExtensionLoading {
         jar("a-plain", "fixture/ext/plain")
         jar("b-clash", "fixture/ext/clash")
         assertEquals(1, extensions.load())
-        val states = extensions.entries.map { it.file.name to it.state }
+        val states = extensions.entries.map { it.source.label to it.state }
         assertEquals("a-plain.jar", states[0].first)
         assertEquals(Extensions.State.Registered, states[0].second)
         assertTrue((states[1].second as Extensions.State.Failed).reason.contains("also used"))
@@ -415,5 +421,128 @@ class ExtensionLoading {
         jar("menusext", "fixture/ext/menusext")
         assertEquals(1, extensions.load())
         assertTrue("folder -> menusext" in Seen.log && "file -> menusext" in Seen.log, "${Seen.log}")
+    }
+
+    private fun fakePlugin(name: String, dataFolder: File = folder.resolve("plugin-$name").toFile()): Plugin {
+        val log = Logger.getLogger("FakePlugin-$name").apply { useParentHandlers = false }
+        return Proxy.newProxyInstance(Plugin::class.java.classLoader, arrayOf(Plugin::class.java)) { proxy, method, args ->
+            when (method.name) {
+                "getName" -> name
+                "getDataFolder" -> dataFolder
+                "getLogger" -> log
+                "isEnabled" -> true
+                "equals" -> proxy === args[0]
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "FakePlugin($name)"
+                else -> null
+            }
+        } as Plugin
+    }
+
+    @Test
+    fun pluginExtensionsShareLifecycleWithJarExtensions() {
+        val extPlugin = fakePlugin("DemoPlugin")
+        val otherPlugin = fakePlugin("OtherPlugin")
+        val reloads = ArrayList<String>()
+        var registeredCtx: net.xalitoria.menu.ExtensionContext? = null
+        val listener = object : Listener {}
+
+        class DemoExt(override val version: String = "1.0.0", override val requiredPlugins: List<String> = emptyList()) : net.xalitoria.menu.MenuExtension() {
+            override val identifier = "demo"
+            override val author = "tests"
+            override val description = "Demo plugin extension"
+            var unregistered = 0
+            override fun register(context: net.xalitoria.menu.ExtensionContext) {
+                registeredCtx = context
+                context.registerAction("ping") { Actions.Close }
+                context.registerMenuFolder(File(context.dataFolder, "menus"))
+                context.registerListener(listener)
+            }
+            override fun onMenusReload() { reloads += version }
+            override fun unregister() { unregistered++ }
+        }
+
+        val ext1 = DemoExt("1.0.0")
+        assertTrue(extensions.registerPlugin(extPlugin, ext1))
+        val entry = assertNotNull(extensions.find("demo"))
+        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals("plugin DemoPlugin", entry.source.label)
+        assertEquals("Demo plugin extension", entry.description)
+        assertSame(extPlugin, registeredCtx!!.plugin)
+        assertEquals(extPlugin.dataFolder, registeredCtx!!.dataFolder)
+        assertTrue("action demo:ping" in extensions.added(entry))
+        assertTrue("menu folder demo:" in extensions.added(entry))
+        assertEquals(1, host.listening.size)
+        assertEquals(listOf(entry.owner), extensions.menuOwnersOf(extPlugin))
+
+        extensions.notifyMenusReloaded()
+        assertEquals(listOf("1.0.0"), reloads)
+
+        // Another plugin cannot hijack the same identifier.
+        assertFailsWith<IllegalArgumentException> { extensions.registerPlugin(otherPlugin, DemoExt("2.0.0")) }
+
+        // Same plugin re-registering cleanly retires the previous instance without duplicate errors.
+        val ext2 = DemoExt("1.1.0")
+        assertTrue(extensions.registerPlugin(extPlugin, ext2))
+        assertEquals(1, ext1.unregistered)
+        assertEquals("1.1.0", extensions.find("demo")?.version)
+        assertEquals(setOf("demo:ping"), registry.externalActionNames)
+
+        // `/xmenu extensions reload` (unload(closing=false) + load()) retires and re-registers plugin extensions.
+        extensions.unload(closing = false)
+        assertEquals(1, ext2.unregistered)
+        assertEquals(emptySet(), registry.externalActionNames)
+        assertEquals(1, extensions.load())
+        assertEquals(Extensions.State.Registered, extensions.find("demo")?.state)
+        assertEquals(setOf("demo:ping"), registry.externalActionNames)
+
+        // Disabling the owning plugin removes its extension cleanly.
+        assertTrue(extensions.pluginDisabled(extPlugin))
+        assertEquals(2, ext2.unregistered)
+        assertEquals(null, extensions.find("demo"))
+        assertEquals(emptySet(), registry.externalActionNames)
+        assertEquals(emptyList(), host.listening)
+    }
+
+    @Test
+    fun pluginExtensionWaitsForRequiredPluginsAndTracksMultipleMissingDependencies() {
+        val extPlugin = fakePlugin("HostPlugin")
+        val ext = object : net.xalitoria.menu.MenuExtension() {
+            override val identifier = "multi"
+            override val author = "tests"
+            override val version = "1.0"
+            override val requiredPlugins = listOf("DepA", "DepB")
+            override fun register(context: net.xalitoria.menu.ExtensionContext) {
+                context.registerAction("run") { Actions.Close }
+            }
+        }
+        host.enabled["depa"] = Hiding
+        host.enabled["depb"] = Hiding
+        assertTrue(extensions.registerPlugin(extPlugin, ext))
+        assertEquals(Extensions.State.Registered, extensions.find("multi")?.state)
+
+        // Disabling DepA moves it to Waiting([DepA]); disabling DepB too adds DepB to the waiting list.
+        host.enabled.remove("depa")
+        assertTrue(extensions.pluginDisabled("DepA"))
+        assertEquals(Extensions.State.Waiting(listOf("DepA")), extensions.find("multi")?.state)
+
+        host.enabled.remove("depb")
+        extensions.pluginDisabled("DepB")
+        assertEquals(Extensions.State.Waiting(listOf("DepA", "DepB")), extensions.find("multi")?.state)
+
+        // Re-enabling only DepA still leaves it waiting for DepB.
+        host.enabled["depa"] = Hiding
+        assertFalse(extensions.pluginEnabled("DepA"))
+        assertEquals(Extensions.State.Waiting(listOf("DepB")), extensions.find("multi")?.state)
+
+        // Re-enabling DepB registers it again.
+        host.enabled["depb"] = Hiding
+        assertTrue(extensions.pluginEnabled("DepB"))
+        assertEquals(Extensions.State.Registered, extensions.find("multi")?.state)
+
+        // Explicit unregister removes it cleanly.
+        assertTrue(extensions.unregisterPlugin(extPlugin, "multi"))
+        assertFalse(extensions.unregisterPlugin(extPlugin, "multi"))
+        assertEquals(null, extensions.find("multi"))
     }
 }

@@ -6,16 +6,22 @@ import java.io.File
 import java.util.logging.Logger
 
 /**
- * A jar in `plugins/XaliMenu/extensions` that adds actions, conditions, catalogs, activators, item sources and item
- * properties for a plugin that knows nothing about XaliMenu, the way a PlaceholderAPI expansion adds placeholders. The
- * extension is not a plugin: XaliMenu finds the class, creates it, and calls [register] once every plugin has enabled
- * and the plugins in [requiredPlugins] are among them. An extension jar is code that runs with the server's rights, as
- * a plugin does; only add jars you trust.
+ * A reusable extension that adds actions, conditions, catalogs, activators, item sources, item properties, completers,
+ * and menus to XaliMenu under a shared `<identifier>:*` namespace and managed lifecycle.
  *
- * Subclass this class (or declare a Kotlin `object`) with a public no-arg constructor and keep classes of required
- * plugins out of its fields, signatures, and constructor—place plugin-specific logic in separate classes loaded only
- * when [register] runs. Compile against XaliMenu's API and third-party plugins as `compileOnly`, without shading
- * either or the Kotlin runtime.
+ * An extension can be provided in two ways:
+ * 1. **Extension jar**: dropped into `plugins/XaliMenu/extensions` for a plugin that knows nothing about XaliMenu (the
+ *    way a PlaceholderAPI expansion adds placeholders). XaliMenu finds the class, creates it, and calls [register] once
+ *    every plugin has enabled and the plugins in [requiredPlugins] are among them. Subclass this class (or declare a
+ *    Kotlin `object`) with a public no-arg constructor and keep classes of required plugins out of its fields,
+ *    signatures, and constructor—place plugin-specific logic in separate classes loaded only when [register] runs.
+ *    Compile against XaliMenu's API and third-party plugins as `compileOnly`, without shading either or the Kotlin
+ *    runtime.
+ * 2. **Plugin extension**: registered programmatically by a Bukkit/Paper plugin via
+ *    [XaliMenuApi.registerExtension]. The extension participates in the same lifecycle as jar extensions (listing in
+ *    `/xmenu extensions`, [requiredPlugins] waiting/retiring, `/xmenu extensions reload`, and automatic cleanup when the
+ *    owning plugin disables), while its [ExtensionContext.plugin] and [ExtensionContext.dataFolder] point to the owning
+ *    plugin itself.
  *
  * What an extension adds is named `identifier:name`, so two extensions cannot meet, and it goes when the extension does.
  * A jar may hold several extensions. The same rules as for addons hold for what is registered (the actions run on the
@@ -26,8 +32,9 @@ import java.util.logging.Logger
  */
 abstract class MenuExtension {
     /**
-     * What comes before the colon in every name the extension adds, and the name of its data folder: lower case letters, digits
-     * and `_ - .`, such as `towny`. It must be the same on every start and differ from every other extension's.
+     * What comes before the colon in every name the extension adds, and the name of its data folder (for jar extensions):
+     * lower case letters, digits and `_ - .`, such as `towny`. It must be the same on every start and differ from every
+     * other extension's.
      */
     abstract val identifier: String
 
@@ -36,6 +43,9 @@ abstract class MenuExtension {
 
     /** The version of the extension; shown by `/xmenu extensions`. */
     abstract val version: String
+
+    /** Optional short summary of what the extension provides; shown by `/xmenu extensions info`. */
+    open val description: String get() = ""
 
     /**
      * The plugins that must be enabled for [register] to run, by name. The extension waits for them, is taken away when one of
@@ -51,10 +61,17 @@ abstract class MenuExtension {
     open fun canRegister(): Boolean = true
 
     /**
-     * Adds what the extension offers through [context]. It is called on the global thread when the menus are about to be read.
-     * If it throws, whatever it had added is taken away and the extension is listed as failed with the message.
+     * Adds what the extension offers through [context]. It is called on the global thread when the menus are about to be read
+     * (or immediately when registered programmatically via [XaliMenuApi.registerExtension]). If it throws, whatever it had
+     * added is taken away and the extension is listed as failed with the message.
      */
     abstract fun register(context: ExtensionContext)
+
+    /**
+     * Called after XaliMenu reloads its menus while this extension is registered, so extensions that cache resolved menu IDs
+     * or synchronize menu state can react. The default does nothing.
+     */
+    open fun onMenusReload() {}
 
     /**
      * Called when the extension is taken away, before what [register] added goes, so that it can stop what it started on its own
@@ -69,17 +86,25 @@ abstract class MenuExtension {
  * `<identifier>:<name>`, with the extension's own identifier in front of the name that is passed, and goes when the extension
  * does. Names are lower case letters, digits and `_ - . /`.
  *
- * Use this and not [XaliMenuApi] for what is added. The API is still there for the rest (`XaliMenuApi.get()` opens menus and
- * reaches the variables).
+ * Use this and not [XaliMenuApi] for what is added. Use [api] (or `XaliMenuApi.get()`) for opening menus and reaching variables.
  */
 interface ExtensionContext {
-    /** XaliMenu, which owns the extension's tasks and listeners. Use it where Bukkit asks for a plugin, such as the schedulers. */
+    /** The running XaliMenu API, for opening menus, querying loaded menus, and reading variables. */
+    val api: XaliMenuApi
+
+    /**
+     * The plugin that owns the extension's tasks and listeners: XaliMenu for a jar extension, or the registering plugin
+     * for an extension registered via [XaliMenuApi.registerExtension]. Use it where Bukkit asks for a plugin, such as schedulers.
+     */
     val plugin: Plugin
 
     /** A logger whose lines are marked with the extension's identifier. */
     val logger: Logger
 
-    /** `plugins/XaliMenu/extensions/<identifier>`, for the extension's own files. The folder is not created until it is needed. */
+    /**
+     * The extension's data folder: `plugins/XaliMenu/extensions/<identifier>` for a jar extension, or the registering
+     * plugin's data folder for a plugin extension. The folder is not created until it is needed.
+     */
     val dataFolder: File
 
     /** Adds the action `<identifier>:<name>`, built from the keys next to `type`, as [XaliMenuApi.registerAction] does. */
@@ -122,8 +147,21 @@ interface ExtensionContext {
      */
     fun registerMenuFolder(folder: File): String
 
+    /** The same as [registerMenuFolder], under [namespace]: lower case letters, digits and `_ - .`. */
+    fun registerMenuFolder(namespace: String, folder: File): String
+
     /** Has XaliMenu read the menu file [file] as a menu of the extension, as [registerMenuFolder] does. Returns the namespace in effect. */
     fun registerMenuFile(file: File): String
+
+    /** The same as [registerMenuFile], under [namespace]. */
+    fun registerMenuFile(namespace: String, file: File): String
+
+    /**
+     * The active id of menu [name] registered by this extension (for example `"history"` or `"sub/detail"`), to pass to
+     * [XaliMenuApi.open], or null while it is not loaded. Handles namespace fallback automatically when two places share
+     * the same requested namespace.
+     */
+    fun menuId(name: String): String?
 
     /**
      * Registers [listener] for the extension. It is registered with [plugin] and unregistered when the extension goes. Event

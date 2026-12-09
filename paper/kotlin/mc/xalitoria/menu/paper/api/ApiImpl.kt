@@ -47,12 +47,22 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
     }
 
     override fun menuId(owner: Plugin, name: String): String? {
+        val owners = listOf<Any>(owner) + plugin.extensions.menuOwnersOf(owner)
+        for (candidate in owners) {
+            menuIdForOwner(candidate, name)?.let { return it }
+        }
+        return null
+    }
+
+    /** Resolves menu file [name] registered under [owner] (a plugin or extension owner token) to its active menu id. */
+    internal fun menuIdForOwner(owner: Any, name: String): String? {
         val ids = plugin.menus.names
         val namespaces = plugin.registry.menuRegistrations.all.filter { it.owner === owner }.map { it.requested }.distinct()
         return namespaces.firstNotNullOfOrNull { requested ->
             val namespace = plugin.menus.sources.namespaceOf(owner, requested) ?: return@firstNotNullOfOrNull null
             val directory = name.substringBeforeLast('/', "")
-            ids.firstOrNull { it == MenuNames.id(listOf(namespace, directory).filter { part -> part.isNotEmpty() }.joinToString("/"), name.substringAfterLast('/')) }
+            val wanted = MenuNames.id(listOf(namespace, directory).filter { part -> part.isNotEmpty() }.joinToString("/"), name.substringAfterLast('/'))
+            ids.firstOrNull { it.equals(wanted, ignoreCase = true) }
         }
     }
 
@@ -82,4 +92,27 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
 
     override fun registerCompleter(owner: Plugin, name: String, completer: Completer) =
         plugin.registry.addCompleter(owner, name, completer)
+
+    override fun registerExtension(owner: Plugin, extension: net.xalitoria.menu.MenuExtension): Boolean {
+        val registered = plugin.extensions.registerPlugin(owner, extension)
+        if (registered && plugin.menus.isLoaded) plugin.menus.load()
+        return registered
+    }
+
+    override fun unregisterExtension(owner: Plugin, identifier: String): Boolean {
+        val removed = plugin.extensions.unregisterPlugin(owner, identifier)
+        if (removed && plugin.menus.isLoaded) plugin.menus.load()
+        return removed
+    }
+
+    override fun unregisterAll(owner: Plugin): Boolean {
+        val direct = plugin.registry.removeAll(owner)
+        val ext = plugin.extensions.unregisterByOwner(owner)
+        if ((direct || ext) && plugin.menus.isLoaded) plugin.menus.load()
+        return direct || ext
+    }
+
+    override fun reloadMenus() {
+        if (plugin.menus.isLoaded) plugin.menus.load()
+    }
 }

@@ -726,8 +726,7 @@ pack, glyphs, custom items and `config.yml` settings.
 
 ## Extending
 
-There are two ways to add types, and the same API behind both. An [addon](#addons) is a plugin that registers its own types. An
-[extension](#extensions) is a jar that XaliMenu loads itself, for a plugin that has no XaliMenu support.
+There are two ways to add types, and the same API behind both. An [addon](#addons) is a plugin that registers its own types directly through `XaliMenuApi` — or hooks itself into XaliMenu's managed extension lifecycle via `XaliMenuApi.registerExtension`. An [extension](#extensions) is a `MenuExtension` class loaded either from a jar in `plugins/XaliMenu/extensions` (for a plugin that has no XaliMenu support) or registered programmatically by a plugin.
 
 ### Addons
 
@@ -879,22 +878,25 @@ The class has the members of [`MenuExtension`](api/kotlin/net/xalitoria/menu/Ext
 
 | Member | Purpose |
 |---|---|
-| `identifier` | Lower case letters, digits and `_ - .`. The prefix of every name the extension adds, and the name of its data folder. |
+| `identifier` | Lower case letters, digits and `_ - .`. The prefix of every name the extension adds, and the name of its data folder (for jar extensions). |
 | `author`, `version` | Shown by `/xmenu extensions`. |
+| `description` | Optional short summary shown by `/xmenu extensions info`. |
 | `requiredPlugins` | Plugins that must be enabled. The extension waits for them and is registered when the last one enables. When one is disabled the extension is taken away, and registered again when it is enabled. The default is none. |
 | `canRegister()` | A last check, such as a setting or a version. When it returns false the extension is skipped until `/xmenu extensions reload`. |
-| `register(context)` | Adds what the extension offers. It runs on the global thread. When it throws, what it had added is taken back and the extension is listed as failed with the message. |
+| `register(context)` | Adds what the extension offers. It runs on the global thread (or immediately on `XaliMenuApi.registerExtension`). When it throws, what it had added is taken back and the extension is listed as failed with the message. |
+| `onMenusReload()` | Optional hook called after XaliMenu finishes reloading menus while this extension is registered. |
 | `unregister()` | Stops what the extension started itself (a task, a connection) when it goes, and when `register` failed. What was added through the context needs no undoing. |
 
-The `ExtensionContext` has `registerAction`, `registerCondition`, `registerCatalog` (with the overloads that tell the editor what its
+The `ExtensionContext` has `api` (the running `XaliMenuApi`), `registerAction`, `registerCondition`, `registerCatalog` (with the overloads that tell the editor what its
 elements and settings are), `registerActivator` (which returns the source that is fired), `registerItemSource`,
 `registerItemProperty` (with the overload that tells the editor its settings) and `registerCompleter` (referenced in `complete`
 as `@<identifier>:<name>`), which are those of the
-[addon API](#addons) without the owner and with the name written without the identifier. `registerMenuFolder` and `registerMenuFile`
-have XaliMenu read menus from the extension's own files, in the namespace of its identifier (`dataFolder` is the place for them). `registerListener` registers a Bukkit listener
-for the extension that is unregistered when it goes, `plugin` is XaliMenu, for the schedulers, `logger` is a logger named after the
-extension and `dataFolder` is `plugins/XaliMenu/extensions/<identifier>`, which is not made until the extension makes it. An item source
+[addon API](#addons) without the owner and with the name written without the identifier. `registerMenuFolder`, `registerMenuFile` (with optional custom namespace overloads), and `menuId(name)`
+have XaliMenu read menus from the extension's own files and resolve their active menu IDs. `registerListener` registers a Bukkit listener
+for the extension that is unregistered when it goes. For jar extensions, `plugin` is XaliMenu and `dataFolder` is `plugins/XaliMenu/extensions/<identifier>` (not created until needed); for plugin-registered extensions (`XaliMenuApi.registerExtension`), `plugin` is the registering plugin and `dataFolder` is that plugin's own data folder. `logger` is named after the extension. An item source
 keeps its own `prefix` (`mmoitems`), since that is what a menu writes, and cannot take one that is in use.
+
+External plugins can also hook themselves in as extensions using `XaliMenuApi.registerExtension(this, MyExtension())` (and tear down with `unregisterExtension(this, "myid")`, `unregisterAll(this)`, or refresh menus after writing files via `reloadMenus()`). Plugin-registered extensions share the same `/xmenu extensions` listing, `requiredPlugins` waiting/retiring, `/xmenu extensions reload` support, idempotent re-registration on plugin reload, and automatic cleanup on `PluginDisableEvent`.
 
 How an extension is found and loaded:
 

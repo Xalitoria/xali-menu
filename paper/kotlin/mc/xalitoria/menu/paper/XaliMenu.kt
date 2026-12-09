@@ -4,6 +4,7 @@ import com.xalitoria.util.message.SafeFiller
 import com.xalitoria.util.message.localeOf
 import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.config.YamlFile
+import com.xalitoria.util.config.logConfigError
 import com.xalitoria.util.message.*
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
@@ -78,7 +79,11 @@ class XaliMenu : JavaPlugin() {
     lateinit var registry: TypeRegistry
         private set
 
-    /** The extension jars in `extensions/`, which add types for plugins that do not know XaliMenu. */
+    /** The API implementation registered with Bukkit's ServicesManager and exposed to extensions. */
+    internal lateinit var api: ApiImpl
+        private set
+
+    /** The extension jars in `extensions/` and plugin-registered extensions. */
     lateinit var extensions: Extensions
         private set
 
@@ -143,8 +148,24 @@ class XaliMenu : JavaPlugin() {
         scope = coroutineScope()
 
         config = YamlFile(dataPath.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
-        config.load()
-        loadMessages()
+        try {
+            config.loadValidated(MainConfig::validate)
+        } catch (e: Exception) {
+            logger.logConfigError(e, debug = config.data.debug, hint = "Fix config.yml and restart the server (set `debug: true` in config.yml for stack traces).")
+            server.pluginManager.disablePlugin(this)
+            return
+        }
+        try {
+            loadMessages()
+        } catch (e: Exception) {
+            logger.logConfigError(
+                e,
+                debug = config.data.debug,
+                hint = "Fix language/${config.data.language}.yml and restart the server (set `debug: true` in config.yml for stack traces).",
+            )
+            server.pluginManager.disablePlugin(this)
+            return
+        }
         applyDebug()
 
         val pm = server.pluginManager
@@ -154,7 +175,14 @@ class XaliMenu : JavaPlugin() {
 
         economyHook = Economy(this)
         registry = TypeRegistry()
-        extensions = Extensions(PluginHost(this), registry) { owner, namespace -> menus.sources.namespaceOf(owner, namespace) }
+        api = ApiImpl(this)
+        extensions = Extensions(
+            host = PluginHost(this),
+            registry = registry,
+            namespaceOf = { owner, namespace -> menus.sources.namespaceOf(owner, namespace) },
+            menuIdOf = { owner, name -> api.menuIdForOwner(owner, name) },
+            apiProvider = { api },
+        )
         Actions.register(registry)
         Conditions.register(registry)
         Catalogs.register(registry)
@@ -182,7 +210,7 @@ class XaliMenu : JavaPlugin() {
         menus = MenuManager(this)
         menus.watchVariables(variables.changes, scope)
         server.messenger.registerOutgoingPluginChannel(this, "BungeeCord")
-        server.servicesManager.register(XaliMenuApi::class.java, ApiImpl(this), this, ServicePriority.Normal)
+        server.servicesManager.register(XaliMenuApi::class.java, api, this, ServicePriority.Normal)
 
         saveExampleMenu()
         val viaNote = Clients.viaSummary()?.let { "; via: $it" }.orEmpty()
@@ -282,10 +310,31 @@ class XaliMenu : JavaPlugin() {
         scope.cancel("XaliMenu is disabling")
     }
 
-    /** Reads the configuration, the messages file it names and the menus again. */
-    fun reload() {
-        config.load()
-        loadMessages()
+    /**
+     * Reads the configuration, the messages file it names and the menus again.
+     * Loads and validates config + language atomically before swapping so a mistake leaves previous settings intact.
+     * @return null on success, or a clean single-line error summary if config or language failed to load.
+     */
+    fun reload(): String? {
+        val nextConfig = YamlFile(dataPath.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
+        val nextMessages: YamlFile<MessageConfig>
+        try {
+            nextConfig.loadValidated(MainConfig::validate)
+            nextMessages = YamlFile(
+                dataPath.resolve("language", nextConfig.data.language + ".yml"),
+                MessageConfig.serializer(),
+                ::MessageConfig,
+            ).also { it.load() }
+        } catch (e: Exception) {
+            val formatted = logger.logConfigError(
+                e,
+                debug = config.data.debug,
+                hint = "Keeping previous configuration. Fix the file and run /xmenu reload (set `debug: true` in config.yml for stack traces).",
+            )
+            return formatted.summary
+        }
+        config = nextConfig
+        messageConfig = nextMessages
         applyDebug()
         heads.clear()
         items.clearWarnings()
@@ -298,6 +347,7 @@ class XaliMenu : JavaPlugin() {
         if (changed.isNotEmpty()) logger warn messageConfig.data.commands.menu.commandsChanged(filler, changed.joinToString { "/$it" })
         debug("Reloaded: language={0}", config.data.language)
         logger.pass(messageConfig.data.commands.reload.pass)
+        return null
     }
 
     /** Starts or stops the editor endpoint to match `editor.enabled`; a changed address or port takes effect here too. */

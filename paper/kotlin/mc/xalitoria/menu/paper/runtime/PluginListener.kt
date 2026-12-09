@@ -34,7 +34,7 @@ class PluginListener(private val plugin: XaliMenu) : Listener {
         // When the server is stopping every plugin is disabled in turn; reading the menus for each would be for nothing.
         if (plugin.server.isStopping) return
         val added = plugin.registry.removeAll(event.plugin)
-        val extended = plugin.extensions.pluginDisabled(event.plugin.name)
+        val extended = plugin.extensions.pluginDisabled(event.plugin)
         if (added || extended) {
             plugin.logger info "${event.plugin.name} was disabled; the menus are read again without what it added."
             loadMenus()

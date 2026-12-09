@@ -59,10 +59,12 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     /** Reads [name] and distinguishes missing files from HOCON parse errors. */
     fun readChecked(name: String): ReadResult {
         val file = find(name)?.file?.takeIf { it.exists() } ?: return ReadResult.NotFound
+        var text: String? = null
         return try {
-            ReadResult.Ok(ConfigFactory.parseFile(file.toFile(), MenuFormat.SAFE_PARSE).resolve(MenuFormat.SAFE_RESOLVE).root())
+            text = Files.readString(file)
+            ReadResult.Ok(ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE).resolve(MenuFormat.SAFE_RESOLVE).root())
         } catch (e: Exception) {
-            ReadResult.Failed("Menu '$name' could not be parsed: ${e.message ?: e::class.simpleName}")
+            ReadResult.Failed(MenuFormat.formatError("Menu '$name'", e, text).summary)
         }
     }
 

@@ -121,6 +121,44 @@ interface XaliMenuApi {
      */
     fun registerCompleter(owner: Plugin, name: String, completer: Completer)
 
+    /**
+     * Hooks a plugin-owned [MenuExtension] into XaliMenu's managed extension lifecycle.
+     *
+     * The extension is listed by `/xmenu extensions`, waits for any [MenuExtension.requiredPlugins] before calling
+     * [MenuExtension.register], participates in `/xmenu extensions reload`, and is automatically retired when [owner]
+     * disables. Re-registering the same [MenuExtension.identifier] for the same [owner] cleanly retires the previous
+     * registration first, so plugin-internal reloads never fail with duplicate-name errors.
+     *
+     * If menus have already loaded (late enable or reload) and registration succeeds, XaliMenu re-reads its menus once
+     * after [MenuExtension.register] finishes.
+     *
+     * @throws IllegalArgumentException if [MenuExtension.identifier] is invalid or already claimed by another extension.
+     * @return whether the extension is now registered (`false` if waiting on required plugins, skipped, or failed).
+     */
+    fun registerExtension(owner: Plugin, extension: MenuExtension): Boolean
+
+    /**
+     * Retires and removes the plugin-owned extension with [identifier] registered by [owner].
+     * Re-reads menus once if menus were already loaded and the extension was registered.
+     *
+     * @return whether a matching extension owned by [owner] was found and removed.
+     */
+    fun unregisterExtension(owner: Plugin, identifier: String): Boolean
+
+    /**
+     * Removes everything [owner] registered directly through `XaliMenuApi.register*` and retires every [MenuExtension]
+     * registered by [owner]. Re-reads menus once if menus were already loaded and anything was removed.
+     *
+     * @return whether anything owned by [owner] was removed.
+     */
+    fun unregisterAll(owner: Plugin): Boolean
+
+    /**
+     * Asks XaliMenu to re-read menu files if initial menu loading has already run (for example after a plugin writes or
+     * resets its shipped menu files on disk). Does nothing if called during startup before menus have loaded.
+     */
+    fun reloadMenus()
+
     companion object {
         /** The API of the XaliMenu plugin that is running. */
         @JvmStatic

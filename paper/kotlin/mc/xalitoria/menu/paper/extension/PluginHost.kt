@@ -27,6 +27,8 @@ class PluginHost(private val menu: XaliMenu) : Extensions.Host {
 
     override fun listen(listener: Listener) = menu.server.pluginManager.registerEvents(listener, menu)
 
+    override fun listen(owner: Plugin, listener: Listener) = menu.server.pluginManager.registerEvents(listener, owner)
+
     override fun unlisten(listener: Listener) = HandlerList.unregisterAll(listener)
 
     override fun fire(name: String, player: Player, values: Map<String, String>): Boolean = menu.activators.onAdded(name, player, values)

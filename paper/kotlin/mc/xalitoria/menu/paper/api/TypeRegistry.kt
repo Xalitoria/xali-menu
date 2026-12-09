@@ -197,7 +197,10 @@ class TypeRegistry {
             activators.filterValues { it.owner == owner }.keys.sorted().map { "activator $it" } +
             itemSources.filterValues { it.owner == owner }.keys.sorted().map { "item source $it:" } +
             externalProperties.filter { it.owner == owner }.map { "item property ${it.name}" } +
-            completers.filterValues { it.owner == owner }.keys.sorted().map { "completer @$it" }
+            completers.filterValues { it.owner == owner }.keys.sorted().map { "completer @$it" } +
+            menuRegistrations.all.filter { it.owner === owner }.map { reg ->
+                "${if (reg.isFolder) "menu folder" else "menu file"} ${reg.requested}:"
+            }
 
     @Suppress("UNCHECKED_CAST")
     private fun <B : Any> add(list: CopyOnWriteArrayList<Type<B>>, type: Type<out B>) = synchronized(writeLock) {

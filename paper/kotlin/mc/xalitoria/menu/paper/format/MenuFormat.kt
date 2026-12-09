@@ -8,6 +8,8 @@ import com.typesafe.config.ConfigObject
 import com.typesafe.config.ConfigParseOptions
 import com.typesafe.config.ConfigResolveOptions
 import com.typesafe.config.ConfigSyntax
+import com.xalitoria.util.config.ConfigErrors
+import com.xalitoria.util.config.ConfigLoadException
 import kotlinx.serialization.hocon.Hocon
 import kotlinx.serialization.hocon.decodeFromConfig
 import kotlinx.serialization.hocon.encodeToConfig
@@ -41,13 +43,57 @@ class MenuFormat(
      * 'close'?)`) and not by what the reader tripped on. A file that cannot be read throws [MenuFormatException] with every reason at once.
      */
     fun decodeChecked(text: String): Read {
-        val root = ConfigFactory.parseString(text, SAFE_PARSE).resolve(SAFE_RESOLVE).root()
+        val root = try {
+            ConfigFactory.parseString(text, SAFE_PARSE).resolve(SAFE_RESOLVE).root()
+        } catch (e: ConfigException) {
+            val formatted = formatHoconError(null, e, text)
+            throw ConfigLoadException(null, formatted.summary, formatted.details, formatted.line, formatted.column, formatted.keyPath, e)
+        }
         val checked = ConfigChecker(module, externals, activators, properties).check(root)
         if (checked.errors.isNotEmpty()) throw MenuFormatException(checked.errors, checked.warnings)
-        return Read(hocon.decodeFromConfig(checked.config.toConfig()), checked.warnings)
+        return try {
+            Read(hocon.decodeFromConfig(checked.config.toConfig()), checked.warnings)
+        } catch (e: Exception) {
+            throw ConfigErrors.toException(null, e, text)
+        }
     }
 
     companion object {
+        private val HOCON_ORIGIN_PREFIX = Regex("""^(?:String|Reader|.+?):\s*\d+:\s*""")
+
+        /** Formats any menu read, parse, check, or decode error cleanly with line number and source snippet when known. */
+        fun formatError(displayName: String?, error: Throwable, source: String? = null): ConfigErrors.Formatted {
+            val unwrapped = if (error is ConfigLoadException && error.cause != null) error.cause!! else error
+            if (unwrapped is MenuFormatException) {
+                val base = unwrapped.message ?: "invalid menu configuration"
+                val summary = if (displayName.isNullOrBlank()) base else "$displayName: $base"
+                val singleLine = unwrapped.problems.singleOrNull()?.line?.takeIf { it > 0 }
+                val excerpt = if (source != null && singleLine != null) ConfigErrors.snippet(source, singleLine) else null
+                val details = if (excerpt != null) "$summary\n$excerpt" else summary
+                return ConfigErrors.Formatted(summary, details, singleLine)
+            }
+            if (unwrapped is ConfigException) return formatHoconError(displayName, unwrapped, source)
+            return ConfigErrors.format(unwrapped, displayName = displayName, source = source)
+        }
+
+        private fun formatHoconError(displayName: String?, error: ConfigException, source: String?): ConfigErrors.Formatted {
+            val line = error.origin()?.lineNumber()?.takeIf { it > 0 }
+            val raw = error.message?.trim().orEmpty()
+            val reason = raw.replace(HOCON_ORIGIN_PREFIX, "").trim().ifEmpty { "malformed HOCON syntax" }
+            val summary = buildString {
+                if (!displayName.isNullOrBlank()) append(displayName)
+                if (line != null) {
+                    if (isNotEmpty()) append(' ')
+                    append("(line ").append(line).append(')')
+                }
+                if (isNotEmpty()) append(": ")
+                append(reason)
+            }
+            val excerpt = if (source != null && line != null) ConfigErrors.snippet(source, line) else null
+            val details = if (excerpt != null) "$summary\n$excerpt" else summary
+            return ConfigErrors.Formatted(summary, details, line)
+        }
+
         private val NO_INCLUDE = object : ConfigIncluder {
             override fun withFallback(fallback: ConfigIncluder?) = this
             override fun include(context: ConfigIncludeContext, what: String): ConfigObject =

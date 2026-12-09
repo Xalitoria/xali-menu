@@ -358,7 +358,7 @@ class MenuView(
         pageValues = layout.state.values()
         ctx = opened.with(pageValues)
 
-        if (layout.empty) return pages.empty?.let { mapOf(pagedSlots.first() to Placed(it, ctx, null)) } ?: emptyMap()
+        if (layout.empty) return pages.empty?.let { empty -> pagedSlots.firstOrNull()?.let { slot -> mapOf(slot to Placed(empty, ctx, null)) } } ?: emptyMap()
         return layout.placed.associate { [slot, element] ->
             val template = pagedTemplates.getValue(slot)
             slot to Placed(template, ctx.with(element), element, gated = template !== pages.item)

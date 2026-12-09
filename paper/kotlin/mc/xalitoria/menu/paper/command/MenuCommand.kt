@@ -63,11 +63,12 @@ object MenuCommand {
                 val sender = ctx.source.sender
                 if (!sender.allowed()) return@executes Command.SINGLE_SUCCESS
                 debug("{0} reloaded the configuration", sender.name)
-                plugin.reload()
-                sender pass cmdMsg.reload.pass
+                val failure = plugin.reload()
+                if (failure == null) sender pass cmdMsg.reload.pass
+                else sender fail cmdMsg.reload.fail(plugin.filler, failure)
                 Command.SINGLE_SUCCESS
             }
-            .then(menuArgument().executes { ctx -> reloadOne(ctx, StringArgumentType.getString(ctx, "menu")) })
+            .then(anyMenuArgument().executes { ctx -> reloadOne(ctx, StringArgumentType.getString(ctx, "menu")) })
         )
         .then(Commands
             .literal("info")
@@ -76,7 +77,7 @@ object MenuCommand {
         .then(Commands
             .literal("validate")
             .executes { ctx -> validate(ctx, null) }
-            .then(menuArgument().executes { ctx -> validate(ctx, StringArgumentType.getString(ctx, "menu")) })
+            .then(anyMenuArgument().executes { ctx -> validate(ctx, StringArgumentType.getString(ctx, "menu")) })
         )
         .then(Commands
             .literal("inspect")
@@ -223,7 +224,11 @@ object MenuCommand {
             return Command.SINGLE_SUCCESS
         }
         sender info extensionMsg.infoHeader(plugin.filler, entry.identifier, entry.version, entry.author)
-        sender info extensionMsg.infoLine(plugin.filler, "file", entry.file.fileName.toString().verbatim())
+        when (val src = entry.source) {
+            is Extensions.Source.Jar -> sender info extensionMsg.infoLine(plugin.filler, "file", src.label.verbatim())
+            is Extensions.Source.PluginSource -> sender info extensionMsg.infoLine(plugin.filler, "plugin", src.plugin.name.verbatim())
+        }
+        if (entry.description.isNotBlank()) sender info extensionMsg.infoLine(plugin.filler, "about", entry.description.verbatim())
         sender info extensionMsg.infoLine(plugin.filler, "state", stateText(entry.state))
         val required = runCatching { entry.extension?.requiredPlugins.orEmpty() }.getOrDefault(emptyList())
         if (required.isNotEmpty()) sender info extensionMsg.infoLine(plugin.filler, "requires", required.joinToString().verbatim())
@@ -249,6 +254,11 @@ object MenuCommand {
     private fun menuArgument() = Commands
         .argument("menu", MenuIdArgument)
         .suggests { _, builder -> builder.suggestMatching(plugin.menus.names) }
+
+    /** Suggests both loaded and failed menu ids (for `/xmenu reload <menu>` and `/xmenu validate <menu>`). */
+    private fun anyMenuArgument() = Commands
+        .argument("menu", MenuIdArgument)
+        .suggests { _, builder -> builder.suggestMatching((plugin.menus.names + plugin.menus.failures.keys).distinct().sorted()) }
 
     private fun reloadOne(ctx: CommandContext<CommandSourceStack>, name: String): Int {
         val sender = ctx.source.sender
@@ -314,9 +324,12 @@ object MenuCommand {
         val manager = plugin.menus
         if (name != null) {
             val entry = manager.menu(name)
-            val failure = manager.failures.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }
+            val failedKey = mc.xalitoria.menu.paper.runtime.MenuNames.resolve(manager.failures.keys, name)
             when {
-                failure != null -> sender fail toolMsg.unreadable(plugin.filler, failure.key, failure.value)
+                failedKey != null -> {
+                    val reason = manager.failures.getValue(failedKey)
+                    sender fail (if (entry != null) toolMsg.unreadable(plugin.filler, failedKey, reason) else toolMsg.failed(plugin.filler, failedKey, reason))
+                }
                 entry == null -> sender fail menuMsg.unknown(plugin.filler, name)
                 else -> manager.problemsOf(entry).let { found ->
                     if (found.isEmpty()) sender pass toolMsg.noProblems(plugin.filler, entry.name) else sender.problems(entry.name, found)
@@ -327,14 +340,16 @@ object MenuCommand {
         var bad = 0
         for ([failed, reason] in manager.failures) {
             bad++
-            sender fail toolMsg.unreadable(plugin.filler, failed, reason)
+            val keptOld = manager.menu(failed) != null
+            sender fail (if (keptOld) toolMsg.unreadable(plugin.filler, failed, reason) else toolMsg.failed(plugin.filler, failed, reason))
         }
         for (entry in manager.menus.sortedBy { it.name }) {
             val found = manager.problemsOf(entry)
             if (found.isNotEmpty()) bad++
             sender.problems(entry.name, found)
         }
-        sender info toolMsg.validated(plugin.filler, manager.menus.size + manager.failures.size, bad)
+        val total = (manager.menus.map { it.name } + manager.failures.keys).distinct().size
+        sender info toolMsg.validated(plugin.filler, total, bad)
         return Command.SINGLE_SUCCESS
     }
 

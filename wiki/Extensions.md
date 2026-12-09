@@ -50,3 +50,15 @@ public final class TownyExtension extends MenuExtension {
     }
 }
 ```
+
+## Plugin-registered extensions
+
+External Bukkit/Paper plugins can hook themselves into XaliMenu's managed extension lifecycle via `XaliMenuApi.registerExtension(this, extension)`:
+
+```kotlin
+val api = XaliMenuApi.get()
+api.registerExtension(this, MyPluginExtension(this))
+```
+
+Plugin extensions share `/xmenu extensions` listing, `requiredPlugins` waiting/retiring, `/xmenu extensions reload`, idempotent re-registration on plugin reload, and automatic cleanup on `PluginDisableEvent`. Their `context.plugin` and `context.dataFolder` point to the registering plugin itself, and `context.menuId("name")` resolves their registered menus. Use `api.unregisterExtension(this, "myid")`, `api.unregisterAll(this)`, or `api.reloadMenus()` when toggling or resetting menus at runtime.
+

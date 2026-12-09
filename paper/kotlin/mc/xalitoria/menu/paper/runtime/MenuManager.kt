@@ -254,18 +254,32 @@ class MenuManager(private val plugin: XaliMenu) {
         val all = sources.all()
         sourceOf = all.associateBy { it.id }
         for (source in all) {
+            var text: String? = null
             try {
-                val config = ConfigFactory.parseFile(source.file.toFile(), MenuFormat.SAFE_PARSE)
+                text = java.nio.file.Files.readString(source.file)
+                val config = ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE)
                 found[source.id] = Labels(
                     if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
                     !config.hasPath("register") || config.getBoolean("register"),
                 )
             } catch (e: Exception) {
-                plugin.logger fail "Menu '${source.id}' could not be read: ${e.message}".verbatim()
+                logMenuError(source.id, e, text)
             }
         }
         sources.problems.forEach { plugin.logger warn it.verbatim() }
         rebuildLabelMaps(found)
+    }
+
+    /** Logs a formatted menu load/parse error without a stack trace unless debug mode is enabled. */
+    private fun logMenuError(name: String, error: Throwable, text: String?): String {
+        val formatted = MenuFormat.formatError("Menu '$name'", error, text)
+        val details = formatted.details
+        if (plugin.config.data.debug) {
+            plugin.logger.log(java.util.logging.Level.SEVERE, details, (error as? com.xalitoria.util.config.ConfigLoadException)?.cause ?: error)
+        } else {
+            plugin.logger.severe(details)
+        }
+        return MenuFormat.formatError(null, error, text).summary
     }
 
     /** Reads every .conf file of the menus folder again. A file that cannot be read is reported and left out; the rest still load. */
@@ -282,8 +296,7 @@ class MenuManager(private val plugin: XaliMenu) {
             val text = try {
                 java.nio.file.Files.readString(source.file)
             } catch (e: Exception) {
-                failed[name] = e.message ?: e::class.simpleName.orEmpty()
-                plugin.logger fail "Menu '$name' could not be read: ${e.message}".verbatim()
+                failed[name] = logMenuError(name, e, null)
                 continue
             }
             try {
@@ -291,8 +304,7 @@ class MenuManager(private val plugin: XaliMenu) {
                 found[name] = LoadedMenu(name, read.menu, showsVariables(text), read.warnings.map { it.toString() })
                 labels[name] = Labels(read.menu.commands, read.menu.register)
             } catch (e: Exception) {
-                failed[name] = e.message ?: e::class.simpleName.orEmpty()
-                plugin.logger fail "Menu '$name' could not be read: ${e.message}".verbatim()
+                failed[name] = logMenuError(name, e, text)
                 // Preserve command label discovery if the HOCON itself was syntactically readable.
                 runCatching {
                     val config = ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE)
@@ -311,6 +323,7 @@ class MenuManager(private val plugin: XaliMenu) {
         activators = ActivatorIndex(found.mapValues { it.value.menu.openWith }, ::filterOf)
         isLoaded = true
         found.values.forEach(::check)
+        plugin.extensions.notifyMenusReloaded()
         found.size
     }
 
@@ -334,13 +347,15 @@ class MenuManager(private val plugin: XaliMenu) {
         val all = sources.all()
         val source = MenuNames.resolve(all.map { it.id }, name)?.let { id -> all.first { it.id == id } } ?: return@synchronized Reread.NoFile
         val key = source.id
+        var text: String? = null
         val entry = try {
-            val text = java.nio.file.Files.readString(source.file)
+            text = java.nio.file.Files.readString(source.file)
             val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).decodeChecked(text)
             LoadedMenu(key, read.menu, showsVariables(text), read.warnings.map { it.toString() })
         } catch (e: Exception) {
-            failures += key to (e.message ?: e::class.simpleName.orEmpty())
-            return@synchronized Reread.Failed(e.message ?: e::class.simpleName.orEmpty())
+            val summary = logMenuError(key, e, text)
+            failures += key to summary
+            return@synchronized Reread.Failed(summary)
         }
         sourceOf = all.associateBy { it.id }
         clearTextCache()
@@ -352,11 +367,11 @@ class MenuManager(private val plugin: XaliMenu) {
         val updatedLabels = LinkedHashMap(labelsOf)
         updatedLabels[key] = Labels(entry.menu.commands, entry.menu.register)
         rebuildLabelMaps(updatedLabels)
-        Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn "Menu '$key': $it" } })
+        Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn ("Menu '$key': $it").verbatim() } })
     }
 
     /** Notes in the console what is wrong with [entry], which would otherwise only show when a player opens it. */
-    private fun check(entry: LoadedMenu) = problemsOf(entry).forEach { plugin.logger warn "Menu '${entry.name}': $it" }
+    private fun check(entry: LoadedMenu) = problemsOf(entry).forEach { plugin.logger warn ("Menu '${entry.name}': $it").verbatim() }
 
     /** What is wrong with [entry] that does not depend on who opens it. */
     fun problemsOf(entry: LoadedMenu): List<String> {
@@ -390,7 +405,9 @@ class MenuManager(private val plugin: XaliMenu) {
             acceptProblems(definition, value).forEach { problems += "item '$key' $it" }
         }
         definition.pages?.let { pages ->
-            pages.listed().filter { definition.type == "chest" && it !in 0 until definition.size }.forEach { problems += "pages has slot $it, outside the menu" }
+            val listed = pages.listed()
+            if (listed.isEmpty()) problems += "pages has no slots (set slots, layout, or matrix), so no elements can be shown"
+            listed.filter { definition.type == "chest" && it !in 0 until definition.size }.forEach { problems += "pages has slot $it, outside the menu" }
             val rows = maxOf(pages.layout.size, pages.matrix?.cells?.size ?: 0)
             if (rows * 9 > definition.size && definition.type == "chest") problems += "pages.${if (pages.matrix != null) "matrix.cells" else "layout"} has $rows rows, more than the menu"
             pages.matrix?.let { matrix ->
@@ -420,7 +437,7 @@ class MenuManager(private val plugin: XaliMenu) {
             }
         }
         bedrockProblems(entry).forEach { problems += it }
-        allActionsOf(definition).filterIsInstance<Actions.Open>().filter { menu(it.menu) == null }.forEach {
+        allActionsOf(definition).filterIsInstance<Actions.Open>().filter { !hasPlaceholder(it.menu) && menu(it.menu) == null }.forEach {
             problems += "opens the menu '${it.menu}', which doesn't exist"
         }
         return problems

@@ -108,10 +108,10 @@ object Actions {
         }
     }
 
-    /** Opens the menu [menu], handing it [args] for its own `args`. */
+    /** Opens the menu [menu], handing it [args] for its own `args`. Both [menu] and [args] may contain placeholders. */
     @Serializable @SerialName("open")
     data class Open(val menu: String, val args: List<String> = []) : Action {
-        override fun run(ctx: MenuContext) = ctx.open(menu, args.map(ctx::parse))
+        override fun run(ctx: MenuContext) = ctx.open(ctx.parse(menu), args.map(ctx::parse))
     }
 
     /** Closes the menu of the viewer. */

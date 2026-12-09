@@ -722,7 +722,7 @@
       ]
     },
     "Action:open": {
-      "doc": "Opens the menu `menu`, handing it `args` for its own `args`.",
+      "doc": "Opens the menu `menu`, handing it `args` for its own `args`. Both `menu` and `args` may contain placeholders.",
       "fields": [
         {
           "key": "menu",

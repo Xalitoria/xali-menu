@@ -1073,7 +1073,7 @@ Pays `amount` to the viewer, or with `take` charges it. `amount` may be a placeh
 
 ### Action `open`
 
-Opens the menu `menu`, handing it `args` for its own `args`.
+Opens the menu `menu`, handing it `args` for its own `args`. Both `menu` and `args` may contain placeholders.
 
 - `menu`: text; required
 

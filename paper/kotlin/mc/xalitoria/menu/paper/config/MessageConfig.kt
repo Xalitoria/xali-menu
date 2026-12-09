@@ -206,6 +206,8 @@ data class MessageConfig(
             private val noFile: String = "There is no file for a menu named '{menu}'.",
             @YamlComment("Placeholders: {menu}, {reason}")
             private val unreadable: String = "The menu '{menu}' could not be read, so the old one stays: {reason}",
+            @YamlComment("Placeholders: {menu}, {reason}")
+            private val failed: String = "The menu '{menu}' failed to load: {reason}",
             @YamlComment("Placeholders: {menu}")
             @SerialName("no-problems")
             private val noProblems: String = "'{menu}' has no problems.",
@@ -239,6 +241,7 @@ data class MessageConfig(
             fun reloadedOne(filler: SafeFiller, name: String): String = filler.fill(reloadedOne, "menu" to name)
             fun noFile(filler: SafeFiller, name: String): String = filler.fill(noFile, "menu" to name)
             fun unreadable(filler: SafeFiller, name: String, reason: String): String = filler.fill(unreadable, "menu" to name, "reason" to reason)
+            fun failed(filler: SafeFiller, name: String, reason: String): String = filler.fill(failed, "menu" to name, "reason" to reason)
             fun noProblems(filler: SafeFiller, name: String): String = filler.fill(noProblems, "menu" to name)
             fun problems(filler: SafeFiller, name: String, count: Int): String = filler.fill(problems, "menu" to name, "count" to count)
             fun validated(filler: SafeFiller, menus: Int, bad: Int): String = filler.fill(validated, "menus" to menus, "problems" to bad)
@@ -387,7 +390,11 @@ data class MessageConfig(
         @Serializable
         data class Reload(
             val pass: String = "Configuration reloaded.",
-        )
+            @YamlComment("Placeholders: {reason}")
+            private val fail: String = "Reload failed (keeping previous configuration): {reason}",
+        ) {
+            fun fail(filler: SafeFiller, reason: String): String = filler.fill(fail, "reason" to reason)
+        }
 
         /** `/xmenu import deluxemenus` conversion report templates. */
         @Serializable

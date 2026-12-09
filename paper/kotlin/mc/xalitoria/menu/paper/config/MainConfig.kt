@@ -39,6 +39,15 @@ data class MainConfig(
     )
     val bedrock: Bedrock = Bedrock(),
 ) {
+    /** Validates configured bounds and required fields, throwing [IllegalArgumentException] with an admin-friendly message on invalid settings. */
+    fun validate() {
+        require(language.isNotBlank()) { "language must not be blank" }
+        require(clickCooldown >= 0) { "click-cooldown must be 0 or greater, not $clickCooldown" }
+        require(editor.port in 1..65535) { "editor.port must be between 1 and 65535, not ${editor.port}" }
+        require(editor.sessionMinutes >= 1) { "editor.session-minutes must be at least 1, not ${editor.sessionMinutes}" }
+        require(variables.pollInterval >= 50) { "variables.poll-interval must be at least 50 ms, not ${variables.pollInterval}" }
+    }
+
     /** Default presentation for Bedrock players when a menu's `bedrock.mode` is `AUTO` or absent. */
     @Serializable
     enum class DefaultBedrockMode {
