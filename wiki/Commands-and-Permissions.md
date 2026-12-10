@@ -101,7 +101,7 @@ Menus can declare `commands = ["jobs", "jobs browse"]`, `args = ["category", "re
 
 XaliMenu does not hard-code per-menu permissions. Restrict any menu, item, button, or activator with a `permission` condition inside its `open`, `view`, or `require` gate:
 
-`plugins/XaliMenu/menus/vip.conf`
+**File:** `plugins/XaliMenu/menus/vip.conf`
 ```hocon
 open {
     require = [{ condition = { type = "permission", node = "myserver.menu.vip" } }]

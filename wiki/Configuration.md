@@ -30,7 +30,7 @@ Plugins and extensions can also register menu directories outside `plugins/XaliM
 
 ### Single server (SQLite + encrypted relay)
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 debug: false
 language: en-us
@@ -66,7 +66,7 @@ bedrock:
 
 Variables matching `net_*` sync across all servers connected to the same database; `tmp_*` stay in memory; all others stay local in SQLite.
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
   type: mariadb
@@ -95,7 +95,7 @@ variables:
 
 Use this only when exposing the plugin's built-in HTTP server behind nginx or Caddy instead of the default encrypted relay (see [Web Editor and Relay](Web-Editor-and-Relay)).
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 editor:
   enabled: true
@@ -113,7 +113,7 @@ editor:
 
 ## Full `config.yml` reference
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 debug: false
 language: en-us

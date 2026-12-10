@@ -4,15 +4,15 @@
 
 ## Key features
 
-- **Inventory menus**: Chest, hopper, dispenser, and other containers using `slot`, `slots`, global `matrix` grids, packet-based player-inventory overlays (`inventory-slots`), server-validated item deposit slots (`accept`), and frame-based animations.
-- **Java 1.21.6+ dialogs**: Native `NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, and `SERVER_LINKS` screens with text blocks, item previews, and inputs (`text`, `boolean`, `number-range`, `single-option`). Bedrock players receive matching Cumulus forms, and older Java clients fall back to an inventory, anvil, chat prompt, or custom menu.
-- **Bedrock support**: Detects Bedrock edition, OS, device kind, input mode, and Classic/Pocket UI via Floodgate or Geyser-Spigot. Renders native `SimpleForm`, `ModalForm`, and `CustomForm` screens or adapts chest clicks with an action picker.
-- **Catalogs and pagination**: Built-in `players`, `worlds`, `values`, `range`, `inventory`, `menus`, and `entities` catalogs (plus plugin catalogs) with sorting, view-gate filtering, and page placeholders.
-- **Actions, conditions, and gates**: Ordered action lists with abort-on-failure behavior, logic combinators (`and`, `or`, `one-of`, `at-least`, `not`), atomic cooldowns, click-type handlers, and text formatting (`&` codes, `&#RRGGBB`, CMI gradients, MiniMessage, Nexo/ItemsAdder glyphs).
-- **Persistent variables**: Global and per-player variables routed by glob pattern to `memory`, `local` (SQLite), or `network` (shared MariaDB/MySQL) stores. Open menus redraw automatically when a displayed variable changes.
-- **Activators**: Open menus from commands, items in hand, player join, chat messages, hand-swap key, blocks, entities, WorldGuard regions, FancyNpcs NPCs, or custom addon triggers.
-- **Web editor and relay**: Visual editor at <https://menu.xali.to> with live resource-pack rendering, Java/Bedrock device previews, live schema checks, and end-to-end AES-256-GCM encryption through a zero-storage relay (`https://menu.xali.to/relay`).
-- **Plugin namespaces and extensions**: Plugins register menu folders (`<plugin>:<name>`) through `XaliMenuApi`, and standalone jars in `plugins/XaliMenu/extensions/` integrate third-party plugins without a separate Bukkit plugin.
+- **Inventory menus** — Chest, hopper, and container GUIs with `slot`, `slots`, `matrix` grids, `inventory-slots` packet overlays, `accept` item deposits, and frame animations.
+- **Java 1.21.6+ dialogs** — Native `NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, and `SERVER_LINKS` screens with automatic Bedrock form and older-Java fallbacks.
+- **Bedrock support** — Detects edition, OS, device, input mode, and Classic/Pocket UI via Floodgate/Geyser and renders native Cumulus forms or chest action pickers.
+- **Catalogs & pagination** — Built-in `players`, `worlds`, `values`, `range`, `inventory`, `menus`, and `entities` catalogs (plus plugin catalogs) with sorting and filtering.
+- **Actions, conditions & gates** — Ordered action lists with abort-on-failure safety, logic combinators (`and`, `or`, `one-of`, `at-least`, `not`), atomic cooldowns, and click handlers.
+- **Persistent variables** — Global and per-player variables routed by glob pattern to `memory`, `local` (SQLite), or `network` (MariaDB/MySQL) with automatic live redraws.
+- **Activators** — Open menus from commands, items, joins, chat, hand-swap, blocks, entities, WorldGuard regions, FancyNpcs, or custom addon triggers.
+- **Web editor & relay** — Visual editor at <https://menu.xali.to> with resource-pack rendering, Java/Bedrock previews, live validation, and end-to-end encrypted relay sync.
+- **Plugin namespaces & extensions** — Plugin menu folders (`<plugin>:<name>`) via `XaliMenuApi`, plus standalone jars in `plugins/XaliMenu/extensions/`.
 
 ## Platform summary
 
@@ -35,7 +35,7 @@
 3. Open a sample menu with `/xmenu open example`, or launch the web editor with `/xmenu edit`.
 4. Create a menu file:
 
-`plugins/XaliMenu/menus/servermenu.conf`
+**File:** `plugins/XaliMenu/menus/servermenu.conf`
 ```hocon
 title = "&8Server Menu"
 size = 27
@@ -59,16 +59,18 @@ items {
 > [!NOTE]
 > One-word commands registered with Brigadier (such as `/servermenu`) require a server restart to register.
 
-## Wiki pages
+## Documentation
 
-- **[Installation](Installation)** — Requirements, optional integrations, installation, and building from source.
-- **[Configuration](Configuration)** — Directory layout, `config.yml`, database and variable stores, editor/relay options, and Bedrock defaults.
-- **[Menu Format](Menu-Format)** — HOCON `.conf` syntax, layouts, `matrix`, item properties, `accept` slots, catalogs, animations, Bedrock forms, activators, and Java 1.21.6+ dialogs.
-- **[Actions and Conditions](Actions-and-Conditions)** — Click handlers, gates, built-in actions and conditions, placeholders, and atomic reward/cooldown patterns.
-- **[Commands and Permissions](Commands-and-Permissions)** — `/xmenu`, `/xvar`, `/xvarp`, DeluxeMenus import, and LuckPerms setup.
-- **[Web Editor and Relay](Web-Editor-and-Relay)** — Using <https://menu.xali.to>, `/xmenu edit`, `/xmenu share`, IP verification, reverse proxies, and self-hosting the relay.
-- **[Public API](Public-API)** — Compiling against `net.xalitoria.menu:api`, plugin menu folders, custom types, and variables in Kotlin and Java.
-- **[Extensions](Extensions)** — Writing standalone jars for `plugins/XaliMenu/extensions/`, third-party class isolation, and bundling default menus.
-- **[Troubleshooting](Troubleshooting)** — Problem/Fix entries for HOCON errors, catalog colors, item sources, Bedrock/dialog fallbacks, databases, and extensions.
+| Page | Covers |
+|---|---|
+| [Installation](Installation) | Requirements, optional integrations, installation, and building from source. |
+| [Configuration](Configuration) | Directory layout, `config.yml`, database and variable stores, editor/relay options, and Bedrock defaults. |
+| [Menu Format](Menu-Format) | HOCON `.conf` syntax, layouts, `matrix`, item properties, `accept` slots, catalogs, animations, Bedrock forms, and dialogs. |
+| [Actions and Conditions](Actions-and-Conditions) | Click handlers, gates, built-in actions and conditions, placeholders, and atomic reward/cooldown recipes. |
+| [Commands and Permissions](Commands-and-Permissions) | `/xmenu`, `/xvar`, `/xvarp`, DeluxeMenus import, and LuckPerms setup. |
+| [Web Editor and Relay](Web-Editor-and-Relay) | Using <https://menu.xali.to>, `/xmenu edit`, `/xmenu share`, IP verification, reverse proxies, and self-hosting. |
+| [Public API](Public-API) | Compiling against `net.xalitoria.menu:api`, plugin menu folders, custom types, and variables in Kotlin and Java. |
+| [Extensions](Extensions) | Writing standalone jars for `plugins/XaliMenu/extensions/`, third-party class isolation, and bundled menus. |
+| [Troubleshooting](Troubleshooting) | Cause-and-fix recipes for HOCON errors, catalog colors, item sources, Bedrock/dialog fallbacks, and databases. |
 
 For an auto-generated reference of every menu key, type, default, and numeric range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).

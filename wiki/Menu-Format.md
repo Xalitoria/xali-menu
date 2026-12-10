@@ -27,7 +27,7 @@ Files and folders starting with `.` and non-`.conf` files are ignored. A bare na
 
 Top-level keys configure the window, command bindings, open gate, and lifecycle hooks; `items` defines the contents.
 
-`plugins/XaliMenu/menus/jobs.conf`
+**File:** `plugins/XaliMenu/menus/jobs.conf`
 ```hocon
 title = "&8Jobs"
 size = 27
@@ -75,7 +75,7 @@ Items declare `slot` (0-based integer from top-left) and/or `slots` (list of int
 
 A `matrix` lays out the menu as a character grid (up to 9 characters per row) mapped to item names in `items`. Quote characters with special meaning in HOCON (such as `"#"`):
 
-`plugins/XaliMenu/menus/confirm.conf`
+**File:** `plugins/XaliMenu/menus/confirm.conf`
 ```hocon
 title = "&8Confirm"
 size = 27
@@ -101,6 +101,7 @@ Unmapped characters stay blank; short rows are padded with blanks.
 
 With **PacketEvents** (preferred) or **ProtocolLib** installed, `inventory-slots` draws items into the viewer's own inventory (`0–8` hotbar, `9–35` storage rows):
 
+**File:** `plugins/XaliMenu/menus/overlay.conf` (snippet)
 ```hocon
 items {
     filler { material = "gray_stained_glass_pane", name = " ", slots = [0, 8], inventory-slots = [0, 1, 2, 3, 4, 5, 6, 7] }
@@ -114,6 +115,7 @@ Overlays exist only in client packets; the player's real inventory is never modi
 
 An `accept` slot lets players deposit matching items by clicking with an item on the cursor or shift-clicking from their inventory. Use `material = "air"` for an empty slot. Deposit slots cannot be combined with `inventory-slots` in the same menu.
 
+**File:** `plugins/XaliMenu/menus/sell.conf` (snippet)
 ```hocon
 items {
     deposit {
@@ -149,6 +151,23 @@ XaliMenu validates the item server-side and **removes it before `then` runs**. I
 
 Unresolvable IDs render as a barrier and log one warning. Custom item sources preserve their stack size unless `amount` is set to something other than `1`.
 
+**File:** `plugins/XaliMenu/menus/profile.conf` (snippet)
+```hocon
+items {
+    avatar {
+        material = "head:{player_name}", slot = 11
+        name = "&d{player_name}"
+        lore = ["&7Level: &f%player_level%"]
+        glow = "%player_is_op%"
+    }
+    badge {
+        material = "nexo:vip_crown", slot = 15
+        name = "&6VIP Crown"
+        hide-tooltip = false
+    }
+}
+```
+
 ### Dynamic numbers and switches
 
 `amount`, `model`, `damage`, `max-stack-size`, `unbreakable`, `glow`, and `hide-tooltip` accept either literal values (`amount = 3`, `glow = true`) or placeholder text (`amount = "%player_level%"`, `glow = "%player_is_op%"`, accepting `true`/`false`/`yes`/`no`/`on`/`off`/`1`/`0`).
@@ -175,7 +194,7 @@ Unresolvable IDs render as a barrier and log one warning. Custom item sources pr
 
 A `pages` block fills designated slots from a catalog, one page at a time. In the example below, `catalog` lists online players, `layout` + `cell = "x"` defines the fill area, `sort` orders entries before slicing pages, `item` provides the slot template, and static `prev`/`next` items turn pages:
 
-`plugins/XaliMenu/menus/players.conf`
+**File:** `plugins/XaliMenu/menus/players.conf`
 ```hocon
 title = "&8Online Players &7({page}/{pages})"
 size = 54
@@ -313,7 +332,7 @@ Setting `type = "dialog"` opens a native Java 1.21.6+ dialog screen. One file se
 
 In the example below, `body` displays instructions and an item preview, `inputs` defines four form controls whose answers bind to `{status}`, `{visible}`, `{priority}`, and `{badge}`, and `confirm` saves the result to a player variable:
 
-`plugins/XaliMenu/menus/status.conf`
+**File:** `plugins/XaliMenu/menus/status.conf`
 ```hocon
 title = "&dChange Status"
 type = "dialog"

@@ -9,7 +9,7 @@ Artifact: `net.xalitoria.menu:api:0.14.0`
 
 **Gradle (Kotlin DSL):**
 
-`build.gradle.kts`
+**File:** `build.gradle.kts`
 ```kotlin
 repositories {
     maven("https://maven.xali.host/releases")
@@ -22,7 +22,7 @@ dependencies {
 
 **Maven:**
 
-`pom.xml`
+**File:** `pom.xml`
 ```xml
 <repositories>
     <repository>
@@ -43,7 +43,7 @@ dependencies {
 
 Declare `XaliMenu` with `join-classpath: true` in `paper-plugin.yml` (set `required: false` if optional). **Never shade `net.xalitoria.menu:api` into your plugin jar.**
 
-`paper-plugin.yml`
+**File:** `paper-plugin.yml`
 ```yaml
 dependencies:
   server:

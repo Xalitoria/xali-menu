@@ -120,7 +120,7 @@ bedrock.title = "&8Shop"
 
 **Fix:** Set `database.type: mariadb` instead of `mysql`:
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
   type: mariadb
@@ -206,7 +206,7 @@ bedrock {
 
 **Fix:** Do not shade `net.xalitoria.menu:api`, `kotlin-stdlib`, or target plugins into your jar. Declare them `compileOnly` (Maven `provided`):
 
-`build.gradle.kts`
+**File:** `build.gradle.kts`
 ```kotlin
 dependencies {
     compileOnly("net.xalitoria.menu:api:0.14.0")

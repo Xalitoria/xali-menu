@@ -51,7 +51,7 @@ All plugins below are soft dependencies (`required = false`). XaliMenu detects t
 
 Local variables use SQLite (`plugins/XaliMenu/xalimenu.db`) with no configuration. To share `network` variables across servers, configure MariaDB or MySQL:
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
   type: mariadb

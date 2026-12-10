@@ -18,7 +18,7 @@ An item's `click` block maps click kinds (`left`, `right`, `shift-left`, `shift-
 
 In this shop button example, left-click checks that the player has `$100` and `1` free inventory slot, charges `$100` first, and then gives `1` diamond with `overflow = "ABORT"`. Right-click prints the price, and `any` plays a click sound for other click kinds:
 
-`plugins/XaliMenu/menus/shop.conf`
+**File:** `plugins/XaliMenu/menus/shop.conf`
 ```hocon
 items {
     buy-diamond {
@@ -249,8 +249,46 @@ Text in items, actions, and conditions expands in order:
 
 ## Atomic reward and cooldown patterns
 
-Claim state before granting rewards so concurrent clicks or multi-server logins cannot duplicate items:
+Claim state **before** granting rewards so rapid clicks or multi-server logins can never duplicate items.
 
+### Daily cooldown button (ready vs. waiting states)
+
+Use two items sharing the same slot with ascending `priority`: the first displays while the `cooldown` is ready; the second displays while the cooldown is active.
+
+**File:** `plugins/XaliMenu/menus/daily.conf`
+```hocon
+title = "&8Daily Reward"
+size = 27
+commands = ["daily"]
+
+items {
+    daily-ready {
+        slot = 13, priority = 0
+        material = "chest", glow = true
+        name = "&a&lClaim Daily Reward"
+        lore = ["&7Click to claim &e$250&7!"]
+        view.require = [{ condition = { type = "cooldown", key = "daily", scope = "PLAYER" } }]
+        click.any.actions = [
+            { type = "cooldown", key = "daily", duration = "24h", scope = "PLAYER" }
+            { type = "money", amount = "250" }
+            { type = "sound", sound = "entity.player.levelup" }
+            { type = "message", text = "&aClaimed your daily $250!" }
+            { type = "refresh" }
+        ]
+    }
+    daily-waiting {
+        slot = 13, priority = 1
+        material = "minecart"
+        name = "&cAlready Claimed"
+        lore = ["&7Next claim in: &f%xmenu_varpt_cooldown_daily:soon%"]
+        click.any.actions = [{ type = "sound", sound = "entity.villager.no" }]
+    }
+}
+```
+
+### One-time reward, toggleable setting, and limited global stock
+
+**File:** `plugins/XaliMenu/menus/rewards.conf` (snippets)
 ```hocon
 # One-time reward (atomic claim via replace = false)
 click.any.actions = [
@@ -259,11 +297,11 @@ click.any.actions = [
     { type = "refresh" }
 ]
 
-# Daily cooldown reward (atomic claim via cooldown)
+# Toggleable player setting (shows ON when variable exists, OFF otherwise)
+# Pair with a view gate checking { type = "variable-exists", name = "hide_tips", scope = "PLAYER" }
 click.any.actions = [
-    { type = "cooldown", key = "daily", duration = "24h" }
-    { type = "money", amount = "250" }
-    { type = "message", text = "&aClaimed your daily $250." }
+    { type = "variable", name = "hide_tips", scope = "PLAYER", op = "SET", value = "true" }
+    { type = "message", text = "&eTips hidden." }
     { type = "refresh" }
 ]
 

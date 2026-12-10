@@ -130,7 +130,7 @@ Use `context.menuId("towns")` at runtime to resolve the active ID even if anothe
 
 ## Gradle setup for an extension jar
 
-`build.gradle.kts`
+**File:** `build.gradle.kts`
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"

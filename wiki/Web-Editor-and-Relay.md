@@ -38,14 +38,14 @@ The **XaliMenu web editor** at <https://menu.xali.to> is a zero-build static web
 
 Keep `editor.host: 127.0.0.1` on remote hosts and terminate HTTPS in a reverse proxy rather than exposing `editor.port` directly.
 
-`/etc/caddy/Caddyfile`
+**File:** `/etc/caddy/Caddyfile`
 ```caddyfile
 menu-api.example.com {
     reverse_proxy 127.0.0.1:8123
 }
 ```
 
-`/etc/nginx/conf.d/xalimenu.conf`
+**File:** `/etc/nginx/conf.d/xalimenu.conf`
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:8123;
@@ -54,7 +54,7 @@ location / {
 }
 ```
 
-`plugins/XaliMenu/config.yml`
+**File:** `plugins/XaliMenu/config.yml`
 ```yaml
 editor:
   enabled: true
