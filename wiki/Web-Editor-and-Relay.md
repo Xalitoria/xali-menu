@@ -1,6 +1,6 @@
 # Web Editor and Relay
 
-The **XaliMenu web editor** at <https://menu.xali.to> is a zero-build static web application (plain HTML, CSS, and JavaScript) that edits the exact HOCON files XaliMenu reads. Its fields, help text, and validation rules are generated directly from XaliMenu's Kotlin schema.
+The **XaliMenu web editor** at [menu.xali.to](https://menu.xali.to) is a zero-build static web application (plain HTML, CSS, and JavaScript) that edits the exact HOCON files XaliMenu reads. Its fields, help text, and validation rules are generated directly from XaliMenu's Kotlin schema.
 
 ## Live editing workflow
 

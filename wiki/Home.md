@@ -11,22 +11,22 @@
 - **Actions, conditions & gates** — Ordered action lists with abort-on-failure safety, logic combinators (`and`, `or`, `one-of`, `at-least`, `not`), atomic cooldowns, and click handlers.
 - **Persistent variables** — Global and per-player variables routed by glob pattern to `memory`, `local` (SQLite), or `network` (MariaDB/MySQL) with automatic live redraws.
 - **Activators** — Open menus from commands, items, joins, chat, hand-swap, blocks, entities, WorldGuard regions, FancyNpcs, or custom addon triggers.
-- **Web editor & relay** — Visual editor at <https://menu.xali.to> with resource-pack rendering, Java/Bedrock previews, live validation, and end-to-end encrypted relay sync.
+- **Web editor & relay** — Visual editor at [menu.xali.to](https://menu.xali.to) with resource-pack rendering, Java/Bedrock previews, live validation, and end-to-end encrypted relay sync.
 - **Plugin namespaces & extensions** — Plugin menu folders (`<plugin>:<name>`) via `XaliMenuApi`, plus standalone jars in `plugins/XaliMenu/extensions/`.
 
 ## Platform summary
 
 | Component | Requirement | Notes |
 |---|---|---|
-| Server | Paper or Folia 26.x (`api-version: 26.2`) | Folia-native; menu logic runs on the viewer's region thread and console commands on the global thread. |
+| Server | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) 26.x (`api-version: 26.2`) | Folia-native; menu logic runs on the viewer's region thread and console commands on the global thread. |
 | Java | Java 25 | Required runtime for Paper/Folia 26.x and XaliMenu `0.15.0`. |
-| PlaceholderAPI | Required | Evaluates placeholders in text and conditions and registers `%xmenu_...%`. |
-| VaultUnlocked / Vault | Optional | Multi-currency `money` actions/conditions and Vault `permission`/`group` hooks. |
-| PacketEvents / ProtocolLib | Optional | Enables `inventory-slots` packet overlays in the player's own inventory. |
-| Floodgate / Geyser-Spigot | Optional | Enables Bedrock client detection and native Cumulus forms. |
-| ViaVersion | Optional | Detects client versions for older-Java dialog fallbacks and pre-1.21.5 inventory resyncs. |
-| Nexo / ItemsAdder / HeadDatabase / SkinsRestorer | Optional | Custom item sources, resource-pack glyphs, and player head skins. |
-| WorldGuard / FancyNpcs / LuckPerms | Optional | Region activators/conditions, NPC activators, and LuckPerms `meta` action. |
+| [PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI) | Required | Evaluates placeholders in text and conditions and registers `%xmenu_...%`. |
+| [VaultUnlocked](https://modrinth.com/plugin/vaultunlocked) / [Vault](https://www.spigotmc.org/resources/vault.34315/) | Optional | Multi-currency `money` actions/conditions and Vault `permission`/`group` hooks. |
+| [PacketEvents](https://modrinth.com/plugin/packetevents) / [ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases) | Optional | Enables `inventory-slots` packet overlays in the player's own inventory. |
+| [Floodgate](https://geysermc.org/download/?project=floodgate) / [Geyser-Spigot](https://geysermc.org/download/) | Optional | Enables Bedrock client detection and native Cumulus forms. |
+| [ViaVersion](https://modrinth.com/plugin/viaversion) | Optional | Detects client versions for older-Java dialog fallbacks and pre-1.21.5 inventory resyncs. |
+| [Nexo](https://polymart.org/product/6901/nexo) / [ItemsAdder](https://www.spigotmc.org/resources/itemsadder.73355/) / [HeadDatabase](https://www.spigotmc.org/resources/head-database.14280/) / [SkinsRestorer](https://modrinth.com/plugin/skinsrestorer) | Optional | Custom item sources, resource-pack glyphs, and player head skins. |
+| [WorldGuard](https://enginehub.org/worldguard) / [FancyNpcs](https://modrinth.com/plugin/fancynpcs) / [LuckPerms](https://luckperms.net/download) | Optional | Region activators/conditions, NPC activators, and LuckPerms `meta` action. |
 
 ## Quick start
 
@@ -74,3 +74,10 @@ items {
 | [Troubleshooting](Troubleshooting) | Cause-and-fix recipes for HOCON errors, catalog colors, item sources, Bedrock/dialog fallbacks, and databases. |
 
 For an auto-generated reference of every menu key, type, default, and numeric range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).
+
+## External Resources
+
+- **Web Editor**: [menu.xali.to](https://menu.xali.to) (hosted live editor and encrypted relay)
+- **GitHub**: [Xalitoria/xali-menu](https://github.com/Xalitoria/xali-menu) ([Releases](https://github.com/Xalitoria/xali-menu/releases), [Issues](https://github.com/Xalitoria/xali-menu/issues), [License](https://github.com/Xalitoria/xali-menu/blob/main/LICENSE))
+- **Maven Repository**: [maven.xali.host/releases](https://maven.xali.host/releases) (`net.xalitoria.menu:api`)
+- **Documentation**: [PaperMC Docs](https://docs.papermc.io/paper/), [HOCON Specification](https://github.com/lightbend/config/blob/main/HOCON.md), [Adventure MiniMessage](https://docs.advntr.dev/minimessage/format.html), [PlaceholderAPI Wiki](https://wiki.placeholderapi.com/), [Geyser & Floodgate Wiki](https://geysermc.org/wiki/), [Nexo Docs](https://docs.nexomc.com/), [ItemsAdder Docs](https://itemsadder.devs.beer/), [Cloudflare Workers Docs](https://developers.cloudflare.com/workers/)

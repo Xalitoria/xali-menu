@@ -6,7 +6,7 @@ This page covers requirements, plugin installation, optional integrations, datab
 
 | Requirement | Version | Notes |
 |---|---|---|
-| Server | Paper or Folia 26.x | Targets `api-version: 26.2`; `folia-supported: true`. |
+| Server | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) 26.x | Targets `api-version: 26.2`; `folia-supported: true`. |
 | Java | Java 25 | Required by Paper/Folia 26.x and XaliMenu `0.15.0`. |
 | [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) | Required (`2.12.3` tested) | Evaluates placeholders in text/conditions and registers `%xmenu_...%`. |
 
@@ -35,17 +35,17 @@ All plugins below are soft dependencies (`required = false`). XaliMenu detects t
 
 | Plugin | Integration |
 |---|---|
-| **VaultUnlocked** / **Vault** | `money` conditions/actions (multi-currency with VaultUnlocked) and Vault `permission`/`group` hooks. |
-| **LuckPerms** | `meta` action for setting or removing LuckPerms user metadata. |
-| **Nexo** | `nexo:<id>` item source, `<glyph:id>` / `<shift:n>` tags, live pack reload updates, and web editor pack discovery. |
-| **ItemsAdder** | `itemsadder:<ns>:<id>` and `ia:<ns>:<id>` item sources, font images and offsets (`:ns:id:`, `:offset_N:`, `%img_ns:id%`, `%img_offset_N%`, `<glyph:ns:id>`, `<shift:N>`), refresh on `ItemsAdderLoadDataEvent`, and web editor discovery. **Paper only** (see [Troubleshooting](Troubleshooting#itemsadder-items-do-not-appear-on-folia)). |
-| **HeadDatabase** | `hdb:<id>` item source, plus `head:hdb:<id>` and `skull = "hdb:<id>"`. |
-| **SkinsRestorer** | Resolves skins for `head:<player>` (applied skin, then stored skin) and enables `skin` and `skin-reset` actions. |
-| **PacketEvents** / **ProtocolLib** | Enables `inventory-slots` packet overlays in the player's own inventory. PacketEvents is preferred if both are installed. |
-| **Floodgate** / **Geyser-Spigot** | Detects Bedrock clients (OS, device kind, input mode, Classic/Pocket UI) and renders Cumulus forms (`SimpleForm`, `ModalForm`, `CustomForm`, action pickers, `input` forms). Floodgate is preferred; Geyser-Spigot covers Bedrock players on Java accounts. |
-| **ViaVersion** | Reports client protocol versions for older-Java (< 1.21.6) dialog fallbacks and next-tick inventory resyncs on 1.13–1.21.4 clients (pair with a ViaBackwards build containing PR #1243 for 1.13–1.16.5). |
-| **WorldGuard** | `region-enter` and `region-leave` activators and the `region` condition. |
-| **FancyNpcs** | `npc` activator. Citizens is not supported; use the `entity` activator for entity-backed NPCs. |
+| **[VaultUnlocked](https://modrinth.com/plugin/vaultunlocked)** / **[Vault](https://www.spigotmc.org/resources/vault.34315/)** | `money` conditions/actions (multi-currency with VaultUnlocked) and Vault `permission`/`group` hooks. |
+| **[LuckPerms](https://luckperms.net/download)** | `meta` action for setting or removing LuckPerms user metadata. |
+| **[Nexo](https://polymart.org/product/6901/nexo)** | `nexo:<id>` item source, `<glyph:id>` / `<shift:n>` tags, live pack reload updates, and web editor pack discovery. |
+| **[ItemsAdder](https://www.spigotmc.org/resources/itemsadder.73355/)** | `itemsadder:<ns>:<id>` and `ia:<ns>:<id>` item sources, font images and offsets (`:ns:id:`, `:offset_N:`, `%img_ns:id%`, `%img_offset_N%`, `<glyph:ns:id>`, `<shift:N>`), refresh on `ItemsAdderLoadDataEvent`, and web editor discovery. **[Paper](https://papermc.io/downloads/paper) only** (see [Troubleshooting](Troubleshooting#itemsadder-items-do-not-appear-on-folia)). |
+| **[HeadDatabase](https://www.spigotmc.org/resources/head-database.14280/)** | `hdb:<id>` item source, plus `head:hdb:<id>` and `skull = "hdb:<id>"`. |
+| **[SkinsRestorer](https://modrinth.com/plugin/skinsrestorer)** | Resolves skins for `head:<player>` (applied skin, then stored skin) and enables `skin` and `skin-reset` actions. |
+| **[PacketEvents](https://modrinth.com/plugin/packetevents)** / **[ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases)** | Enables `inventory-slots` packet overlays in the player's own inventory. PacketEvents is preferred if both are installed. |
+| **[Floodgate](https://geysermc.org/download/?project=floodgate)** / **[Geyser-Spigot](https://geysermc.org/download/)** | Detects Bedrock clients (OS, device kind, input mode, Classic/Pocket UI) and renders Cumulus forms (`SimpleForm`, `ModalForm`, `CustomForm`, action pickers, `input` forms). Floodgate is preferred; Geyser-Spigot covers Bedrock players on Java accounts. |
+| **[ViaVersion](https://modrinth.com/plugin/viaversion)** | Reports client protocol versions for older-Java (< 1.21.6) dialog fallbacks and next-tick inventory resyncs on 1.13–1.21.4 clients (pair with a [ViaBackwards](https://modrinth.com/plugin/viabackwards) build containing PR #1243 for 1.13–1.16.5). |
+| **[WorldGuard](https://enginehub.org/worldguard)** | `region-enter` and `region-leave` activators and the `region` condition. |
+| **[FancyNpcs](https://modrinth.com/plugin/fancynpcs)** | `npc` activator. Citizens is not supported; use the `entity` activator for entity-backed NPCs. |
 
 ### Database for shared variables
 
