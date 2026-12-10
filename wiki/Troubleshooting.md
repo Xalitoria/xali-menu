@@ -209,7 +209,7 @@ bedrock {
 **File:** `build.gradle.kts`
 ```kotlin
 dependencies {
-    compileOnly("net.xalitoria.menu:api:0.14.0")
+    compileOnly("net.xalitoria.menu:api:0.15.0")
 }
 ```
 

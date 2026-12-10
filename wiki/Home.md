@@ -19,7 +19,7 @@
 | Component | Requirement | Notes |
 |---|---|---|
 | Server | Paper or Folia 26.x (`api-version: 26.2`) | Folia-native; menu logic runs on the viewer's region thread and console commands on the global thread. |
-| Java | Java 25 | Required runtime for Paper/Folia 26.x and XaliMenu `0.14.0`. |
+| Java | Java 25 | Required runtime for Paper/Folia 26.x and XaliMenu `0.15.0`. |
 | PlaceholderAPI | Required | Evaluates placeholders in text and conditions and registers `%xmenu_...%`. |
 | VaultUnlocked / Vault | Optional | Multi-currency `money` actions/conditions and Vault `permission`/`group` hooks. |
 | PacketEvents / ProtocolLib | Optional | Enables `inventory-slots` packet overlays in the player's own inventory. |

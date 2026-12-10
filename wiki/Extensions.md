@@ -144,7 +144,7 @@ repositories {
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
-    compileOnly("net.xalitoria.menu:api:0.14.0")
+    compileOnly("net.xalitoria.menu:api:0.15.0")
     compileOnly("com.palmergames.bukkit.towny:towny:0.100.4.0")
 }
 

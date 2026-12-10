@@ -7,7 +7,7 @@ This page covers requirements, plugin installation, optional integrations, datab
 | Requirement | Version | Notes |
 |---|---|---|
 | Server | Paper or Folia 26.x | Targets `api-version: 26.2`; `folia-supported: true`. |
-| Java | Java 25 | Required by Paper/Folia 26.x and XaliMenu `0.14.0`. |
+| Java | Java 25 | Required by Paper/Folia 26.x and XaliMenu `0.15.0`. |
 | [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) | Required (`2.12.3` tested) | Evaluates placeholders in text/conditions and registers `%xmenu_...%`. |
 
 ## Installing the plugin

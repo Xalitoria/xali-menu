@@ -5,7 +5,7 @@
 ## Gradle and Maven setup
 
 Repository: `https://maven.xali.host/releases`  
-Artifact: `net.xalitoria.menu:api:0.14.0`
+Artifact: `net.xalitoria.menu:api:0.15.0`
 
 **Gradle (Kotlin DSL):**
 
@@ -16,7 +16,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("net.xalitoria.menu:api:0.14.0")
+    compileOnly("net.xalitoria.menu:api:0.15.0")
 }
 ```
 
@@ -35,7 +35,7 @@ dependencies {
     <dependency>
         <groupId>net.xalitoria.menu</groupId>
         <artifactId>api</artifactId>
-        <version>0.14.0</version>
+        <version>0.15.0</version>
         <scope>provided</scope>
     </dependency>
 </dependencies>
