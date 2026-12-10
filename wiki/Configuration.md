@@ -1,8 +1,8 @@
 # Configuration
 
-This page covers directory layout, common `config.yml` profiles, all configuration keys, `language/<language>.yml`, and runtime refresh behavior.
+This page covers XaliMenu's folder layout, starter `config.yml` setups, every config key, `language/<language>.yml`, and performance notes.
 
-## Folder structure
+## Folder Structure
 
 ```text
 plugins/XaliMenu/
@@ -10,108 +10,112 @@ plugins/XaliMenu/
 ├── language/
 │   └── en-us.yml               # Plugin messages (selected by `language` in config.yml)
 ├── menus/
-│   ├── example.conf            # Generated on first start
-│   ├── example-pages.conf      # Generated on first start
+│   ├── example.conf            # Created on first start
+│   ├── example-pages.conf      # Created on first start
 │   └── shop/
-│       └── food.conf           # Subfolders define namespaces (shop:food)
+│       └── food.conf           # Subfolders create namespaces (shop:food)
 ├── extensions/
-│   └── <name>.jar              # Standalone extension jars loaded at startup or /xmenu extensions reload
+│   └── <name>.jar              # Standalone extension jars loaded on startup or /xmenu extensions reload
 ├── cache/
-│   └── game/                   # Cached Mojang font zips (e.g. unifont.zip) used by the web editor
+│   └── game/                   # Cached Mojang font zips (e.g. unifont.zip) for the web editor
 └── xalimenu.db                 # SQLite database for `local` variables
 ```
 
-Plugins and extensions can also register menu directories outside `plugins/XaliMenu/menus/` via `XaliMenuApi.registerMenuFolder` or `ExtensionContext.registerMenuFolder` (for example `plugins/XaliCrates/menus/` as `xalicrates:<name>`). See [Menu Format](Menu-Format#namespaces) and [Public API](Public-API#registering-plugin-menu-folders).
+Other plugins and extensions can also register their own menu folders outside `plugins/XaliMenu/menus/` (for example `plugins/XaliCrates/menus/` as `xalicrates:<name>`). See [Menu Format](Menu-Format#namespaces) and [Public API](Public-API#registering-plugin-menu-folders).
 
 > [!NOTE]
-> XaliMenu writes `config.yml` and `language/<language>.yml` only when missing and **never overwrites existing files**. Missing keys use defaults. To generate a fresh file with all keys and comments, rename the existing file and run `/xmenu reload`. If an edited YAML file fails to parse on reload, XaliMenu logs the error and keeps the previous working configuration.
+> XaliMenu only creates `config.yml` and `language/<language>.yml` when they are missing and **never overwrites your edits**. Missing keys use defaults. To generate a fresh file with all comments, rename the old file and run `/xmenu reload`. If a YAML file has a syntax error on reload, XaliMenu logs the error and keeps your previous working config active.
 
-## Common setups
+## Common Setups
 
-### Single server (SQLite + encrypted relay)
+### Single Server (SQLite + Encrypted Relay)
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
-debug: false
-language: en-us
-click-cooldown: 150
+debug: false                         # Set true for detailed console logs
+language: en-us                      # Loads plugins/XaliMenu/language/en-us.yml
+click-cooldown: 150                  # Minimum milliseconds between player clicks
 
 database:
-  type: sqlite
+  type: sqlite                       # Local SQLite database
   table-prefix: xalimenu_
   sqlite:
-    file: xalimenu.db
+    filename: xalimenu.db            # Saved inside plugins/XaliMenu/
 
 variables:
-  default: local
+  default: local                     # Save variables in SQLite by default
   rules:
-    - { match: 'tmp_*', store: memory }
+    - { match: 'tmp_*', store: memory } # Keep tmp_* values in memory only
 
 editor:
-  enabled: false
-  site: https://menu.xali.to
-  session-minutes: 60
-  verify-ip: admin
+  enabled: false                     # Keep false to use the encrypted relay
+  site: https://menu.xali.to         # Web editor address
+  session-minutes: 60                # How long /xmenu edit links stay active
+  verify-ip: admin                   # Check admin IP before writing saves directly
   relay:
-    url: https://menu.xali.to/relay
+    url: https://menu.xali.to/relay  # Hosted relay (no open ports needed)
     trust-ip: true
 
 bedrock:
-  default-mode: touch-form
-  input-forms: true
-  click-fallback: true
+  default-mode: touch-form           # Forms for touch/controller; chest for Bedrock PC
+  input-forms: true                  # Native Bedrock input forms
+  click-fallback: true               # Action picker for multi-click items on Bedrock
 ```
 
-### Multi-server variable sharing (MariaDB)
+### Multi-Server Network (MariaDB)
 
-Variables matching `net_*` sync across all servers connected to the same database; `tmp_*` stay in memory; all others stay local in SQLite.
+Variables matching `net_*` sync across every server sharing the database. `tmp_*` values stay in memory, and everything else stays local in SQLite.
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
-  type: mariadb
-  table-prefix: xalimenu_
+  type: mariadb                      # Use "mariadb" for MariaDB, "mysql" for MySQL
+  table-prefix: xalimenu_            # Must match on all servers
   sqlite:
-    file: xalimenu.db
+    filename: xalimenu.db            # Still used for `local` variables
   mysql:
     host: db.internal.example.com
     port: 3306
     database: xalimenu
     username: xalimenu
     password: "password"
+    use-ssl: false
+    pool-size: 10
 
 variables:
   default: local
   rules:
     - { match: 'tmp_*', store: memory }
     - { match: 'net_*', store: network }
-  poll-interval: 1000
+  poll-interval: 1000                # Check database for peer changes every 1000 ms
 ```
 
+### Important Database Notes
+
 > [!WARNING]
-> Changes to `database` settings or `variables.rules` require a full server restart and do not migrate existing values between stores.
+> Always set `database.type: mariadb` for MariaDB (especially MariaDB 11+). Changing `database` settings or `variables.rules` requires a **full server restart** and does not move existing values between stores.
 
-### Web editor via direct HTTPS reverse proxy
+### Web Editor via Direct HTTPS Reverse Proxy
 
-Use this only when exposing the plugin's built-in HTTP server behind nginx or Caddy instead of the default encrypted relay (see [Web Editor and Relay](Web-Editor-and-Relay)).
+Only use this if you want to host XaliMenu's built-in HTTP server behind Nginx or Caddy instead of using the default encrypted relay (see [Web Editor and Relay](Web-Editor-and-Relay)).
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
 editor:
-  enabled: true
-  host: 127.0.0.1
+  enabled: true                               # Turn on local HTTP server
+  host: 127.0.0.1                             # Listen locally behind your reverse proxy
   port: 8123
-  public-url: "https://menu-api.example.com"
+  public-url: "https://menu-api.example.com"  # External HTTPS URL from Nginx or Caddy
   site: https://menu.xali.to
   session-minutes: 60
   verify-ip: admin
-  trust-proxy: true
+  trust-proxy: true                           # Read browser IP from reverse proxy headers
   trust-cloudflare: false
   pack: ""
   pack-url: ""
 ```
 
-## Full `config.yml` reference
+## Full `config.yml` Reference
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
@@ -123,19 +127,19 @@ database:
   type: sqlite
   table-prefix: xalimenu_
   sqlite:
-    file: xalimenu.db
+    filename: xalimenu.db
   mysql:
     host: localhost
     port: 3306
     database: xalimenu
     username: root
     password: ""
+    use-ssl: false
+    pool-size: 10
 
 variables:
   default: local
-  rules:
-    - { match: 'tmp_*', store: memory }
-    - { match: 'net_*', store: network }
+  rules: []
   poll-interval: 1000
 
 editor:
@@ -164,80 +168,109 @@ bedrock:
   icon-url: ""
 ```
 
-### Core settings
+### Core Settings
 
 | Key | Default | Description |
 |---|---|---|
-| `debug` | `false` | Logs detailed diagnostics and full stack traces on config errors. |
-| `language` | `"en-us"` | Loads `plugins/XaliMenu/language/<language>.yml`. Must not be blank. |
-| `click-cooldown` | `150` | Minimum milliseconds between clicks per player (`>= 0`). Closer clicks are ignored. |
+| `debug` | `false` | Logs detailed debug info and full error traces to console. |
+| `language` | `"en-us"` | Loads `plugins/XaliMenu/language/<language>.yml`. Cannot be blank. |
+| `click-cooldown` | `150` | Minimum milliseconds between clicks per player (`>= 0`). Faster clicks are ignored. |
 
-### Database and shared variables
+### Database and Shared Variables
 
 | Key | Default | Description |
 |---|---|---|
 | `database.type` | `sqlite` | `sqlite`, `mariadb`, or `mysql`. Use `mariadb` for MariaDB (required for MariaDB 11+). |
-| `database.table-prefix` | `"xalimenu_"` | Prefix for `<prefix>variable` and `<prefix>revision` tables (letters, digits, underscore). Changing it starts new tables and requires a restart. |
-| `database.sqlite.file` | `"xalimenu.db"` | Local SQLite file under `plugins/XaliMenu/`. Always used for `local` variables. |
-| `database.mysql.*` | `database: xalimenu` | Connection settings for `mariadb` / `mysql`. |
-| `variables.default` | `local` | Default store when no rule matches: `memory` (cleared on restart), `local` (SQLite), or `network` (MariaDB/MySQL). |
-| `variables.rules` | `[]` | Ordered `{ match: '<glob>', store: memory\|local\|network }` rules (`*` any text, `?` one character; first match wins). Requires a restart; does not migrate data. |
-| `variables.poll-interval` | `1000` | Milliseconds between shared database polls for peer changes (`>= 50`). |
+| `database.table-prefix` | `"xalimenu_"` | Prefix for `<prefix>variable` and `<prefix>revision` tables (letters, digits, underscore). Changing it starts fresh tables and needs a restart. |
+| `database.sqlite.filename` | `"xalimenu.db"` | Local SQLite filename inside `plugins/XaliMenu/`. Always used for `local` variables. |
+| `database.mysql.host` | `"localhost"` | MariaDB or MySQL host address. |
+| `database.mysql.port` | `3306` | MariaDB or MySQL port. |
+| `database.mysql.database` | `"xalimenu"` | Database name. |
+| `database.mysql.username` | `"root"` | Database username. |
+| `database.mysql.password` | `""` | Database password. |
+| `database.mysql.use-ssl` | `false` | Turns on TLS encryption and checks the server's certificate and hostname (`sslMode=verify-full` for MariaDB, `sslMode=VERIFY_IDENTITY` for MySQL). |
+| `database.mysql.pool-size` | `10` | Maximum number of pooled database connections. |
+| `variables.default` | `local` | Default store when no rule matches: `memory` (clears on restart), `local` (SQLite), or `network` (MariaDB/MySQL). |
+| `variables.rules` | `[]` | Ordered `{ match: '<glob>', store: memory\|local\|network }` rules (`*` matches any text, `?` matches one character; first match wins). Requires a restart; does not move old values. |
+| `variables.poll-interval` | `1000` | How often (in milliseconds) to check the shared database for changes from other servers. Values `>= 50` pass validation, but `50`–`99` are clamped up to `100` ms at runtime. |
 
-#### Shared (`network`) variable behavior
+#### How Shared (`network`) Variables Behave
 
-- If `database.type` is `sqlite`, `network` rules fall back to `local` with a startup warning.
-- SQLite loads synchronously at startup; `network` databases connect in the background (5-second timeout, retrying every 2, 4, ... up to 30 seconds) so startup is never blocked.
-- While the shared database is disconnected, `network` variables are unavailable: `/xvar` and the `variable` action refuse writes, the API returns `false`, and PlaceholderAPI leaves `%xmenu_var_<name>%` unexpanded (even with `:<default>`). Checks such as `claimed == 0` fail closed instead of passing.
-- Writes take a serialized revision lock in `<prefix>revision` so concurrent increments across servers add up without overwriting. Removals remain in the revision log for 10 minutes so peers see deletions. Keep server clocks synchronized for expiries.
-- Failed writes during transient outages are queued and retried; shutdown waits up to 5 seconds per store to flush pending writes.
+- If `database.type` is `sqlite`, any `network` rule falls back to `local` with a startup warning.
+- SQLite loads right away on startup. MariaDB/MySQL connects in the background (5-second timeout, retrying up to every 30 seconds) so server boot is never held up.
+- While the shared database is offline, `network` variables are unavailable: `/xvar` and `variable` actions refuse changes, and `%xmenu_var_<name>%` stays unexpanded (ignoring `:<default>`). That way checks like `claimed == 0` fail safely instead of giving duplicate rewards.
+- Changes across two servers at the same time apply in order, so numbers add up safely without overwriting each other. Deletions stay tracked for 10 minutes so other servers see them. Keep server clocks synced for variable expirations.
+- Temporary write errors retry automatically, and server shutdown waits up to 5 seconds per store to save pending changes.
 
-### Editor and relay settings
+### Editor and Relay Settings
 
 | Key | Default | Description |
 |---|---|---|
-| `editor.enabled` | `false` | Enables the direct HTTP server on `host:port`. Keep `false` to use the outbound encrypted relay. |
-| `editor.host` | `"127.0.0.1"` | Bind address when `editor.enabled` is `true`. Keep on loopback behind an HTTPS reverse proxy. |
+| `editor.enabled` | `false` | Starts the direct HTTP server on `host:port`. Keep `false` to use the outbound encrypted relay. |
+| `editor.host` | `"127.0.0.1"` | Bind address when `editor.enabled` is `true`. Keep on `127.0.0.1` behind an HTTPS reverse proxy. |
 | `editor.port` | `8123` | Direct HTTP port (`1..65535`). |
-| `editor.public-url` | `""` | External HTTPS URL of your reverse proxy (e.g. `https://menu-api.example.com`). Empty uses `http://<host>:<port>`. |
-| `editor.site` | `"https://menu.xali.to"` | Allowed editor origin (`localhost` / `127.0.0.1` are also permitted for local testing). |
-| `editor.session-minutes` | `60` | Lifetime of `/xmenu edit` and `/xmenu share` links in minutes (`>= 1`). |
-| `editor.verify-ip` | `admin` | IP check on `/xmenu edit` saves: `admin` (browser IP matches an online `xalimenu.admin` player and no non-admin player), `owner` (matches the creator), or `off`. Unmatched saves are held in `/xmenu edits`. |
-| `editor.trust-proxy` | `false` | Reads browser IP from `X-Forwarded-For` when direct HTTP runs behind a local reverse proxy (`127.0.0.1`/`::1`). |
-| `editor.trust-cloudflare` | `false` | Also reads `CF-Connecting-IP` when `trust-proxy` is `true` (enable only when all traffic arrives via Cloudflare). |
-| `editor.pack` | `""` | Path to a resource pack `.zip`. Empty auto-detects Nexo, Oraxen, or ItemsAdder in that order. |
-| `editor.pack-url` | `""` | Public HTTPS URL of your resource pack (CORS required). Empty checks Nexo/ItemsAdder for a hosted URL before serving chunks directly. |
-| `editor.relay.url` | `"https://menu.xali.to/relay"` | Outbound encrypted relay URL for `/xmenu edit` and `/xmenu share`. Set to `""` to disable. |
-| `editor.relay.token` | `""` | Optional bearer token for a private self-hosted relay (`XM_RELAY_TOKEN`). |
-| `editor.relay.trust-ip` | `true` | Trusts client IP metadata from an `https://` or loopback relay for `verify-ip`. Set to `false` for untrusted third-party relays. |
+| `editor.public-url` | `""` | Public HTTPS URL of your reverse proxy (e.g. `https://menu-api.example.com`). Blank uses `http://<host>:<port>`. |
+| `editor.site` | `"https://menu.xali.to"` | Allowed editor website (`localhost` and `127.0.0.1` are always allowed for local tests). |
+| `editor.session-minutes` | `60` | How many minutes `/xmenu edit` and `/xmenu share` links stay valid (`>= 1`). |
+| `editor.verify-ip` | `admin` | IP check when saving from `/xmenu edit`: `admin` (browser IP matches the session owner's IP **or** any online `xalimenu.admin` player's IP, and no online non-admin shares it), `owner` (matches the creator's IP, unshared with other online players), or `off`. Unmatched saves wait in `/xmenu edits`. Player-created sessions are revoked if the owner goes offline or loses `xalimenu.admin`. |
+| `editor.trust-proxy` | `false` | Reads browser IP from proxy headers (`X-Forwarded-For`) when direct HTTP runs behind a local reverse proxy (`127.0.0.1`/`::1`). |
+| `editor.trust-cloudflare` | `false` | Also reads `CF-Connecting-IP` when `trust-proxy` is `true` (only enable if all traffic comes through Cloudflare). |
+| `editor.pack` | `""` | Path to a resource pack `.zip`. Blank auto-detects Nexo, Oraxen, or ItemsAdder in that order. |
+| `editor.pack-url` | `""` | Public HTTPS URL of your resource pack (needs CORS headers — browser sharing rules that let `https://menu.xali.to` download the file). Blank checks Nexo or ItemsAdder for a hosted URL first. |
+| `editor.relay.url` | `"https://menu.xali.to/relay"` | Outbound encrypted relay URL for `/xmenu edit` and `/xmenu share`. Set to `""` to turn off. |
+| `editor.relay.token` | `""` | Optional secret token for a private self-hosted relay (`XM_RELAY_TOKEN`). |
+| `editor.relay.trust-ip` | `true` | Trusts browser IP info sent by an `https://` or local relay for `verify-ip`. Set `false` for untrusted third-party relays. |
 
-See [Web Editor and Relay](Web-Editor-and-Relay) for proxy and security details.
+See [Web Editor and Relay](Web-Editor-and-Relay) for reverse proxy examples and security details.
 
-### Bedrock settings
+### Bedrock Settings
 
 | Key | Default | Description |
 |---|---|---|
-| `bedrock.default-mode` | `inventory` | Default display when a menu omits `bedrock`: `inventory` (chest GUI), `touch-form` (`SimpleForm` for touch/controller/Pocket UI, chest GUI for PC Classic UI), or `always-form` (`SimpleForm` for all Bedrock players). Menus with `accept` slots stay inventories unless a form mode is explicitly set. |
-| `bedrock.input-forms` | `true` | Uses a native Bedrock `CustomForm` for `input` actions when `mode` is `AUTO` or `FORM`. |
-| `bedrock.click-fallback` | `true` | On Bedrock chest menus, runs an item's sole click handler or opens an action picker when multiple click handlers exist. |
-| `bedrock.pocket-inventory-overlay` | `false` | Sends `inventory-slots` overlays to Bedrock Pocket UI players (disabled by default due to Pocket UI rendering issues). |
-| `bedrock.strip-private-use-title` | `true` | Strips Private Use Area font glyphs from Bedrock inventory titles when `bedrock.title` is not set. |
-| `bedrock.icon-url` | `""` | Optional HTTPS URL template for vanilla form icons, replacing `{material}` with the lowercase key (e.g. `https://example.com/icons/{material}.png`). Empty uses Bedrock's built-in `textures/...` paths. |
+| `bedrock.default-mode` | `inventory` | Default display when a menu omits `bedrock`: `inventory` (chest GUI), `touch-form` (simple form for touch, controller, and Pocket UI; chest GUI for Bedrock PC Classic UI), or `always-form` (simple form for all Bedrock players). Menus with `accept` deposit slots stay chests unless a form mode is set directly. |
+| `bedrock.input-forms` | `true` | Opens a native Bedrock input form for `input` actions when `mode` is `AUTO` (`FORM` always opens a form on Bedrock when possible). |
+| `bedrock.click-fallback` | `true` | On Bedrock chest menus, runs an item's only click action — or opens a choice form when the item has multiple click types (like left and right click). |
+| `bedrock.pocket-inventory-overlay` | `false` | Sends `inventory-slots` overlays to Bedrock Pocket UI players (off by default due to Pocket UI glitches). |
+| `bedrock.strip-private-use-title` | `true` | Removes Java resource-pack font icons from Bedrock chest titles when `bedrock.title` is not set. |
+| `bedrock.icon-url` | `""` | Optional HTTPS image URL template for vanilla form icons, replacing `{material}` with the lowercase item key (e.g. `https://example.com/icons/{material}.png`). Blank uses Bedrock's built-in icons. |
 
 ## `language/<language>.yml`
 
-Player-visible plugin messages live in `plugins/XaliMenu/language/<language>.yml` (default `en-us.yml`).
+All plugin messages live in `plugins/XaliMenu/language/<language>.yml` (default `en-us.yml`):
 
-- **Formatting**: Supports `&` codes, `&#RRGGBB`, CMI gradients (`{#a0a>}text{#fff<}`), and MiniMessage.
-- **Named placeholders**: Available placeholders are listed in `# Placeholders: ...` comments above each key (e.g. `{menu}`, `{player}`, `{count|number}`, `{count|plural:menu,menus}`). Player input passes through `SafeFiller` to block color or click injection.
-- **Display limits**: `commands.tools.inspect-shown` (default `30`) caps `/xmenu inspect` chat lines (console always receives all lines); `commands.import.notes-shown` (default `8`) caps DeluxeMenus import warnings in chat.
+**File:** `plugins/XaliMenu/language/en-us.yml`
+```yaml
+commands:
+  no-permission: "You do not have permission to do that."
+  reload:
+    pass: "Configuration reloaded."
+    # Placeholders: {reason}
+    fail: "Reload failed (keeping previous configuration): {reason}"
+  tools:
+    # Placeholders: {menus}, {problems}
+    validated: "{menus|number} {menus|plural:menu,menus} checked; {problems|number} with problems."
+    # How many lines of /xmenu inspect show in chat (console always sees all lines)
+    inspect-shown: 30
+  import:
+    # How many DeluxeMenus import notes show in chat
+    notes-shown: 8
+
+input:
+  # Placeholders: {limit}
+  too-long: "&cThat is longer than {limit|number} characters."
+  not-accepted: "That isn't accepted. Try again."
+```
+
+- **Colors**: Supports `&` codes, `&#RRGGBB`, CMI gradients (`{#a0a>}text{#fff<}`), and MiniMessage tags.
+- **Safe placeholders**: Each message has a `# Placeholders: ...` comment showing which placeholders it accepts (such as `{menu}`, `{player}`, `{count|number}`, and `{count|plural:menu,menus}`). Player input is escaped automatically to prevent color or click injection.
+- **Display limits**: `commands.tools.inspect-shown` (default `30`) limits `/xmenu inspect` chat lines, and `commands.import.notes-shown` (default `8`) limits DeluxeMenus import notes in chat.
 
 > [!IMPORTANT]
-> Versions up to `0.11` used positional placeholders (`{0}`, `{1}`). Current versions use named placeholders only. When upgrading from `0.11` or earlier, update the language file or rename it and run `/xmenu reload` to generate a new one.
+> Versions up to `0.11` used numbered placeholders (`{0}`, `{1}`). Current versions use named placeholders only. If you upgrade from `0.11` or earlier, update your language file — or rename it and run `/xmenu reload` to generate a fresh one.
 
-## Performance and refresh behavior
+## Performance and Refresh Behavior
 
-- **Click throttling**: `click-cooldown` (default `150` ms) drops rapid double-clicks per player before gates or actions run.
-- **Targeted refreshes**: When `refresh` is set (e.g. `refresh = "2s"`), only items with `update = true` (plus dynamic titles and `view` gates) rebuild; static items remain unchanged.
-- **Reactive variable redraws**: Open menus referencing variable placeholders (`%xmenu_var_...%`, `%xmenu_varp_...%`, etc.) subscribe to variable changes and redraw about 100 ms later with burst coalescing. No `refresh` timer is needed for live variable updates.
-- **Folia thread safety**: Menu views, item building, gates, conditions, catalogs, animations, and Bedrock/dialog callbacks run on the viewer's region thread. Console commands dispatch to the global thread.
+- **Click cooldown**: `click-cooldown` (default `150` ms) ignores rapid double-clicks before checks or actions run.
+- **Smart refreshes**: When a menu sets `refresh = "2s"`, only items with `update = true` (plus dynamic titles and `view` checks) rebuild. Static items stay untouched.
+- **Automatic variable redraws**: Open menus showing variable placeholders (`%xmenu_var_...%`, `%xmenu_varp_...%`, etc.) redraw automatically about 100 ms after a variable changes. You do not need a `refresh` timer just for variables.
+- **Folia thread safety**: Everything touching a player runs on that player's region thread, and console commands run on the global thread.

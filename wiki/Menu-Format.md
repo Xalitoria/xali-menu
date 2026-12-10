@@ -1,45 +1,45 @@
 # Menu Format
 
-XaliMenu menus are [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md) (`.conf`) files under `plugins/XaliMenu/menus/` or plugin-registered menu folders. Keys use **kebab-case** (`max-stack-size`, `on-open`, `shift-left`) and enums use **UPPER_CASE** (`PLAYER`, `SURVIVAL`, `CONFIRMATION`).
+XaliMenu menus are written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md) (`.conf`) files inside `plugins/XaliMenu/menus/` or plugin-registered menu folders. Keys use **kebab-case** (lowercase words joined by hyphens, like `max-stack-size`, `on-open`, `shift-left`) and fixed choices use **UPPER_CASE** (`PLAYER`, `SURVIVAL`, `CONFIRMATION`).
 
 > [!NOTE]
-> XaliMenu uses its own schema (`net.xalitoria.menu.model`) and is not syntax-compatible with AbstractMenus' HOCON. For an auto-generated reference of every key, type, default, and numeric range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).
+> XaliMenu uses its own menu format and is not compatible with AbstractMenus files. For an auto-generated list of every key, type, default, and allowed range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).
 
-## Schema validation and shorthand
+## Validation and Shorthand
 
-Every menu file is validated at startup, on `/xmenu reload`, and on `/xmenu validate`:
+XaliMenu checks every menu file on startup, `/xmenu reload`, and `/xmenu validate`:
 
-- **Unknown keys** (such as `max_stack_size`) log a warning with a `"did you mean ...?"` suggestion; the menu still loads.
-- **Invalid definitions** (missing required keys, wrong types, unknown action/condition/catalog/activator types, invalid values) refuse the file and report every issue with its path and line number.
-- **Shorthand forms**: Single values are accepted where lists are expected (`slots = 5`, `lore = "One line"`, `actions = { type = close }`), enums accept any case (`rarity = epic`), and numbers or booleans accept quoted text (`slot = "3"`).
+- **Unknown keys** (like `max_stack_size`) log a warning with a `"did you mean ...?"` hint and still load the menu.
+- **Invalid values** (missing required keys, wrong types, unknown action/condition/catalog/trigger names, or out-of-range numbers) refuse the file and print every error with its exact path and line number.
+- **Helpful shorthand**: You can write a single value where a list is expected (`slots = 5`, `lore = "One line"`, `actions = { type = close }`), use any letter case for choices (`rarity = epic`), and quote numbers or booleans (`slot = "3"`).
 
 ## Namespaces
 
-A `.conf` file directly inside `plugins/XaliMenu/menus/` is addressed by its filename without `.conf` (`menus/shop.conf` → `shop`). Subfolders create namespaces:
+A `.conf` file directly inside `plugins/XaliMenu/menus/` uses its filename without `.conf` (`menus/shop.conf` -> `shop`). Subfolders add a namespace prefix:
 
-- `plugins/XaliMenu/menus/shop/food.conf` → `shop:food`
-- `plugins/XaliMenu/menus/shop/deeper/more.conf` → `shop/deeper:more`
-- `plugins/XaliCrates/menus/history.conf` (plugin-registered) → `xalicrates:history`
+- `plugins/XaliMenu/menus/shop/food.conf` -> `shop:food`
+- `plugins/XaliMenu/menus/shop/deeper/more.conf` -> `shop/deeper:more`
+- `plugins/XaliCrates/menus/history.conf` (shipped by a plugin) -> `xalicrates:history`
 
-Files and folders starting with `.` and non-`.conf` files are ignored. A bare name resolves unambiguously when only one namespace defines it, and a root menu always wins its own name. If two sources claim the same namespace, XaliMenu disambiguates both by their path relative to `plugins/` (e.g. `XaliCrates/menus:history`).
+Hidden files starting with `.` and non-`.conf` files are ignored. You can omit the namespace when only one menu has that name, and a file in the root `menus/` folder always wins its own name. If two sources claim the same namespace, XaliMenu labels both by their folder path under `plugins/` (for example `XaliCrates/menus:history`).
 
-## Menu metadata and basic structure
+## Menu Setup and Basic Structure
 
-Top-level keys configure the window, command bindings, open gate, and lifecycle hooks; `items` defines the contents.
+Top-level keys control the window, commands, open checks, and open/close actions. `items` holds the buttons inside the window.
 
 **File:** `plugins/XaliMenu/menus/jobs.conf`
 ```hocon
-title = "&8Jobs"
-size = 27
+title = "&8Jobs"                        # Window title
+size = 27                               # Number of slots (multiple of 9, up to 54)
 type = "chest"                          # chest | dialog | hopper | dispenser | dropper | ...
-commands = ["jobs", "jobs browse"]
-register = true                         # false intercepts commands without Brigadier registration
-args = ["category", "note..."]          # trailing '...' captures the rest of the command line
+commands = ["jobs", "jobs browse"]      # Commands that open this menu
+register = true                         # Set false to listen for commands without registering them
+args = ["category", "note..."]          # Trailing '...' captures all remaining words
 args-usage = "<category> [note...]"
 complete {
-    category = ["mining", "farming"]    # also accepts "@players", "@worlds", "@plugin:name"
+    category = ["mining", "farming"]    # Also accepts "@players", "@worlds", "@plugin:name"
 }
-refresh = "5s"                          # redraws `update = true` items every 5 seconds
+refresh = "5s"                          # Rebuilds `update = true` items every 5 seconds
 open {
     require = [{ condition = { type = "permission", node = "jobs.open" } }]
     deny = [{ type = "message", text = "&cYou cannot open this menu." }]
@@ -61,19 +61,19 @@ items {
 }
 ```
 
-### Dynamic titles and resource-pack fonts
+### Dynamic Titles and Resource-Pack Fonts
 
-Titles support `&` codes, `&#RRGGBB`, CMI gradients, MiniMessage, PlaceholderAPI, `{arg}` values, and page placeholders. Plain or legacy titles update live on page turn or refresh. Titles using custom resource-pack fonts (such as `<white><shift:-18><glyph:shop_bg></white>` with Nexo or ItemsAdder) render as an Adventure component on Java, while Bedrock uses `bedrock.title` or automatically strips Private Use Area glyphs.
+Titles support `&` codes, `&#RRGGBB`, CMI gradients, MiniMessage, PlaceholderAPI, `{arg}` values, and page placeholders. Titles update automatically on page turns and refreshes. Titles with custom resource-pack textures (like `<white><shift:-18><glyph:shop_bg></white>` in Nexo or ItemsAdder) display on Java, while Bedrock uses `bedrock.title` or strips custom glyphs automatically.
 
-## Layouts, slots, and matrices
+## Layouts, Slots, and Matrices
 
 ### `slot`, `slots`, and `priority`
 
-Items declare `slot` (0-based integer from top-left) and/or `slots` (list of integers). When multiple items claim the same slot, XaliMenu evaluates them in ascending `priority` order (default `0`, ties broken by item name) and renders the first whose `view` gate passes.
+Items can sit in one `slot` (0-based from top-left) or a list of `slots`. When two items share a slot, XaliMenu checks them in ascending `priority` order (default `0`, ties broken alphabetically) and shows the first item whose `view` check passes.
 
 ### Global `matrix`
 
-A `matrix` lays out the menu as a character grid (up to 9 characters per row) mapped to item names in `items`. Quote characters with special meaning in HOCON (such as `"#"`):
+A `matrix` draws your menu as a text grid (up to 9 characters per row) and maps each symbol to an item name in `items`. Quote `#` so HOCON does not read it as a comment:
 
 **File:** `plugins/XaliMenu/menus/confirm.conf`
 ```hocon
@@ -95,33 +95,50 @@ items {
 }
 ```
 
-Unmapped characters stay blank; short rows are padded with blanks.
+**What players see:**
 
-### Player inventory overlays (`inventory-slots`)
+```text
++-----------------------------------+
+| Confirm                           |
+| # # # # # # # # #                 |
+| # . . o . . . x #                 |
+| # # # # c # # # #                 |
++-----------------------------------+
+```
 
-With **PacketEvents** (preferred) or **ProtocolLib** installed, `inventory-slots` draws items into the viewer's own inventory (`0–8` hotbar, `9–35` storage rows):
+Unmapped symbols stay empty, and shorter rows are padded with empty slots.
 
-**File:** `plugins/XaliMenu/menus/overlay.conf` (snippet)
+### Player Inventory Overlays (`inventory-slots`)
+
+With **PacketEvents** (preferred) or **ProtocolLib** installed, `inventory-slots` displays menu buttons inside the player's own inventory (`0–8` hotbar, `9–35` storage rows):
+
+**File:** `plugins/XaliMenu/menus/overlay.conf`
 ```hocon
+title = "&8Overlay Example"
+size = 27
 items {
     filler { material = "gray_stained_glass_pane", name = " ", slots = [0, 8], inventory-slots = [0, 1, 2, 3, 4, 5, 6, 7] }
     back { material = "arrow", inventory-slots = [8], name = "&eBack", click.any.actions = [{ type = "open", menu = "main" }] }
 }
 ```
 
-Overlays exist only in client packets; the player's real inventory is never modified.
+Overlays are visual only — the player's real items are never changed or lost.
 
-### Item deposit slots (`accept`)
+### Item Deposit Slots (`accept`)
 
-An `accept` slot lets players deposit matching items by clicking with an item on the cursor or shift-clicking from their inventory. Use `material = "air"` for an empty slot. Deposit slots cannot be combined with `inventory-slots` in the same menu.
+An `accept` slot lets players hand in items by clicking with an item on their cursor or shift-clicking from their inventory. Use `material = "air"` for an empty drop slot. You cannot mix `accept` slots and `inventory-slots` in the same menu.
 
-**File:** `plugins/XaliMenu/menus/sell.conf` (snippet)
+**File:** `plugins/XaliMenu/menus/sell.conf`
 ```hocon
+title = "&8Sell Diamonds"
+size = 27
 items {
     deposit {
-        material = "air", slot = 13
+        material = "air"
+        slot = 13
         accept {
-            material = "diamond", amount = 2
+            material = "diamond"
+            amount = 2
             then = [
                 { type = "money", amount = "500" }
                 { type = "message", text = "&aSold {amount}x {item}!" }
@@ -132,67 +149,124 @@ items {
 }
 ```
 
-XaliMenu validates the item server-side and **removes it before `then` runs**. If an action in `then` aborts (such as `take-item` or `give-item` with `overflow = "ABORT"`), the deposited item is returned automatically. Place checks and charges before rewards. `{item}` and `{amount}` are available in `then`.
+XaliMenu verifies the item and **takes it before running `then`**. If an action in `then` aborts or fails **before** any committing action runs (for example, an early `take-item` fails), the deposited item goes back to the player. Once a committing action runs (such as a `money` deposit, `give-item`, `console`, `variable`, or addon action), the item stays taken. That prevents item duplication if a later action fails. `{item}` and `{amount}` are available inside `then`.
 
-## Item properties and item sources
+## Item Sources and Properties
 
-### Item sources
+### Item Sources
 
-`material` accepts vanilla item keys (`diamond_sword`) or prefixed sources (placeholders supported):
+`material` accepts any vanilla item key (`diamond_sword`) or prefixed custom item source (placeholders work too):
 
 | Prefix | Source |
 |---|---|
-| `head:<player>` | Player head via online player skin, SkinsRestorer, or Mojang (off-thread). |
-| `texture:<base64>` | Player head with a base64 texture payload. |
+| `head:<player>` | Player head using the online player's skin, SkinsRestorer, or Mojang (fetched in the background). |
+| `texture:<base64>` | Player head with a base64 texture string. |
 | `hdb:<id>` | HeadDatabase item (`head:hdb:<id>` and `skull = "hdb:<id>"` also work). |
 | `nexo:<id>` | Nexo custom item. |
 | `itemsadder:<ns>:<id>` / `ia:<ns>:<id>` | ItemsAdder custom item (Paper only). |
-| `<prefix>:<id>` | Custom `ItemSource` registered by an addon or extension. |
+| `<prefix>:<id>` | Custom item source added by an addon or extension. |
 
-Unresolvable IDs render as a barrier and log one warning. Custom item sources preserve their stack size unless `amount` is set to something other than `1`.
+Missing custom IDs display as a barrier and log one warning. Custom items keep their default stack size unless you set `amount` to something other than `1`.
 
-**File:** `plugins/XaliMenu/menus/profile.conf` (snippet)
+**File:** `plugins/XaliMenu/menus/profile.conf`
 ```hocon
+title = "&8Player Profile"
+size = 27
 items {
     avatar {
-        material = "head:{player_name}", slot = 11
+        material = "head:{player_name}"
+        slot = 11
         name = "&d{player_name}"
         lore = ["&7Level: &f%player_level%"]
         glow = "%player_is_op%"
     }
     badge {
-        material = "nexo:vip_crown", slot = 15
+        material = "nexo:vip_crown"
+        slot = 15
         name = "&6VIP Crown"
         hide-tooltip = false
     }
 }
 ```
 
-### Dynamic numbers and switches
+### Dynamic Numbers and Toggles
 
-`amount`, `model`, `damage`, `max-stack-size`, `unbreakable`, `glow`, and `hide-tooltip` accept either literal values (`amount = 3`, `glow = true`) or placeholder text (`amount = "%player_level%"`, `glow = "%player_is_op%"`, accepting `true`/`false`/`yes`/`no`/`on`/`off`/`1`/`0`).
+`amount`, `model`, `damage`, `max-stack-size`, `unbreakable`, `glow`, and `hide-tooltip` accept fixed values (`amount = 3`, `glow = true`) or placeholders (`amount = "%player_level%"`, `glow = "%player_is_op%"`, supporting `true`/`false`/`yes`/`no`/`on`/`off`/`1`/`0`).
 
-### Common and 1.21+ item properties
+### Display and Stack Properties
 
 | Key | Purpose |
 |---|---|
-| `skull` | Player name, `textures.minecraft.net` URL, or base64 texture on `player_head` (placeholders supported). |
 | `name`, `item-name`, `lore` | Display name (`name` overrides `item-name`, which stays non-italic) and lore lines. |
-| `amount`, `max-stack-size`, `damage`, `unbreakable` | Stack size (`1..99`), max stack (`1..99`), durability damage, and unbreakable flag. |
-| `enchants`, `stored-enchants`, `glow` | Enchantments, enchanted-book stored enchantments, and glint override (`true` forces, `false` hides). |
-| `rarity`, `hide`, `hide-tooltip`, `tooltip-style` | Rarity (`COMMON`, `UNCOMMON`, `RARE`, `EPIC`), hidden data components, tooltip suppression, and custom resource-pack tooltip style. |
-| `model`, `item-model` | Numeric `custom_model_data` or namespaced `item_model` key (`mypack:crown`). |
-| `color`, `banner`, `base-color` | Leather hex color (`#rrggbb`), banner/shield layers (`color`, `pattern`), and shield `base-color`. |
+| `amount`, `max-stack-size` | Stack size (`1..99`) and max stack size (`1..99`). |
+| `damage`, `unbreakable` | Durability damage taken and unbreakable flag. |
+| `rarity` | Name rarity color (`COMMON`, `UNCOMMON`, `RARE`, `EPIC`). |
+| `hide`, `hide-tooltip`, `tooltip-style` | Hide specific tooltip lines, hide the whole tooltip, or apply a custom resource-pack tooltip frame. |
+
+### Appearance and Effects Properties
+
+| Key | Purpose |
+|---|---|
+| `skull` | Player name, `textures.minecraft.net` URL, or base64 texture on a `player_head`. |
+| `enchants`, `stored-enchants`, `glow` | Enchantments, enchanted-book enchantments, and enchantment glint override (`true` forces glint, `false` hides it). |
+| `model`, `item-model` | Numeric `custom_model_data` or namespaced 1.21+ `item_model` key (`mypack:crown`). |
+| `color`, `banner`, `base-color` | Leather hex color (`#rrggbb`), banner/shield pattern layers (`color`, `pattern`), and shield `base-color`. |
 | `potion`, `potion-type` | Custom potion effects (`type`, `duration` in ticks, `amplifier`) and base potion type (`strong_healing`). |
-| `trim`, `equippable` | Armor trim (`pattern`, `material`) and custom equippable slot/model/overlay. |
-| `food`, `tool`, `attributes` | Food stats (`nutrition`, `saturation`, `always-edible`), mining `tool` rules, and attribute modifiers. |
+
+### Equipment and Special Item Properties
+
+| Key | Purpose |
+|---|---|
+| `trim`, `equippable` | Armor trim (`pattern`, `material`) and custom wearable slot, model, and overlay. |
+| `food`, `tool`, `attributes` | Edible food stats (`nutrition`, `saturation`, `always-edible`), mining `tool` rules, and attribute modifiers. |
 | `book`, `firework`, `fish` | Written book pages/title/author, firework bursts, and tropical fish bucket variants. |
-| `nbt` | Raw custom data SNBT (`{menu:"jobs"}`) or bracketed item components (`[minecraft:profile={name:"Steve"}]`). |
-| `update`, `view`, `click`, `bedrock` | Refresh opt-in, display gate, click handlers, and Bedrock per-item overrides. |
+| `nbt` | Raw custom data (`{menu:"jobs"}`) or bracketed item components (`[minecraft:profile={name:"Steve"}]`). |
 
-## Dynamic catalogs and pagination
+### Behavior Properties
 
-A `pages` block fills designated slots from a catalog, one page at a time. In the example below, `catalog` lists online players, `layout` + `cell = "x"` defines the fill area, `sort` orders entries before slicing pages, `item` provides the slot template, and static `prev`/`next` items turn pages:
+| Key | Purpose |
+|---|---|
+| `update` | Set `true` so this item rebuilds when the menu's `refresh` timer ticks. |
+| `view` | Gate controlling whether this item is shown. |
+| `click` | Click handlers (`left`, `right`, `shift-left`, `shift-right`, `middle`, `any`). |
+| `bedrock` | Per-item Bedrock overrides (such as `hidden = true` or button labels). |
+
+### Modern 1.21+ Item Properties Recipe
+
+Combine `item-model`, `tooltip-style`, `rarity`, `trim`, `food`, and `hide-tooltip` directly in your menu items:
+
+**File:** `plugins/XaliMenu/menus/showcase.conf`
+```hocon
+title = "&8Special Rewards"
+size = 27
+items {
+    spacer {
+        material = "gray_stained_glass_pane"
+        slots = [0, 8, 18, 26]
+        hide-tooltip = true                   # Hides the hover box completely
+    }
+    royal-chestplate {
+        material = "netherite_chestplate"
+        slot = 11
+        name = "&dRoyal Guard Chestplate"
+        rarity = "EPIC"
+        tooltip-style = "mypack:royal"        # Custom resource-pack tooltip frame
+        trim { pattern = "silence", material = "amethyst" }
+        unbreakable = true
+    }
+    magic-apple {
+        material = "apple"
+        slot = 15
+        name = "&6Crystal Apple"
+        item-model = "mypack:crystal_apple"   # 1.21+ namespaced item model
+        food { nutrition = 8, saturation = 12, always-edible = true }
+    }
+}
+```
+
+## Dynamic Catalogs and Pagination
+
+A `pages` block fills a section of slots from a live list (a catalog), one page at a time:
 
 **File:** `plugins/XaliMenu/menus/players.conf`
 ```hocon
@@ -227,30 +301,65 @@ items {
 }
 ```
 
-### Built-in catalogs
+### Multi-Template Grids (`pages.matrix`)
 
-| Type | Elements | Provided `{values}` (plus `{index}`) |
+Use `pages.matrix` when different symbols in a paged layout need different item styles (such as highlighting the first entry differently from the rest):
+
+**File:** `plugins/XaliMenu/menus/featured-worlds.conf`
+```hocon
+title = "&8Worlds &7({page}/{pages})"
+size = 27
+pages {
+    catalog { type = "worlds" }
+    matrix {
+        cells = [
+            "........."
+            "..f.w.w.."
+            "........."
+        ]
+        templates {
+            f {
+                material = "nether_star"
+                name = "&6★ Featured: {name}"
+                lore = ["&7Environment: &f{environment}"]
+            }
+            w {
+                material = "grass_block"
+                name = "&a{name}"
+                lore = ["&7Environment: &f{environment}"]
+            }
+        }
+    }
+}
+```
+
+### Built-In Catalogs
+
+| Type | What It Lists | Placeholders (plus `{index}`) |
 |---|---|---|
-| `players` | Online players (`include-self` defaults to `true`) | `name`, `uuid` |
-| `worlds` | Loaded server worlds | `name`, `environment` |
-| `values` | Fixed `list` entries plus `text` split on `separator` (default `,`) | `value` |
-| `range` | Integers from `from` to `to` by `step` (`descending` optional) | `value` |
-| `inventory` | Viewer's inventory slots (`armor`, `empty` optional) | `slot`, `material`, `amount`, `name` |
-| `menus` | Loaded menus (`include-self` defaults to `false`) | `name`, `title` |
-| `entities` | Entities within `radius` (`0.5..128`, Folia-safe; optional `types`, `named-only`, `include-players`) | `type`, `name`, `uuid`, `distance`, `x`, `y`, `z`, `world` |
+| `players` | Online players (`include-self` defaults to `true`) | `{name}`, `{uuid}` |
+| `worlds` | Loaded server worlds | `{name}`, `{environment}` |
+| `values` | Fixed `list` entries plus `text` split on `separator` (default `,`) | `{value}` |
+| `range` | Numbers from `from` to `to` by `step` (optional `descending`) | `{value}` |
+| `inventory` | Viewer's inventory slots (optional `armor`, `empty`) | `{slot}`, `{material}`, `{amount}`, `{name}` |
+| `menus` | Loaded menus (`include-self` defaults to `false`) | `{name}`, `{title}` |
+| `entities` | Entities within `radius` (`0.5..128`, Folia-safe; optional `types`, `named-only`, `include-players`) | `{type}`, `{name}`, `{uuid}`, `{distance}`, `{x}`, `{y}`, `{z}`, `{world}` |
 
 > [!WARNING]
-> **Catalog values strip colors (`verbatim()`):** Color codes and MiniMessage tags inside catalog values (`{name}`, `{value}`, etc.) are stripped so player-controlled text cannot inject formatting. Apply styling in the `item` template around the placeholder (for example `name = "&e{name}"`).
+> **Catalog values strip colors automatically:** Color codes and MiniMessage tags inside catalog values (like `{name}` or `{value}`) are removed so player-controlled names cannot inject fake colors or click commands. Put colors in your `item` template around the placeholder instead (like `name = "&e{name}"`).
 
-- **Placement modes**: Use one of `slots = [...]`, `layout = [...]` (with `cell`, default `"x"`), or `matrix { cells = [...], templates { ... } }` (for per-cell item templates).
-- **Filtering and sorting**: With `slots` or `layout`, `sort` runs before `item.view` filters entries and slices pages, keeping every page except the last full.
-- **Page placeholders**: `{page}`, `{pages}`, `{total}`, `{page_next}`, and `{page_prev}` work in titles and items (and via PlaceholderAPI as `%xmenu_page%`, `%xmenu_pages%`, `%xmenu_total%`, `%xmenu_page_next%`, `%xmenu_page_prev%`).
+- **Placement modes**: Use one of `slots = [...]`, `layout = [...]` (with `cell`, default `"x"`), or `matrix { cells = [...], templates { ... } }`.
+- **Sorting and filtering**: With `slots` or `layout`, `sort` runs before `item.view` filters entries and splits pages, so every page except the last stays full.
+- **Page placeholders**: `{page}`, `{pages}`, `{total}`, `{page_next}`, and `{page_prev}` work in titles and items (and in PlaceholderAPI as `%xmenu_page%`, `%xmenu_pages%`, `%xmenu_total%`, `%xmenu_page_next%`, `%xmenu_page_prev%`).
 
 ## Animations
 
-An `animation` block overlays timed frames on the viewer's region thread while the menu is open:
+An `animation` block swaps timed overlay frames while the menu is open:
 
+**File:** `plugins/XaliMenu/menus/loading.conf`
 ```hocon
+title = "&8Loading..."
+size = 27
 animation {
     loop = true
     on-start = [{ type = "sound", sound = "block.note_block.pling" }]
@@ -262,24 +371,27 @@ animation {
 }
 ```
 
-- `clear = true` (default) clears previous frame overlays before drawing the next frame; `clear = false` keeps them.
-- Each frame accepts `require` (skips the frame when false), `on-start`, and `on-end`.
+- `clear = true` (default) clears the previous frame before drawing the next; `clear = false` keeps previous frame items on screen.
+- Each frame also supports `require` (skips the frame if false), `on-start`, and `on-end`.
 
-## Variables and state
+## Variables and State
 
-Store persistent or temporary values using the `variable` action or `/xvar` / `/xvarp`, and read them via PlaceholderAPI:
+Store saved or temporary values with the `variable` action or `/xvar` / `/xvarp`, then show them using PlaceholderAPI:
 
 - `%xmenu_var_<name>%` / `%xmenu_var_<name>:<default>%` — global variable
 - `%xmenu_varp_<name>%` / `%xmenu_varp_<name>:<default>%` — viewer's personal variable
-- `%xmenu_vart_<name>%` / `%xmenu_varpt_<name>%` — remaining expiry duration (e.g. `1h 2m 3s`, or `0s`)
+- `%xmenu_vart_<name>%` / `%xmenu_varpt_<name>%` — remaining expiration time (for example `1h 2m 3s`, or `0s`)
 
 Open menus displaying a variable placeholder redraw automatically when that variable changes.
 
 ## Activators (`open-with`)
 
-Menus can open from player triggers in `open-with` in addition to `commands`:
+In addition to `commands`, menus can open from player triggers in `open-with`:
 
+**File:** `plugins/XaliMenu/menus/triggers.conf`
 ```hocon
+title = "&8Shop"
+size = 27
 open-with = [
     { type = "item", material = "compass", click = "RIGHT", sneaking = false }
     { type = "join", delay = 40 }
@@ -291,29 +403,30 @@ open-with = [
 ]
 ```
 
-| Type | Trigger | Provided values |
+| Type | Trigger | Placeholders |
 |---|---|---|
-| `item` | Left/right click with item (`material`, `name`, `model`, `click`, `sneaking`) | `{item}` |
-| `join` | Player joins server (`delay` in ticks, default `20`) | — |
+| `item` | Left or right click with an item (`material`, `name`, `model`, `click`, `sneaking`) | `{item}` |
+| `join` | Player joins the server (`delay` in ticks, default `20`) | — |
 | `chat` | Chat message matching `text` (`EQUALS`, `EQUALS_IGNORE_CASE`, `CONTAINS`, `STARTS_WITH`, `REGEX`) | `{message}` |
 | `swap-hands` | Hand-swap key (`sneaking`) | — |
 | `block` | Click or step (`click = "PHYSICAL"`) on `types`/`#tags` or `at` coordinates | `{block}`, `{world}`, `{x}`, `{y}`, `{z}` |
-| `entity` | Right-click entity (`types`, `name`, `sneaking`) | `{entity}`, `{entity_name}` |
-| `region-enter`, `region-leave` | WorldGuard region transition (`regions`) | `{region}`, `{world}` |
-| `npc` | FancyNpcs click (`npcs`, `click`, `sneaking`) | `{npc}`, `{npc_id}` |
+| `entity` | Right-click an entity (`types`, `name`, `sneaking`) | `{entity}`, `{entity_name}` |
+| `region-enter`, `region-leave` | Enter or leave a WorldGuard region (`regions`) | `{region}`, `{world}` |
+| `npc` | Click a FancyNpcs NPC (`npcs`, `click`, `sneaking`) | `{npc}`, `{npc_id}` |
 
-Every activator supports `require` (gate), `cancel` (default `true`; `false` for `join` and regions), and `args`.
+Every trigger supports `require` (check), `cancel` (default `true`; `false` for `join` and regions), and `args`.
 
-## Bedrock forms (`bedrock`)
+## Bedrock Forms (`bedrock`)
 
-With Floodgate or Geyser-Spigot installed, a `bedrock { ... }` block renders a native Bedrock form (`SIMPLE`, `MODAL`, or `CUSTOM`), redirects matching devices to another menu (`menu`), or keeps a chest inventory (`INVENTORY`) with clean titles:
+With Floodgate or Geyser-Spigot installed, a `bedrock { ... }` block shows a native Bedrock form (`SIMPLE`, `MODAL`, or `CUSTOM`). It can also redirect matching devices to another menu (`menu`), or keep a chest menu (`INVENTORY`) with clean titles:
 
+**File:** `plugins/XaliMenu/menus/shop-bedrock.conf`
 ```hocon
 title = "<shift:-8><glyph:shop_bg>&8Shop"
 size = 27
 bedrock {
     mode = "SIMPLE"                     # AUTO | INVENTORY | SIMPLE | MODAL | CUSTOM
-    inputs = ["TOUCH", "CONTROLLER"]    # Bedrock PC keyboard/mouse keeps the chest inventory
+    inputs = ["TOUCH", "CONTROLLER"]    # Bedrock PC keyboard/mouse keeps the chest menu
     title = "&8Shop"
     content = "&7Tap an item to trade"
     skip-fillers = true
@@ -322,15 +435,36 @@ bedrock {
 }
 ```
 
-- `SIMPLE` uses explicit `buttons` when defined, or auto-converts visible items and paged catalog entries (skipping fillers and `bedrock.hidden = true` items).
-- `MODAL` displays `confirm` and `cancel` buttons.
-- `CUSTOM` displays `fields` (`label`, `input`, `toggle`, `dropdown`, `slider`, `step-slider`) and passes each value to `on-submit` as `{id}` (plus `{id}_index` for dropdowns and step sliders).
+- `SIMPLE` uses your `buttons` list if set, or converts visible items and paged catalog entries automatically (skipping fillers and `bedrock.hidden = true` items).
+- `MODAL` shows `confirm` and `cancel` buttons.
+- `CUSTOM` shows interactive form `fields` (`label`, `input`, `toggle`, `dropdown`, `slider`, `step-slider`) and passes answers to `on-submit` as `{id}` (plus `{id}_index` for dropdowns and step sliders).
 
-## Java 1.21.6+ dialog menus
+### Bedrock `CUSTOM` Form Recipe
 
-Setting `type = "dialog"` opens a native Java 1.21.6+ dialog screen. One file serves Java 1.21.6+ natively, maps automatically to Bedrock Cumulus forms, and falls back on older Java clients (< 1.21.6 via ViaVersion).
+**File:** `plugins/XaliMenu/menus/feedback.conf`
+```hocon
+title = "&8Server Feedback"
+commands = ["feedback"]
+bedrock {
+    mode = "CUSTOM"
+    title = "&8Server Feedback"
+    fields = [
+        { type = "label", text = "&7Tell us how we are doing!" }
+        { type = "slider", id = "rating", text = "Rating (1-5)", min = 1, max = 5, step = 1, default = 5 }
+        { type = "dropdown", id = "topic", text = "Category", options = ["Gameplay", "Lag", "Shop", "Other"] }
+        { type = "input", id = "note", text = "Comments", placeholder = "Write a short note..." }
+        { type = "toggle", id = "reply", text = "Request a staff reply", default = false }
+    ]
+    on-submit = [
+        { type = "log", text = "Feedback from {player_name}: {rating}/5 [{topic}] reply={reply} - {note}" }
+        { type = "message", text = "&aThanks for your {rating}/5 feedback on {topic}!" }
+    ]
+}
+```
 
-In the example below, `body` displays instructions and an item preview, `inputs` defines four form controls whose answers bind to `{status}`, `{visible}`, `{priority}`, and `{badge}`, and `confirm` saves the result to a player variable:
+## Java 1.21.6+ Dialog Menus
+
+Setting `type = "dialog"` opens a native Java 1.21.6+ dialog screen. One file works natively on Java 1.21.6+, maps automatically to Bedrock forms, and falls back smoothly on older Java clients (< 1.21.6 via ViaVersion).
 
 **File:** `plugins/XaliMenu/menus/status.conf`
 ```hocon
@@ -342,7 +476,7 @@ dialog {
     kind = "CONFIRMATION"               # AUTO | NOTICE | CONFIRMATION | MULTI_ACTION | DIALOG_LIST | SERVER_LINKS
     can-close-with-escape = true
     after-action = "WAIT_FOR_RESPONSE"  # CLOSE | NONE | WAIT_FOR_RESPONSE
-    bedrock-mapping = true              # Auto-maps to a Bedrock CustomForm when `bedrock {}` is omitted
+    bedrock-mapping = true              # Maps to a Bedrock form automatically when `bedrock {}` is omitted
     fallback = "AUTO"                   # AUTO | INVENTORY | ANVIL | CHAT | MENU (for Java < 1.21.6)
     body = [
         { type = "text", text = "&7Update your profile status below." }
@@ -366,18 +500,18 @@ dialog {
 }
 ```
 
-### Dialog kinds, body, inputs, and buttons
+### Dialog Kinds, Body, Inputs, and Buttons
 
-- **Kinds**: `NOTICE` (single `action` footer button), `CONFIRMATION` (`confirm` + `cancel`), `MULTI_ACTION` (multi-column `buttons` grid, or auto-converted from `items`/`pages` when `buttons` is empty, plus optional `exit`), `DIALOG_LIST` (grid of child `dialogs` menu IDs), `SERVER_LINKS` (server links screen), and `AUTO` (infers kind from configured keys).
-- **Body elements**: `text` (formatted paragraphs with pixel `width`) and `item` (item preview with optional `description`, tooltips, and decorations).
-- **Inputs**: `text` (single-line or `multiline`; regex `match` + `invalid` retries without losing values), `boolean` (checkbox with custom `on-true`/`on-false`), `number-range` (slider), and `single-option` (cycling selector binding `{id}`, `{id}_display`, and `{id}_index`).
-- **Buttons**: Run server-side `actions` (with `{id}` values in scope), support `view`/`require` gates and `validate`, and support client-side static `click` actions (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`).
+- **Kinds**: `NOTICE` shows one `action` button, and `CONFIRMATION` shows `confirm` and `cancel`. `MULTI_ACTION` builds a multi-column `buttons` grid (or pulls from `items`/`pages`, plus an optional `exit` button). `DIALOG_LIST` shows child `dialogs` menu IDs, `SERVER_LINKS` opens a server links screen, and `AUTO` picks the kind from the keys you wrote.
+- **Body items**: `text` (formatted paragraphs with optional pixel `width`) and `item` (item preview with optional `description`, tooltip, and decorations).
+- **Inputs**: `text` (single-line or `multiline`; regex `match` + `invalid` retries without losing typed answers), `boolean` (checkbox with custom `on-true`/`on-false`), `number-range` (slider), and `single-option` (selector setting `{id}`, `{id}_display`, and `{id}_index`).
+- **Buttons**: Run server-side `actions` (with `{id}` values filled in), support `view`/`require` checks and `validate`, and support client-side static `click` actions (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`).
 
-### Automatic Bedrock mapping and legacy Java fallbacks
+### Automatic Bedrock Mapping and Legacy Java Fallbacks
 
-- **Bedrock (`dialog.bedrock-mapping`, default `true`)**: When no `bedrock { ... }` block is set, Bedrock players receive a native Cumulus form—`CustomForm` if `inputs` exist (adding an Action dropdown for multi-button `MULTI_ACTION` dialogs), `ModalForm` for `CONFIRMATION` without inputs, and `SimpleForm` for `NOTICE`, `MULTI_ACTION`, `DIALOG_LIST`, and `SERVER_LINKS`. Defining `bedrock { ... }` overrides automatic mapping.
-- **Legacy Java (< 1.21.6 via ViaVersion)**: Controlled by `dialog.fallback` (`AUTO`, `INVENTORY`, `ANVIL`, `CHAT`, `MENU`) and `dialog.fallback-menu`. In `AUTO` mode, XaliMenu selects the first available option:
+- **Bedrock (`dialog.bedrock-mapping`, default `true`)**: When you omit `bedrock { ... }`, Bedrock players automatically receive a native form. Dialogs with `inputs` become a custom form (with an Action dropdown for multi-button dialogs), and `CONFIRMATION` without inputs becomes a confirm/cancel modal. `NOTICE`, `MULTI_ACTION`, `DIALOG_LIST`, and `SERVER_LINKS` become a simple button form. Adding your own `bedrock { ... }` block overrides automatic mapping.
+- **Older Java clients (< 1.21.6 via ViaVersion)**: Controlled by `dialog.fallback` (`AUTO`, `INVENTORY`, `ANVIL`, `CHAT`, `MENU`) and `dialog.fallback-menu`. In `AUTO` mode, XaliMenu picks the first available option:
   1. `fallback-menu`, if configured;
-  2. the menu's own `items` inventory, if defined;
+  2. the menu's own `items` chest layout, if defined;
   3. an anvil prompt for single-text-input dialogs; or
-  4. an auto-generated chest GUI with toggle dyes, stepping sliders, cycling option compasses, anvil text editors, and footer buttons.
+  4. an auto-generated chest menu with toggle dyes, stepping sliders, cycling option compasses, anvil text editors, and footer buttons.

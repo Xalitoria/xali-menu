@@ -1,33 +1,39 @@
 # Troubleshooting
 
-Common problems and fixes for HOCON menus, catalogs, item sources, Bedrock and dialog fallbacks, variables, commands, the web editor, and extensions.
+Common problems and clear fixes for `.conf` menus, catalogs, custom items, Bedrock and dialog fallbacks, variables, commands, the web editor, and extensions.
 
-## HOCON syntax and schema errors
+## Menu Syntax, Schema, and Catalogs
 
-### Menu fails to load or logs unknown-key warnings
+### Menu Fails to Load or Logs Unknown-Key Warnings
 
-**Problem:** A `.conf` menu does not load, or `/xmenu reload` prints schema warnings and keeps the previous version active.
+**Why this happens:**
+A `.conf` file has a typo, an unquoted `#` character, or an out-of-range value, so XaliMenu logs warnings or keeps the previous working copy active.
 
-**Fix:** Run `/xmenu validate` (or `/xmenu validate <menu>`) to print every error with its exact path and line number, then check:
+**How to fix it:**
+Run `/xmenu validate` (or `/xmenu validate <menu>`) to see every error with its exact path and line number, then check:
 
-- **Use kebab-case keys**: Write `max-stack-size`, `shift-left`, and `on-open`, not `max_stack_size`. Unknown keys warn with a `"did you mean ...?"` hint.
-- **Quote `#` in `matrix`**: HOCON treats unquoted `#` as a comment. Quote it in both `cells` and `map`:
+- **Use kebab-case keys** (lowercase words joined by hyphens): Write `max-stack-size`, `shift-left`, and `on-open`, not `max_stack_size`. Unknown keys print a `"did you mean ...?"` hint.
+- **Quote `#` inside `matrix`**: HOCON treats an unquoted `#` as a comment. Put quotes around it in both `cells` and `map`:
 
-```hocon
-matrix {
-    cells = ["#########"]
-    map { "#" = border }
-}
-```
+  **File:** `plugins/XaliMenu/menus/example.conf`
+  ```hocon
+  matrix {
+      cells = ["#########"]
+      map { "#" = border }
+  }
+  ```
 
-- **Check numeric bounds**: Out-of-range values (e.g. `size = 100`, `amount = 0`, `inventory-slots` above `35`, `potion` `amplifier` above `255`) warn or refuse the file. See [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md) for valid ranges.
+- **Check number limits**: Out-of-range numbers (such as `size = 100`, `amount = 0`, `inventory-slots` above `35`, or `potion` `amplifier` above `255`) warn or block loading. See [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md) for valid ranges.
 
-## Catalog values show plain text with colors stripped
+### Catalog Values Show Plain Text With Colors Stripped
 
-**Problem:** Formatting codes (`&a`, MiniMessage tags) inside `{name}` or `{value}` from a catalog disappear.
+**Why this happens:**
+XaliMenu strips color codes and MiniMessage tags from catalog values (`{name}`, `{value}`, and so on) so player-controlled names cannot inject fake colors or click commands.
 
-**Fix:** XaliMenu sanitizes every catalog value through `verbatim()` to prevent player text from injecting formatting or click events. Put color codes in the `item` template around the placeholder:
+**How to fix it:**
+Put your color formatting inside the `item` template around the placeholder:
 
+**File:** `plugins/XaliMenu/menus/example-pages.conf`
 ```hocon
 item {
     material = "paper"
@@ -36,89 +42,106 @@ item {
 }
 ```
 
-## Item sources (`nexo:`, `itemsadder:`, `hdb:`, `head:`)
+## Custom Item Sources (`nexo:`, `itemsadder:`, `hdb:`, `head:`)
 
-### Items render as barriers
+### Custom Items Render as Barriers
 
-**Problem:** A custom item displays as a barrier and logs a warning.
+**Why this happens:**
+The custom item plugin was not detected, the item ID format is wrong, or the item plugin has not finished loading its items yet.
 
-**Fix:**
-1. Verify the source plugin appears in XaliMenu's startup log line (`Item sources: ...`).
-2. Check the exact ID format: `nexo:ruby`, `itemsadder:myitems:ruby`, `ia:myitems:ruby`, `hdb:12345`.
-3. Note that `/xmenu validate` does not query external item sources because some plugins load items asynchronously after enable.
+**How to fix it:**
+1. Check XaliMenu's startup log line (`Item sources: ...`) to confirm the plugin was detected.
+2. Double-check the ID format: `nexo:ruby`, `itemsadder:myitems:ruby`, `ia:myitems:ruby`, or `hdb:12345`.
+3. Keep in mind that `/xmenu validate` skips external item lookups because some item plugins load asynchronously after startup.
 
-### ItemsAdder items do not appear on Folia
+### ItemsAdder Items Do Not Appear on Folia
 
-**Problem:** `itemsadder:` / `ia:` items fail to load on a Folia server.
+**Why this happens:**
+ItemsAdder does not support Folia and requires ProtocolLib.
 
-**Fix:** ItemsAdder does not support Folia and requires ProtocolLib. The `itemsadder:` / `ia:` source works on **Paper only**. Do not run Nexo and ItemsAdder on the same server.
+**How to fix it:**
+Use `itemsadder:` / `ia:` items on **Paper only**. Also avoid running Nexo and ItemsAdder on the same server.
 
-### Player heads show the wrong skin
+### Player Heads Show the Wrong Skin
 
-**Problem:** `head:<player>` does not display the expected texture.
+**Why this happens:**
+`head:<player>` looks up an online player's skin first, then SkinsRestorer (if installed), then Mojang in the background. Offline or rate-limited lookups can show a default skin.
 
-**Fix:** `head:<player>` checks an online player's skin, then SkinsRestorer (if installed), then Mojang off-thread. For static textures independent of Mojang lookups, use `texture:` or `skull`:
+**How to fix it:**
+For fixed textures that never depend on Mojang lookups, use `texture:` or `skull`:
 
+**File:** `plugins/XaliMenu/menus/profile.conf`
 ```hocon
 material = "player_head"
 skull = "https://textures.minecraft.net/texture/<hash>"
 ```
 
-## Bedrock and dialog fallbacks
+## Bedrock and Dialog Fallbacks
 
-### Bedrock players see a chest instead of a form (or vice versa)
+### Bedrock Players See a Chest Instead of a Form (or Vice Versa)
 
-**Problem:** Bedrock clients receive the wrong presentation mode.
+**Why this happens:**
+Either `bedrock.default-mode` in `config.yml`, a `bedrock` device/input filter on the menu, or an `accept` deposit slot is choosing a different display mode.
 
-**Fix:**
-1. Inspect the player's detected profile and active presentation:
+**How to fix it:**
+1. Check the player's detected client profile and active menu layout:
 
-```text
-/xmenu client <player>
-/xmenu inspect <player>
-```
+   ```text
+   /xmenu client <player>
+   /xmenu inspect <player>
+   ```
 
-2. Verify `bedrock.default-mode` (`inventory`, `touch-form`, `always-form`) in `plugins/XaliMenu/config.yml` and any `bedrock { devices/inputs/ui ... }` filters on the menu. Menus with `accept` deposit slots stay inventories unless a form mode is set explicitly.
+2. Check `bedrock.default-mode` (`inventory`, `touch-form`, `always-form`) in `plugins/XaliMenu/config.yml` and any `bedrock { devices/inputs/ui ... }` filters in the menu file. Menus with `accept` deposit slots stay chests unless you set a form mode directly.
 
-### Java resource-pack glyphs show as boxes in Bedrock titles
+### Java Resource-Pack Icons Show as Missing-Character Boxes on Bedrock
 
-**Problem:** Private Use Area font shifts or glyphs appear as missing-character boxes on Bedrock.
+**Why this happens:**
+Java resource-pack font glyphs use special Private Use Area characters (reserved Unicode slots used for custom icons) that Bedrock clients cannot render in chest titles.
 
-**Fix:** Set a plain `bedrock.title` on the menu or keep `bedrock.strip-private-use-title: true` in `plugins/XaliMenu/config.yml`:
+**How to fix it:**
+Add a plain `bedrock.title` to the menu, or keep `bedrock.strip-private-use-title: true` in `plugins/XaliMenu/config.yml`:
 
+**File:** `plugins/XaliMenu/menus/shop.conf`
 ```hocon
 title = "<shift:-8><glyph:shop_bg>&8Shop"
 bedrock.title = "&8Shop"
 ```
 
-### `inventory-slots` overlays do not appear
+### `inventory-slots` Overlays Do Not Appear
 
-**Problem:** Items assigned to `inventory-slots` are not visible.
+**Why this happens:**
+No packet plugin is installed, the player is on Bedrock Pocket UI (where overlays are off by default), or the menu also defines `accept` deposit slots.
 
-**Fix:**
-- Install **PacketEvents** (preferred) or **ProtocolLib** and confirm `player inventory:` in the startup log.
-- On Bedrock Pocket UI, overlays are off by default (`bedrock.pocket-inventory-overlay: false`) due to Pocket UI limitations.
-- Remove `accept` deposit slots if present; `accept` and `inventory-slots` cannot be used in the same menu.
+**How to fix it:**
+- Install **PacketEvents** (preferred) or **ProtocolLib** and confirm `player inventory:` appears in the startup log.
+- On Bedrock Pocket UI, overlays stay off by default (`bedrock.pocket-inventory-overlay: false`) because Pocket UI does not render them reliably.
+- Remove `accept` slots from the menu if present; `accept` and `inventory-slots` cannot be combined in the same menu.
 
-### Older Java clients (< 1.21.6) do not fall back from dialogs or `input`
+### Older Java Clients (< 1.21.6) Do Not Get Dialog or `input` Fallbacks
 
-**Problem:** Java clients older than 1.21.6 do not get an anvil, inventory, or chat fallback.
+**Why this happens:**
+Without ViaVersion installed, XaliMenu cannot detect that a player is using an older Minecraft version and assumes they match the server version.
 
-**Fix:** Install **ViaVersion** so XaliMenu can detect each player's protocol version (without ViaVersion, XaliMenu assumes clients match the server version). For 1.13–1.16.5 clients with inventory desyncs, pair ViaVersion with a ViaBackwards build containing PR #1243 (merged 2026-04-10).
+**How to fix it:**
+Install **ViaVersion** so XaliMenu detects each player's Minecraft version. If 1.13–1.16.5 players see inventory desyncs, pair ViaVersion with a recent **ViaBackwards** build.
 
-## Variables and database
+## Variables and Database
 
-### Variable placeholder renders literally as `%xmenu_var_net_x:0%`
+### Variable Placeholder Shows Literally as `%xmenu_var_net_x:0%`
 
-**Problem:** A `network` variable placeholder does not expand and ignores `:<default>`.
+**Why this happens:**
+The shared MariaDB/MySQL database is not connected yet or cannot be reached. XaliMenu leaves unavailable `network` placeholders unexpanded (ignoring `:<default>`) so conditions fail safely instead of giving duplicate rewards.
 
-**Fix:** The shared MariaDB/MySQL database is not connected yet or is unreachable. XaliMenu leaves unavailable `network` placeholders unexpanded so conditions fail closed instead of duplicating rewards. Check `database` settings in `plugins/XaliMenu/config.yml` and server logs; reconnection retries every 2, 4, ... up to 30 seconds.
+**How to fix it:**
+Check your `database` settings in `plugins/XaliMenu/config.yml` and check console for connection errors. XaliMenu retries reconnecting automatically in the background (up to every 30 seconds).
 
-### Plugin fails to enable with MariaDB
+### Plugin Fails to Start With MariaDB
 
-**Problem:** Startup throws a metadata query error against MariaDB (especially MariaDB 11+).
+**Why this happens:**
+`database.type` is set to `mysql` instead of `mariadb`. The MySQL driver cannot read MariaDB 11+ table metadata and fails during startup.
 
-**Fix:** Set `database.type: mariadb` instead of `mysql`:
+**How to fix it:**
+Set `database.type: mariadb` and restart the server:
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
@@ -126,33 +149,41 @@ database:
   type: mariadb
 ```
 
-### Variable rule changes had no effect
+### Changes to `variables.rules` or `database` Had No Effect
 
-**Problem:** Edits to `variables.rules` or `database` settings did not apply after `/xmenu reload`.
+**Why this happens:**
+Database connections and variable store rules are loaded only at startup and are not changed by `/xmenu reload`.
 
-**Fix:** Restart the server. Changes to `variables.rules` and `database` require a full restart and do not migrate existing values between stores.
+**How to fix it:**
+Restart the server fully. Remember that changing `variables.rules` does not move old values between `memory`, `local`, and `network` stores.
 
-## Commands and clicks
+## Commands and Clicks
 
-### Newly added menu command does nothing
+### Newly Added Menu Command Does Not Tab-Complete (or Removed Command Still Appears)
 
-**Problem:** A new one-word command in `commands` is not recognized after `/xmenu reload`.
+**Why this happens:**
+One-word commands in `commands` only register with Minecraft's command list on server startup. After `/xmenu reload`, XaliMenu intercepts **newly added** one-word commands so they already work when a player runs them. Only tab completion, client command highlighting, and removing old commands wait for a restart.
 
-**Fix:** Restart the server for new or removed one-word Brigadier commands, or disable Brigadier registration on that menu so it reloads live:
+**How to fix it:**
+Restart the server when you want tab completion for a new one-word command (or to fully remove an old one). If you do not need tab completion, set `register = false` on that menu:
 
+**File:** `plugins/XaliMenu/menus/myshop.conf`
 ```hocon
 commands = ["myshop"]
 register = false
 ```
 
-Multi-word commands (such as `"jobs browse"`) also apply immediately on reload.
+Multi-word commands (such as `"jobs browse"`) also take effect right away on `/xmenu reload`.
 
-### `shift-left` clicks do not trigger
+### `shift-left` Clicks Do Not Trigger
 
-**Problem:** Bedrock touch/controller players or automated clients cannot trigger `shift-left` handlers.
+**Why this happens:**
+Bedrock touch and controller players (and automated clients) cannot send shift-clicks directly.
 
-**Fix:** Avoid locking required actions behind `shift-left` alone, or add action-picker labels with `bedrock.click-fallback: true` so Bedrock players can select secondary clicks:
+**How to fix it:**
+Do not hide required actions behind `shift-left` alone. Add action-picker labels with `bedrock.click-fallback: true` so Bedrock players can pick secondary clicks from a list:
 
+**File:** `plugins/XaliMenu/menus/shop.conf`
 ```hocon
 bedrock {
     left-label = "Buy 1"
@@ -160,64 +191,73 @@ bedrock {
 }
 ```
 
-## Web editor and relay
+## Web Editor and Relay
 
-### Browser refuses to connect to direct HTTP (`editor.enabled: true`)
+### Browser Refuses to Connect to Direct HTTP (`editor.enabled: true`)
 
-**Problem:** <https://menu.xali.to> blocks plain `http://` requests to a remote server.
+**Why this happens:**
+Web browsers block plain `http://` connections from the HTTPS site [menu.xali.to](https://menu.xali.to) to any address except `127.0.0.1` and `localhost`.
 
-**Fix:** Browsers block mixed content over HTTPS except for `127.0.0.1` and `localhost`. Either set `editor.enabled: false` to use the default HTTPS relay (`https://menu.xali.to/relay`), or place an HTTPS reverse proxy (Caddy/nginx) in front of `editor.port` and set `editor.public-url` (see [Web Editor and Relay](Web-Editor-and-Relay)).
+**How to fix it:**
+Set `editor.enabled: false` to use the built-in HTTPS relay (`https://menu.xali.to/relay`), or put an HTTPS reverse proxy (Caddy or Nginx) in front of `editor.port` and set `editor.public-url` (see [Web Editor and Relay](Web-Editor-and-Relay)).
 
-### Saves from `/xmenu edit` are held in `/xmenu edits`
+### Saves From `/xmenu edit` Wait in `/xmenu edits`
 
-**Problem:** Saving in the web editor queues a pending edit instead of writing directly.
+**Why this happens:**
+`editor.verify-ip: admin` holds saves for manual review if the browser IP does not match the session owner or an online `xalimenu.admin` player. It also holds saves when an online non-admin shares that IP. Player-created edit sessions are revoked if the owner goes offline or loses `xalimenu.admin`.
 
-**Fix:** `editor.verify-ip: admin` holds saves whenever the browser IP does not match an online `xalimenu.admin` player (or is shared with an online non-admin player):
+**How to fix it:**
+- If you created the link from console while offline in game, inspect and apply the edit manually:
 
-- If created from console while offline in game, review and apply the edit manually:
+  ```text
+  /xmenu edits inspect <id>
+  /xmenu edits apply <id>
+  ```
 
-```text
-/xmenu edits inspect <id>
-/xmenu edits apply <id>
-```
-
-- Behind nginx or Caddy with direct HTTP, set `editor.trust-proxy: true` (and `editor.trust-cloudflare: true` only when traffic comes exclusively via Cloudflare).
+- Behind Nginx or Caddy with direct HTTP, set `editor.trust-proxy: true` (and `editor.trust-cloudflare: true` only if all traffic comes through Cloudflare).
 - Behind a reverse proxy with self-hosted `relay.js`, set `XM_RELAY_TRUST_PROXY=1` on the relay and keep `editor.relay.trust-ip: true`.
 
-### Resource pack fails to load in the web editor
+### Resource Pack Fails to Load in the Web Editor
 
-**Problem:** Custom glyphs or models do not appear in <https://menu.xali.to>.
+**Why this happens:**
+Your external pack URL may be missing CORS headers (browser cross-site download permissions) for `https://menu.xali.to`. A reverse proxy may also be stripping HTTP `Range` headers (requests for small file pieces instead of the whole zip), which are needed for packs over 5 MB.
 
-**Fix:**
-- When using `editor.pack-url` (or Nexo's S3/CDN URL), add a CORS rule allowing `GET` from `https://menu.xali.to` over HTTPS.
-- Relays without HTTP Range support reject full pack downloads over 5 MB; ensure Range requests (`GET /v1/pack`) are not stripped by a proxy, or set `editor.pack-url` to a CORS-enabled CDN.
+**How to fix it:**
+- When using `editor.pack-url` (or Nexo's hosted CDN/S3 URL), add a CORS rule allowing `GET` from `https://menu.xali.to` over HTTPS.
+- Make sure your proxy does not strip HTTP `Range` headers, or host your pack on a CORS-enabled HTTPS CDN (content delivery network) and set `editor.pack-url`.
 
-## Extension classloading
+## Extensions and Addons
 
-### Extension shows `failed: it uses ..., which is not there`
+### Extension Shows `failed: it uses ..., which is not there`
 
-**Problem:** An extension fails to load when its target plugin is not installed.
+**Why this happens:**
+The extension directly references classes from a missing third-party plugin inside its main extension class instead of isolating them inside a helper class.
 
-**Fix:** Remove all imports and type references to the target plugin from the `MenuExtension` subclass's fields, constructor, and method signatures. Move them into separate bridge classes loaded only inside `register(context)` (see [Extensions](Extensions#third-party-class-isolation)).
+**How to fix it:**
+If you are a server admin, install or update the required target plugin. If you are an extension developer, move all target-plugin imports into a separate helper or bridge class loaded only inside `register(context)` (see [Extensions](Extensions#third-party-class-isolation)).
 
-### `LinkageError` or `ClassCastException` in an addon or extension
+### `LinkageError` or `ClassCastException` in an Addon or Extension
 
-**Problem:** Runtime class mismatch when calling `XaliMenuApi` or a target plugin.
+**Why this happens:**
+The plugin or extension shaded `net.xalitoria.menu:api`, `kotlin-stdlib`, or the target plugin into its jar, causing a class mismatch at runtime.
 
-**Fix:** Do not shade `net.xalitoria.menu:api`, `kotlin-stdlib`, or target plugins into your jar. Declare them `compileOnly` (Maven `provided`):
+**How to fix it:**
+Mark those dependencies `compileOnly` in Gradle (or `provided` in Maven) and rebuild a thin jar:
 
 **File:** `build.gradle.kts`
 ```kotlin
 dependencies {
-    compileOnly("net.xalitoria.menu:api:0.15.0")
+    compileOnly("net.xalitoria.menu:api:0.15.1")
 }
 ```
 
-### Updated extension jar did not load after `/xmenu reload`
+### Updated Extension Jar Did Not Load After `/xmenu reload`
 
-**Problem:** Replacing a jar in `plugins/XaliMenu/extensions/` and running `/xmenu reload` keeps the old extension active.
+**Why this happens:**
+`/xmenu reload` only reloads `config.yml`, language files, and `.conf` menus — it does not rescan extension jars.
 
-**Fix:** Run the extension reload command:
+**How to fix it:**
+Run the extension reload command:
 
 ```text
 /xmenu extensions reload
