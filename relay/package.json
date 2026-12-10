@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "description": "The mailbox between the XaliMenu editor in a browser and a server that cannot be reached from outside. It only ever holds encrypted messages.",
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "scripts": { "start": "node relay.js", "test": "node --test test/*.test.js", "deploy": "npx wrangler deploy" }
 }
