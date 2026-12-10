@@ -56,25 +56,27 @@ Local variables always use SQLite (`plugins/XaliMenu/xalimenu.db`). To share var
 
 ## Building from source
 
-XaliMenu builds as part of the Xali Gradle workspace (`Kotlin 2.4.21`, `Gradle 9.9.2`, `Java 25`). Run Gradle from the workspace root:
+XaliMenu builds with the repository Gradle wrapper (`Kotlin 2.4.21`, `Gradle 9.9.2`, `Java 25`):
 
 ```console
-user $ ./gradlew :menu:paper:shadowJar
+user $ git clone https://github.com/Xalitoria/xali-menu.git
+user $ cd xali-menu
+user $ ./gradlew :paper:shadowJar
 ```
 
-The shaded plugin jar is output to `build/libs/menu/xali-menu-<version>-paper.jar`. The API module (`net.xalitoria.menu:api`) is shaded into the plugin jar with `minimize` excluding it so addon plugins resolve it through Paper's `join-classpath`.
+The shaded plugin jar is output to `paper/build/libs/xali-menu-<version>-paper.jar`. The API module (`net.xalitoria.menu:api`) is shaded into the plugin jar with `minimize` excluding it so addon plugins resolve it through Paper's `join-classpath`.
 
-To run a local Folia dev server with PlaceholderAPI and VaultUnlocked downloaded automatically:
+To run a local dev server with PlaceholderAPI and VaultUnlocked downloaded automatically:
 
 ```console
-user $ ./gradlew :menu:paper:runServer
+user $ ./gradlew :paper:runServer
 ```
 
 To run the unit test suites without starting a server:
 
 ```console
-user $ ./gradlew :menu:api:test :menu:paper:test :menu:editor:test
-user $ node --test menu/editor/web/test/
+user $ ./gradlew test
+user $ node --test editor/web/test/
 ```
 
 ## Removing XaliMenu

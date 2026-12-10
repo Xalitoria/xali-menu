@@ -120,12 +120,12 @@ See [relay/README.md](https://github.com/Xalitoria/xali-menu/blob/main/relay/REA
 
 ## Schema and reference generation
 
-Whenever you change a menu model class, built-in action/condition/catalog/activator, or KDoc comment, regenerate `editor/web/schema.json` and `REFERENCE.md` from the workspace root:
+Whenever you change a menu model class, built-in action/condition/catalog/activator, or KDoc comment, regenerate `editor/web/schema.json` and `REFERENCE.md`:
 
 ```console
-user $ ./gradlew :menu:editor:schema :menu:editor:test
-user $ node menu/editor/tools/reference.mjs
-user $ node --test menu/editor/web/test/
+user $ ./gradlew :editor:schema :editor:test
+user $ node editor/tools/reference.mjs
+user $ node --test editor/web/test/
 ```
 
-Both `:menu:editor:test` and `editor/web/test/` fail if `schema.json` or `REFERENCE.md` is stale.
+Both `:editor:test` and `editor/web/test/` fail if `schema.json` or `REFERENCE.md` is stale.
