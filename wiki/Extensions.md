@@ -1,54 +1,55 @@
 # Extensions
 
-An **extension** integrates a third-party plugin with XaliMenu without modifying that plugin and without requiring a separate Bukkit plugin. Extensions can be shipped either as standalone jars dropped into `plugins/XaliMenu/extensions/` (similar to PlaceholderAPI expansions) or registered programmatically by a plugin via `XaliMenuApi.registerExtension`.
+An **extension** connects a third-party plugin to XaliMenu without modifying that plugin or creating a separate Bukkit plugin. Extensions can be installed as standalone jars in `plugins/XaliMenu/extensions/` (similar to PlaceholderAPI expansions) or registered programmatically via `XaliMenuApi.registerExtension`.
 
 > [!WARNING]
-> An extension jar executes with the same privileges as a server plugin. XaliMenu never downloads extension jars automatically—install only jars from sources you trust.
+> Extension jars run with the same privileges as server plugins. XaliMenu never downloads extensions automatically; install only jars from trusted sources.
 
 ## How extension jars work
 
-- Drop `<name>.jar` into `plugins/XaliMenu/extensions/`. It has **no `plugin.yml`** and is not loaded by Paper's plugin manager.
-- XaliMenu loads extensions at startup (before Brigadier command registration, so shipped menu commands register cleanly) and whenever an admin runs `/xmenu extensions reload`. `/xmenu reload` does **not** reload extension jars.
-- **Discovery**: XaliMenu scans every class in the jar extending `MenuExtension` (a class with a public no-arg constructor or a Kotlin `object`). One jar may contain multiple extensions. If your jar shades helper libraries, list only your extension class names in `META-INF/services/net.xalitoria.menu.MenuExtension` (one per line) so XaliMenu skips scanning shaded classes.
-- **Classloading**: Classes resolve parent-first from XaliMenu (API, Kotlin runtime, Paper/Bukkit), then the extension jar, then enabled server plugins. Never shade `net.xalitoria.menu:api`, Paper/Folia, the target plugin, or the Kotlin stdlib into an extension jar.
-- **Unloading grace period**: When an extension is unloaded or reloaded, its classloader stays open for 5 minutes so players with currently open menus can finish their clicks without errors.
+- Place `<name>.jar` in `plugins/XaliMenu/extensions/`. Extension jars have **no `plugin.yml`** and are not loaded by Paper's plugin manager.
+- Extensions load at startup (before Brigadier command registration, so shipped menu commands register normally) and on `/xmenu extensions reload`. `/xmenu reload` does **not** reload extension jars.
+- **Discovery**: XaliMenu scans classes extending `MenuExtension` (requiring a public no-arg constructor or a Kotlin `object`). One jar may contain multiple extensions. If a jar shades helper libraries, list only extension class names in `META-INF/services/net.xalitoria.menu.MenuExtension` (one per line) to skip scanning shaded classes.
+- **Classloading**: Classes resolve parent-first from XaliMenu (API, Kotlin runtime, Paper/Bukkit), then the extension jar, then enabled server plugins. Never shade `net.xalitoria.menu:api`, Paper/Folia, the target plugin, or `kotlin-stdlib`.
+- **Unloading grace period**: On unload or reload, the old classloader remains open for 5 minutes so players with open menus can finish clicking without errors.
 
-## Third-party class isolation (critical)
+## Third-party class isolation
 
-XaliMenu instantiates your `MenuExtension` subclass **before** checking `requiredPlugins` so it can read `identifier`, `author`, `version`, and `requiredPlugins` even when the target plugin is not installed.
+XaliMenu instantiates your `MenuExtension` subclass **before** checking `requiredPlugins` so it can read `identifier`, `author`, `version`, and `requiredPlugins` even when the target plugin is absent.
 
 > [!IMPORTANT]
-> **Never reference classes of a required third-party plugin in your `MenuExtension` subclass's fields, constructor, or method signatures.** Place all code that imports the target plugin in separate helper/bridge classes that are only loaded inside `register(context)` after XaliMenu confirms every plugin in `requiredPlugins` is enabled. Otherwise, XaliMenu marks the extension `failed: it uses ..., which is not there`.
+> Never reference classes from a required third-party plugin in your `MenuExtension` subclass's fields, constructor, or method signatures. Keep all imports of the target plugin inside separate helper/bridge classes loaded only inside `register(context)` after XaliMenu verifies every plugin in `requiredPlugins` is enabled. Otherwise XaliMenu marks the extension `failed: it uses ..., which is not there`.
 
 ## `MenuExtension` lifecycle
 
 | Member | Required | Description |
 |---|---|---|
-| `identifier` | Yes | Lowercase prefix (`a-z`, `0-9`, `_`, `-`, `.`) for everything the extension registers (`<identifier>:<name>`) and its data folder (`plugins/XaliMenu/extensions/<identifier>`). Must be unique. |
-| `author`, `version` | Yes | Displayed by `/xmenu extensions`. |
-| `description` | No | Short summary displayed by `/xmenu extensions info <id>`. |
-| `requiredPlugins` | No | Plugin names that must be enabled before `register` runs. The extension waits for them, retires automatically if one disables, and re-registers if it re-enables. |
-| `canRegister()` | No | Extra readiness check (e.g. target plugin version or config flag) called after `requiredPlugins` are present. Returning `false` marks the extension `skipped` until `/xmenu extensions reload`. |
-| `register(context)` | Yes | Registers actions, conditions, catalogs, activators, item sources, item properties, completers, menus, and Bukkit listeners via `context`. Runs on the global thread. If it throws, partial registrations roll back automatically. |
-| `onMenusReload()` | No | Called after XaliMenu finishes reloading menus while the extension is registered. |
-| `unregister()` | No | Stops custom resources you started yourself (tasks, sockets). Everything registered through `context` is cleaned up automatically. |
+| `identifier` | Yes | Unique lowercase prefix (`a-z`, `0-9`, `_`, `-`, `.`) for registered names (`<identifier>:<name>`) and data folder (`plugins/XaliMenu/extensions/<identifier>`). |
+| `author`, `version` | Yes | Shown in `/xmenu extensions`. |
+| `description` | No | Shown in `/xmenu extensions info <id>`. |
+| `requiredPlugins` | No | Plugin names that must be enabled before `register` runs. Waits for them, retires automatically if one disables, and re-registers if it re-enables. |
+| `canRegister()` | No | Additional readiness check (e.g. target plugin version or config flag) called after `requiredPlugins` are present. Returning `false` marks the extension `skipped` until `/xmenu extensions reload`. |
+| `register(context)` | Yes | Registers actions, conditions, catalogs, activators, item sources, item properties, completers, menus, and Bukkit listeners via `context`. Runs on the global thread. Partial registrations roll back on exception. |
+| `onMenusReload()` | No | Called after XaliMenu reloads menus while the extension is registered. |
+| `unregister()` | No | Stops custom resources started by the extension (tasks, sockets). Everything registered via `context` is cleaned up automatically. |
 
 ## `ExtensionContext` capabilities
 
-Every registration method on `ExtensionContext` prefixes `<identifier>:` automatically (except `registerItemSource`, which keeps its own `ItemSource.prefix`):
+Every registration method on `ExtensionContext` automatically prepends `<identifier>:` (except `registerItemSource`, which keeps `ItemSource.prefix`):
 
-- `api` — the running `XaliMenuApi` instance (for opening menus and reading/writing variables)
+- `api` — running `XaliMenuApi` instance
 - `plugin` — `XaliMenu` for jar extensions, or the owning plugin for plugin-registered extensions
-- `logger` — a logger tagged with the extension's identifier
-- `dataFolder` — `plugins/XaliMenu/extensions/<identifier>` (jar) or the owning plugin's data folder (not created until needed)
-- `registerAction`, `registerCondition`, `registerCatalog` (including editor values/settings overloads), `registerActivator`, `registerItemSource`, `registerItemProperty` (with settings overload), `registerCompleter`
+- `logger` — logger tagged with the extension's identifier
+- `dataFolder` — `plugins/XaliMenu/extensions/<identifier>` (jar) or the owning plugin's data folder
+- `registerAction`, `registerCondition`, `registerCatalog` (with editor values/settings overloads), `registerActivator`, `registerItemSource`, `registerItemProperty` (with settings overload), `registerCompleter`
 - `registerMenuFolder`, `registerMenuFile`, `menuId(name)`
-- `registerListener(listener)` — registers a Bukkit `Listener` and automatically unregisters it when the extension retires
+- `registerListener(listener)` — registers a Bukkit `Listener` and unregisters it automatically when the extension retires
 
 ## Kotlin example
 
 ```kotlin
 import net.xalitoria.menu.Action
+import net.xalitoria.menu.ActivatorFilter
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.ExtensionContext
 import net.xalitoria.menu.MenuExtension
@@ -61,7 +62,7 @@ object TownyExtension : MenuExtension() {
     override val requiredPlugins = listOf("Towny")
 
     override fun register(context: ExtensionContext) {
-        // TownyBridge is a separate class so Towny types are never loaded when Towny is absent.
+        // TownyBridge is a separate class so Towny types load only when Towny is enabled.
         context.registerCondition("resident") { s ->
             val town = s.string("town")
             Condition { ctx -> TownyBridge.inTown(ctx.player, town?.let(ctx::parse)) }
@@ -72,7 +73,7 @@ object TownyExtension : MenuExtension() {
         }
         val entered = context.registerActivator("enter") { s ->
             val wanted = s.string("town")
-            net.xalitoria.menu.ActivatorFilter { values -> wanted == null || values["town"] == wanted }
+            ActivatorFilter { values -> wanted == null || values["town"] == wanted }
         }
         context.registerListener(TownyBridge.listener(entered))
     }
@@ -108,7 +109,7 @@ public final class TownyExtension extends MenuExtension {
 
 ## Bundling default menus
 
-Extensions can ship default `.conf` menus inside their jar resources, extract missing files into `context.dataFolder.resolve("menus")` on first load without overwriting admin edits, and register the folder:
+Extract bundled `.conf` files from jar resources into `context.dataFolder.resolve("menus")` only when missing, then register the folder:
 
 ```kotlin
 override fun register(context: ExtensionContext) {
@@ -125,10 +126,11 @@ override fun register(context: ExtensionContext) {
 }
 ```
 
-Use `context.menuId("towns")` at runtime to resolve the active menu ID even if another source claimed the same namespace.
+Use `context.menuId("towns")` at runtime to resolve the active ID even if another source claims the same namespace.
 
 ## Gradle setup for an extension jar
 
+`build.gradle.kts`
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
@@ -143,33 +145,37 @@ repositories {
 dependencies {
     compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
     compileOnly("net.xalitoria.menu:api:0.14.0")
-    compileOnly("com.palmergames.bukkit.towny:towny:0.100.4.0") // target plugin
+    compileOnly("com.palmergames.bukkit.towny:towny:0.100.4.0")
 }
 
 kotlin {
     jvmToolchain(25)
     compilerOptions {
-        // Share XaliMenu's Kotlin runtime instead of bundling kotlin-stdlib.
+        // Use XaliMenu's Kotlin runtime instead of bundling kotlin-stdlib.
         freeCompilerArgs.add("-Xno-param-assertions")
     }
 }
 ```
 
-Build a plain jar (`./gradlew jar`) with no shaded dependencies and drop it into `plugins/XaliMenu/extensions/`.
+Build a plain thin jar and copy it into `plugins/XaliMenu/extensions/`:
+
+```console
+user $ ./gradlew jar
+```
 
 ## Plugin-registered extensions
 
-A regular Paper/Folia plugin can also hook a `MenuExtension` into XaliMenu's managed extension lifecycle:
+A Paper/Folia plugin can register a `MenuExtension` directly:
 
 ```kotlin
 val api = XaliMenuApi.get()
 api.registerExtension(this, MyPluginExtension(this))
 ```
 
-Plugin-registered extensions appear in `/xmenu extensions`, respect `requiredPlugins` waiting and retiring, support `/xmenu extensions reload`, re-register idempotently on internal plugin reload, and automatically clean up on `PluginDisableEvent`. Their `context.plugin` and `context.dataFolder` point to the registering plugin. Manage them at runtime with `api.unregisterExtension(this, "myid")`, `api.unregisterAll(this)`, and `api.reloadMenus()`.
+Plugin-registered extensions appear in `/xmenu extensions`, respect `requiredPlugins`, support `/xmenu extensions reload`, re-register cleanly on plugin reload, and clean up automatically on `PluginDisableEvent`. `context.plugin` and `context.dataFolder` point to the registering plugin. Manage them with `api.unregisterExtension(this, "myid")`, `api.unregisterAll(this)`, and `api.reloadMenus()`.
 
 ## Testing and official extensions
 
-- **Unit test class isolation**: Write a test that instantiates your `MenuExtension` subclass with a classloader that hides the target plugin's package to verify `NoClassDefFoundError` cannot occur when the target plugin is absent.
-- **In-game inspection**: Run `/xmenu extensions` and `/xmenu extensions info <id>` to verify state, required plugins, and registered types; use `/xmenu extensions reload` after swapping a jar.
-- **Official examples**: See [`xali-menu-ext`](https://github.com/Xalitoria/xali-menu-ext) for production Kotlin/Java extensions (including `essentials` and `kits` for EssentialsX with shipped warps, homes, kits, preview, and kit editor menus).
+- **Class isolation test**: Instantiate your `MenuExtension` subclass under a classloader that hides the target plugin's package to verify `NoClassDefFoundError` cannot occur when that plugin is absent.
+- **In-game checks**: Run `/xmenu extensions`, `/xmenu extensions info <id>`, and `/xmenu extensions reload` after replacing a jar.
+- **Reference repository**: See [`xali-menu-ext`](https://github.com/Xalitoria/xali-menu-ext) for production extensions (including `essentials` and `kits` for EssentialsX with shipped warps, homes, kits, preview, and kit editor menus).

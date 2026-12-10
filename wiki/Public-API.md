@@ -1,14 +1,15 @@
 # Public API
 
-`menu/api` (`net.xalitoria.menu:api`) lets Paper and Folia plugins open menus, ship their own menu folders, read and write variables, and register custom actions, conditions, catalogs, activators, item sources, item properties, tab completers, and managed extensions.
+`net.xalitoria.menu:api` lets Paper and Folia plugins open menus, ship menu folders, read and write variables, and register custom actions, conditions, catalogs, activators, item sources, item properties, tab completers, and managed extensions.
 
 ## Gradle and Maven setup
 
-Publish repository: `https://maven.xali.host/releases`  
+Repository: `https://maven.xali.host/releases`  
 Artifact: `net.xalitoria.menu:api:0.14.0`
 
 **Gradle (Kotlin DSL):**
 
+`build.gradle.kts`
 ```kotlin
 repositories {
     maven("https://maven.xali.host/releases")
@@ -21,6 +22,7 @@ dependencies {
 
 **Maven:**
 
+`pom.xml`
 ```xml
 <repositories>
     <repository>
@@ -39,36 +41,45 @@ dependencies {
 </dependencies>
 ```
 
-Declare `XaliMenu` as a dependency with `join-classpath: true` in your `paper-plugin.yml` (and load `BEFORE` XaliMenu only if you use soft-dependency hooks; otherwise XaliMenu loads before your addon and reads menus after every plugin enables). **Never shade `net.xalitoria.menu:api` into your plugin jar.**
+Declare `XaliMenu` with `join-classpath: true` in `paper-plugin.yml` (set `required: false` if optional). **Never shade `net.xalitoria.menu:api` into your plugin jar.**
+
+`paper-plugin.yml`
+```yaml
+dependencies:
+  server:
+    XaliMenu:
+      load: BEFORE
+      required: false
+      join-classpath: true
+```
 
 ## API design rules
 
-Every public addon-facing signature in `net.xalitoria.menu` uses **JDK, Bukkit, Adventure, and `net.xalitoria.menu` types only**:
+All public addon-facing signatures in `net.xalitoria.menu` use **JDK, Bukkit, Adventure, and `net.xalitoria.menu` types only**:
 
 - No Kotlin stdlib types (`Function1`, `KClass`, `Duration`, `DefaultConstructorMarker`) cross the API boundary.
-- Interfaces have **no default method bodies** (`DefaultImpls`), using Java-friendly overloads and `Runnable`/`UnaryOperator` instead.
-- `menu/api/test/AddonSurface.kt` enforces both rules in CI. Plugins carrying their own isolated Kotlin runtime (via Paper's library loader) and pure Java plugins call the API cleanly without `LinkageError`.
-- Always resolve `XaliMenuApi.get()` only after confirming `XaliMenu` is enabled, and keep XaliMenu imports inside a hook class if `XaliMenu` is a soft dependency.
+- Interfaces contain no default method bodies (`DefaultImpls`); Java-friendly overloads and `Runnable`/`UnaryOperator` are used instead.
+- Both constraints are enforced automatically in CI (`api/test/AddonSurface.kt`), so Java plugins and Kotlin plugins using isolated runtimes call the API without `LinkageError`.
+- Call `XaliMenuApi.get()` only after confirming `XaliMenu` is enabled, and keep XaliMenu imports in a dedicated hook class when `XaliMenu` is a soft dependency.
 
 ## Core lifecycle and naming
 
-Register your types and menu folders during `onEnable`. XaliMenu loads all menus after every plugin has enabled and automatically unregisters everything owned by your plugin when it disables.
+Register types and menu folders in `onEnable`. XaliMenu loads all menus after every plugin has enabled and automatically unregisters everything owned by your plugin when it disables.
 
-- All custom type names use lowercase `plugin:name` format (letters, digits, `_`, `-`, `.`).
-- `Settings` methods have idiomatic names in Kotlin (`string`, `int`, `long`, `double`, `boolean`, `strings`, `section`, `sections`, `requireString`) and bean names in Java (`getString`, `getInt`, `getLong`, `getDouble`, `getBoolean`, `getStrings`, `getSection`, `getSections`, `requireString`).
-- **Values in `Settings` are raw text from the menu file.** Always call `ctx.parse(...)` (or `ctx.component(...)`) at runtime on any string that may contain PlaceholderAPI placeholders or `{name}` menu/catalog arguments.
-- Calling `api.unregisterAll(plugin)` cleans up everything registered by `plugin`; calling `api.reloadMenus()` re-reads menus after writing or resetting menu files on disk.
+- Custom type names use lowercase `plugin:name` format (`a-z`, `0-9`, `_`, `-`, `.`).
+- `Settings` uses idiomatic names in Kotlin (`string`, `int`, `long`, `double`, `boolean`, `strings`, `section`, `sections`, `requireString`) and JavaBean names in Java (`getString`, `getInt`, `getLong`, `getDouble`, `getBoolean`, `getStrings`, `getSection`, `getSections`, `requireString`).
+- **`Settings` returns raw text from the `.conf` file.** Call `ctx.parse(...)` (or `ctx.component(...)`) at runtime on any string that may contain placeholders or `{name}` arguments.
+- `api.unregisterAll(plugin)` removes all registrations owned by `plugin`; `api.reloadMenus()` re-reads menus after writing or resetting files on disk.
 
 ## Registering plugin menu folders
 
-Keep your plugin's default menus inside your own data folder rather than writing into `plugins/XaliMenu/menus/`. Write files only when missing (never overwrite an admin's edits on startup), register the folder in `onEnable`, and resolve the active ID with `menuId`:
+Store default menus in your plugin's own data folder rather than writing into `plugins/XaliMenu/menus/`. Write missing files only (never overwrite admin edits on startup), register the folder in `onEnable`, and resolve the active ID with `menuId`:
 
 **Kotlin:**
 
 ```kotlin
 val api = XaliMenuApi.get()
 val namespace = api.registerMenuFolder(plugin, plugin.dataFolder.resolve("menus"))
-// Later, when opening a menu for a player:
 val id = api.menuId(plugin, "history") ?: "$namespace:history"
 api.open(player, id, listOf("recent"))
 ```
@@ -84,11 +95,11 @@ if (id != null) {
 }
 ```
 
-Use `registerMenuFolder(owner, customNamespace, folder)` or `registerMenuFile(...)` to choose a namespace other than your plugin's lowercase name. If two sources claim the same namespace, XaliMenu falls back to folder paths, and `menuId(owner, name)` always returns the active ID.
+Use `registerMenuFolder(owner, customNamespace, folder)` or `registerMenuFile(...)` to pick a namespace other than your plugin's lowercase name. When two sources claim the same namespace, XaliMenu falls back to folder paths and `menuId(owner, name)` returns the active ID.
 
 ## Custom actions (`Action`)
 
-Actions run on the player's Folia region thread. Use `ctx.runLater(...)` and `ctx.console(...)` for delayed or global work, and call `ctx.abort()` if your action could not take what later actions depend on.
+Actions execute on the viewer's Folia region thread. Use `ctx.runLater(...)` and `ctx.console(...)` for delayed or global work, and call `ctx.abort()` if your action could not take what later actions depend on.
 
 **Kotlin:**
 
@@ -121,11 +132,15 @@ XaliMenuApi.get().registerAction(plugin, "myplugin:reward", settings -> {
 });
 ```
 
-Menu file usage: `{ type = "myplugin:reward", points = "5" }`.
+Menu usage:
+
+```hocon
+actions = [{ type = "myplugin:reward", points = "5" }]
+```
 
 ## Custom conditions (`Condition`)
 
-Conditions run on the player's region thread on every refresh and click, so they must be fast and side-effect-free.
+Conditions run on the viewer's region thread on every refresh and click; keep them fast and side-effect-free.
 
 **Kotlin:**
 
@@ -145,9 +160,15 @@ XaliMenuApi.get().registerCondition(plugin, "myplugin:has-rank", settings -> {
 });
 ```
 
+Menu usage:
+
+```hocon
+require = [{ condition = { type = "myplugin:has-rank", rank = "vip" } }]
+```
+
 ## Custom catalogs (`Catalog`)
 
-A `Catalog` returns a list of `Map<String, String>` entries for paged menus. Pass sample value and setting maps so the web editor can offer `{value}` chips, preview templates, and render typed setting fields.
+A `Catalog` returns a list of `Map<String, String>` entries for paged menus. Supply sample value and setting maps so the web editor can offer `{value}` chips, preview templates, and typed setting fields.
 
 **Kotlin:**
 
@@ -183,7 +204,7 @@ XaliMenuApi.get().registerCatalog(
 
 ## Custom activators (`ActivatorSource`)
 
-`registerActivator` returns an `ActivatorSource`. Call `fire(player, values)` from any thread when your event occurs; `fire` matches filters on the calling thread and dispatches gates/menu opening onto the player's region thread.
+`registerActivator` returns an `ActivatorSource`. Call `fire(player, values)` from any thread; `fire` evaluates filters on the calling thread and dispatches gates and menu opening onto the player's region thread.
 
 **Kotlin:**
 
@@ -193,7 +214,6 @@ val emotes = XaliMenuApi.get().registerActivator(plugin, "myplugin:emote") { set
     ActivatorFilter { values -> values["emote"] == wanted }
 }
 
-// Inside your event listener:
 if (emotes.fire(player, mapOf("emote" to "wave"))) {
     event.isCancelled = true
 }
@@ -214,7 +234,7 @@ if (emotes.fire(player, Map.of("emote", "wave"))) {
 
 ## Custom item properties (`ItemProperty`) and item sources (`ItemSource`)
 
-An `ItemProperty` mutates an `ItemStack` after XaliMenu applies built-in properties. Implement `ValidatedItemProperty` to report non-fatal load-time warnings to `/xmenu validate`.
+An `ItemProperty` mutates an `ItemStack` after built-in properties apply. Implement `ValidatedItemProperty` to emit non-fatal warnings in `/xmenu validate`.
 
 ```kotlin
 // Menu usage: "myplugin:tag" { key = "quest", value = "intro" }
@@ -250,7 +270,7 @@ XaliMenuApi.get().registerCompleter(plugin, "myplugin:kits") { sender ->
 
 ## Variables API (`Variables`)
 
-Access XaliMenu's variable store via `XaliMenuApi.get().variables`:
+Access variables through `XaliMenuApi.get().variables`:
 
 ```kotlin
 val vars = XaliMenuApi.get().variables
@@ -263,8 +283,8 @@ if (vars.isAvailable("points")) {
 }
 ```
 
-Reading is in-memory and thread-safe; writes are persisted asynchronously. For `network` variables, `isAvailable(name)` returns `false` until the shared database connects.
+Reads are in-memory and thread-safe; writes persist asynchronously. For `network` variables, `isAvailable(name)` returns `false` until the shared database connects.
 
 ## Plugin-managed extensions
 
-Plugins can also bundle their XaliMenu integration into a `MenuExtension` and register it with `XaliMenuApi.registerExtension(this, MyExtension())` so it participates in `/xmenu extensions`, `requiredPlugins` waiting/retiring, and `/xmenu extensions reload`. See [Extensions](Extensions#plugin-registered-extensions).
+Plugins can also package their integration as a `MenuExtension` and register it with `XaliMenuApi.registerExtension(this, MyExtension())` so it participates in `/xmenu extensions`, `requiredPlugins` lifecycle handling, and `/xmenu extensions reload`. See [Extensions](Extensions#plugin-registered-extensions).
