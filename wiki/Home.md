@@ -1,28 +1,28 @@
 # XaliMenu
 
-**XaliMenu** is a menu plugin for **Paper** and **Folia** (`26.2+`). You write menus in clean `.conf` files — or build them visually in the web editor. It supports chest menus, Java 1.21.6+ dialog screens, native Bedrock forms, paged lists, saved variables, animations, triggers, and third-party extensions.
+**XaliMenu** is a menu plugin for **Paper** and **Folia** (`26.2+`). You can build menus in clean `.conf` config files — or visually in your browser with the live web editor. It supports chest menus, Minecraft Java Edition `1.21.6+` pop-up dialogs, native Bedrock forms, paged lists, saved variables, animations, triggers, and third-party extensions.
 
-## Features
+## What XaliMenu Does
 
-- **Inventory menus** — Build chest, hopper, and container menus using `slot`, `slots`, character `matrix` grids, player-inventory overlays (`inventory-slots`), item deposit slots (`accept`), and timed animations.
-- **Java 1.21.6+ dialogs** — Show native notice, confirmation, multi-button, dialog list, and server links screens. Bedrock players get native forms and older Java players get automatic fallbacks.
-- **Bedrock support** — Detects each Bedrock player's device, input type, and UI style via Floodgate or Geyser, and renders native Bedrock forms or touch-friendly chest pickers.
-- **Paged lists (catalogs)** — Fill menus automatically with players, worlds, custom values, number ranges, inventory items, menus, nearby entities, or custom plugin/extension lists. Supports sorting and filtering.
-- **Actions, conditions, and checks** — Run ordered action lists that stop safely if a charge or check fails. Combine conditions with `and`, `or`, `one-of`, `at-least`, `not`, and atomic cooldowns (checked and locked in one step so rapid clicks cannot double-claim).
+- **Inventory menus** — Build chest, hopper, and container menus using single slots, slot lists, character `matrix` grids, buttons shown over the player's own inventory (`inventory-slots`), item deposit slots (`accept`), and timed animations.
+- **Minecraft Java Edition 1.21.6+ dialogs** — Show native notice, confirm, multi-button, dialog list, and server-link screens. Bedrock players get native forms, and older Java clients get automatic fallbacks.
+- **Bedrock support** — Detects each Bedrock player's device, controls, and UI style via Floodgate or Geyser, and renders native Bedrock forms or touch-friendly chest pickers.
+- **Paged lists (catalogs)** — Fill slots automatically with players, worlds, custom values, number ranges, inventory items, menus, nearby entities, or lists from other plugins. Supports sorting and filtering.
+- **Safe actions and checks** — Run actions in order and stop immediately if a payment or check fails. Combine conditions with `and`, `or`, `one-of`, `at-least`, `not`, and atomic cooldowns (checked and locked in one step to stop a reward from being claimed twice on the same server).
 - **Saved variables** — Store global or per-player values in memory, local SQLite, or shared MariaDB/MySQL. Open menus redraw automatically when variables change.
 - **Flexible triggers** — Open menus from commands, items, player join, chat messages, hand-swap, blocks, entities, WorldGuard regions, or FancyNpcs.
-- **Live web editor** — Design menus visually at [menu.xali.to](https://menu.xali.to) with resource-pack textures, Java and Bedrock previews, instant validation, and encrypted server sync.
-- **Plugin folders and extensions** — Other plugins can ship their own namespaced menus (`<plugin>:<name>`), and standalone extension jars drop into `plugins/XaliMenu/extensions/`.
+- **Live web editor** — Build menus visually at [menu.xali.to](https://menu.xali.to) with resource-pack icons, Java and Bedrock previews, instant error checks, and encrypted server sync.
+- **Plugin folders and extensions** — Give each plugin its own menu names (`<plugin>:<name>`), and load standalone extension jars dropped into `plugins/XaliMenu/extensions/`.
 
 ## Requirements
 
 | Component | Requirement | Notes |
 |---|---|---|
 | Server | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.2+` | Fully Folia-safe. |
-| Java | Java 25 | Required for Paper/Folia `26.2+` and XaliMenu `0.15.1`. |
+| Java | Java 25 | Required for Paper/Folia `26.2+` and XaliMenu. |
 | [PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI) | **Required** | Fills placeholders in menu text and conditions, and adds `%xmenu_...%` placeholders. |
 | [VaultUnlocked](https://modrinth.com/plugin/vaultunlocked) or [Vault](https://www.spigotmc.org/resources/vault.34315/) | Optional | Adds `money` actions and checks (multi-currency with VaultUnlocked) plus `permission` and `group` support. |
-| [PacketEvents](https://modrinth.com/plugin/packetevents) or [ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases) | Optional | Powers `inventory-slots` overlays in the player's own inventory. |
+| [PacketEvents](https://modrinth.com/plugin/packetevents) or [ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases) | Optional | Powers `inventory-slots` overlays over the player's own inventory. |
 | [Floodgate](https://geysermc.org/download/?project=floodgate) or [Geyser-Spigot](https://geysermc.org/download/) | Optional | Detects Bedrock players and opens native Bedrock forms. |
 | [ViaVersion](https://modrinth.com/plugin/viaversion) | Optional | Detects older Java versions for dialog fallbacks and pre-1.21.5 inventory refreshes. |
 | [Nexo](https://polymart.org/product/6901/nexo), [ItemsAdder](https://www.spigotmc.org/resources/itemsadder.73355/), [HeadDatabase](https://www.spigotmc.org/resources/head-database.14280/), or [SkinsRestorer](https://modrinth.com/plugin/skinsrestorer) | Optional | Custom items, resource-pack icons, and player head skins. |
@@ -32,8 +32,8 @@
 
 1. Install **PlaceholderAPI** and copy `xali-menu-<version>-paper.jar` into `plugins/` (see [Installation](Installation)).
 2. Start the server. XaliMenu generates `plugins/XaliMenu/config.yml`, `language/en-us.yml`, `menus/example.conf`, and `menus/example-pages.conf`.
-3. Try a sample menu with `/xmenu open example`, or open the web editor with `/xmenu edit`.
-4. Create your own menu file:
+3. Make sure you are OP or have `xalimenu.admin` (required for `/xmenu` admin commands), then try a sample menu with `/xmenu open example` or launch the web editor with `/xmenu edit`.
+4. Create your own menu file. The starter button below uses built-in actions so it works with no extra plugins (if another plugin adds `/spawn`, you can swap in `{ type = "player", command = "spawn" }`):
 
    **File:** `plugins/XaliMenu/menus/servermenu.conf`
    ```hocon
@@ -42,13 +42,14 @@
    commands = ["servermenu"]             # Lets players run /servermenu
 
    items {
-       spawn {
+       welcome {
            material = "compass"          # Vanilla item key
            slot = 11                     # Center-left slot in row 2
-           name = "&aSpawn"
-           lore = ["&7Click to teleport to spawn."]
+           name = "&aSay Hello"
+           lore = ["&7Click for a friendly greeting!"]
            click.any.actions = [
-               { type = "player", command = "spawn" }
+               { type = "sound", sound = "entity.experience_orb.pickup" }
+               { type = "message", text = "&aWelcome to the server, {player_name}!" }
                { type = "close" }
            ]
        }
@@ -61,19 +62,19 @@
    }
    ```
 
-   **What players see when they run `/xmenu open servermenu`:**
+   **What players see when they run `/servermenu` (or `/xmenu open servermenu`):**
 
    ```text
    +-------------------------------------+
    | Server Menu                         |
    | [ ] [ ] [ ] [ ] [ ] [ ] [ ] [ ] [ ] |
-   | [ ] [ ] [S] [ ] [ ] [ ] [C] [ ] [ ] |
+   | [ ] [ ] [H] [ ] [ ] [ ] [C] [ ] [ ] |
    | [ ] [ ] [ ] [ ] [ ] [ ] [ ] [ ] [ ] |
    +-------------------------------------+
-   [S] Compass: Spawn  |  [C] Barrier: Close
+   [H] Compass: Say Hello  |  [C] Barrier: Close
    ```
 
-5. Check and load your file with `/xmenu validate` and `/xmenu reload`, then test it with `/xmenu open servermenu`.
+5. Check and load your file with `/xmenu validate` and `/xmenu reload`, then test it with `/servermenu` or `/xmenu open servermenu`.
 
 > [!NOTE]
 > Newly added one-word menu commands (like `/servermenu`) work for players right after `/xmenu reload`, but a server restart is required for tab completion, command highlighting, or removing previously registered ones.

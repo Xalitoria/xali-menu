@@ -13,17 +13,22 @@ A `.conf` file has a typo, an unquoted `#` character, or an out-of-range value, 
 Run `/xmenu validate` (or `/xmenu validate <menu>`) to see every error with its exact path and line number, then check:
 
 - **Use kebab-case keys** (lowercase words joined by hyphens): Write `max-stack-size`, `shift-left`, and `on-open`, not `max_stack_size`. Unknown keys print a `"did you mean ...?"` hint.
-- **Quote `#` inside `matrix`**: HOCON treats an unquoted `#` as a comment. Put quotes around it in both `cells` and `map`:
+- **Quote `#` inside `matrix`**: HOCON treats an unquoted `#` as a comment. Put quotes around `#` in both `cells` and `map`, and define the mapped item inside `items`:
 
   **File:** `plugins/XaliMenu/menus/example.conf`
   ```hocon
+  title = "&8Example"
+  size = 27
   matrix {
       cells = ["#########"]
       map { "#" = border }
   }
+  items {
+      border { material = "gray_stained_glass_pane", name = " " }
+  }
   ```
 
-- **Check number limits**: Out-of-range numbers (such as `size = 100`, `amount = 0`, `inventory-slots` above `35`, or `potion` `amplifier` above `255`) warn or block loading. See [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md) for valid ranges.
+- **Check number limits**: Out-of-range numbers (such as `amount = 0`, `inventory-slots` above `35`, or `potion` `amplifier` above `255`) log a warning — and refuse the menu if a layout or action cannot be built from them (such as an invalid chest `size`). See [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md) for valid ranges.
 
 ### Catalog Values Show Plain Text With Colors Stripped
 
@@ -31,14 +36,20 @@ Run `/xmenu validate` (or `/xmenu validate <menu>`) to see every error with its 
 XaliMenu strips color codes and MiniMessage tags from catalog values (`{name}`, `{value}`, and so on) so player-controlled names cannot inject fake colors or click commands.
 
 **How to fix it:**
-Put your color formatting inside the `item` template around the placeholder:
+Put your color formatting inside `pages.item` around the placeholder:
 
 **File:** `plugins/XaliMenu/menus/example-pages.conf`
 ```hocon
-item {
-    material = "paper"
-    name = "&e{name}"
-    lore = ["&7Rank: &f{rank}"]
+title = "&8Ranks"
+size = 27
+pages {
+    catalog { type = "values", list = ["VIP", "MVP"] }
+    slots = [10, 11]
+    item {
+        material = "paper"
+        name = "&e{value}"
+        lore = ["&7Rank: &f{value}"]
+    }
 }
 ```
 
@@ -60,7 +71,7 @@ The custom item plugin was not detected, the item ID format is wrong, or the ite
 ItemsAdder does not support Folia and requires ProtocolLib.
 
 **How to fix it:**
-Use `itemsadder:` / `ia:` items on **Paper only**. Also avoid running Nexo and ItemsAdder on the same server.
+Use `itemsadder:` / `ia:` items on **Paper only**. Also avoid running Nexo and ItemsAdder on the same server — both manage custom server resource packs and item models, which causes pack and texture conflicts.
 
 ### Player Heads Show the Wrong Skin
 
@@ -68,12 +79,19 @@ Use `itemsadder:` / `ia:` items on **Paper only**. Also avoid running Nexo and I
 `head:<player>` looks up an online player's skin first, then SkinsRestorer (if installed), then Mojang in the background. Offline or rate-limited lookups can show a default skin.
 
 **How to fix it:**
-For fixed textures that never depend on Mojang lookups, use `texture:` or `skull`:
+For fixed textures that never depend on Mojang lookups, use `texture:` or `skull` inside an item:
 
 **File:** `plugins/XaliMenu/menus/profile.conf`
 ```hocon
-material = "player_head"
-skull = "https://textures.minecraft.net/texture/<hash>"
+title = "&8Profile"
+size = 27
+items {
+    avatar {
+        slot = 13
+        material = "player_head"
+        skull = "https://textures.minecraft.net/texture/<hash>"
+    }
+}
 ```
 
 ## Bedrock and Dialog Fallbacks
@@ -130,10 +148,10 @@ Install **ViaVersion** so XaliMenu detects each player's Minecraft version. If 1
 ### Variable Placeholder Shows Literally as `%xmenu_var_net_x:0%`
 
 **Why this happens:**
-The shared MariaDB/MySQL database is not connected yet or cannot be reached. XaliMenu leaves unavailable `network` placeholders unexpanded (ignoring `:<default>`) so conditions fail safely instead of giving duplicate rewards.
+The shared MariaDB/MySQL database has not finished its initial connection on startup yet (or failed to connect at boot). Until the first load succeeds, XaliMenu leaves unavailable `network` placeholders unexpanded (ignoring `:<default>`) so checks fail safely instead of giving rewards early. (Once loaded, cached values stay readable during temporary mid-run disconnects while writes retry in the background.)
 
 **How to fix it:**
-Check your `database` settings in `plugins/XaliMenu/config.yml` and check console for connection errors. XaliMenu retries reconnecting automatically in the background (up to every 30 seconds).
+Check your `database` settings in `plugins/XaliMenu/config.yml` and look for connection errors in the console. XaliMenu automatically tries to reconnect in the background (up to every 30 seconds).
 
 ### Plugin Fails to Start With MariaDB
 
@@ -165,15 +183,17 @@ Restart the server fully. Remember that changing `variables.rules` does not move
 One-word commands in `commands` only register with Minecraft's command list on server startup. After `/xmenu reload`, XaliMenu intercepts **newly added** one-word commands so they already work when a player runs them. Only tab completion, client command highlighting, and removing old commands wait for a restart.
 
 **How to fix it:**
-Restart the server when you want tab completion for a new one-word command (or to fully remove an old one). If you do not need tab completion, set `register = false` on that menu:
+Restart the server when you want tab completion for a new one-word command (or to fully remove an old one). If you do not need tab completion, set `register = false` at the top of that menu file:
 
 **File:** `plugins/XaliMenu/menus/myshop.conf`
 ```hocon
+title = "&8My Shop"
+size = 27
 commands = ["myshop"]
 register = false
 ```
 
-Multi-word commands (such as `"jobs browse"`) also take effect right away on `/xmenu reload`.
+Multi-word commands (such as `"jobmenu browse"`) also take effect right away on `/xmenu reload`.
 
 ### `shift-left` Clicks Do Not Trigger
 
@@ -181,13 +201,26 @@ Multi-word commands (such as `"jobs browse"`) also take effect right away on `/x
 Bedrock touch and controller players (and automated clients) cannot send shift-clicks directly.
 
 **How to fix it:**
-Do not hide required actions behind `shift-left` alone. Add action-picker labels with `bedrock.click-fallback: true` so Bedrock players can pick secondary clicks from a list:
+Do not hide required actions behind `shift-left` alone. Add action-picker labels inside the item's `bedrock` block with `bedrock.click-fallback: true` so Bedrock players can pick secondary clicks from a list:
 
 **File:** `plugins/XaliMenu/menus/shop.conf`
 ```hocon
-bedrock {
-    left-label = "Buy 1"
-    shift-left-label = "Buy 64"
+title = "&8Shop"
+size = 27
+items {
+    buy {
+        slot = 13
+        material = "diamond"
+        name = "&bDiamond"
+        click {
+            left.actions = [{ type = "message", text = "&aBought 1!" }]
+            shift-left.actions = [{ type = "message", text = "&aBought 64!" }]
+        }
+        bedrock {
+            left-label = "Buy 1"
+            shift-left-label = "Buy 64"
+        }
+    }
 }
 ```
 

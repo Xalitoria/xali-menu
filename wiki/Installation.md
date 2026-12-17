@@ -7,7 +7,7 @@ This page covers requirements, installing XaliMenu, optional plugin integrations
 | Requirement | Version | Notes |
 |---|---|---|
 | Server | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.2+` | Fully Folia-safe. |
-| Java | Java 25 | Required by Paper/Folia `26.2+` and XaliMenu `0.15.1`. |
+| Java | Java 25 | Required by Paper/Folia `26.2+` and XaliMenu. |
 | [PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI) | **Required** (`2.12.3` tested) | Fills placeholders in menus and conditions, and adds `%xmenu_...%` placeholders. |
 
 ## Installing the Plugin
@@ -66,21 +66,26 @@ database:
 
 ### MariaDB / MySQL
 
-To sync `network` variables across multiple servers, configure MariaDB or MySQL:
+To sync `network` variables across multiple servers, point every server at the same MariaDB or MySQL host (use a shared private address like `db.internal`, not `127.0.0.1`, unless every server runs on the same machine) and add at least one `network` rule under `variables.rules`:
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
-  type: mariadb                # Use "mariadb" for MariaDB, or "mysql" for MySQL
-  table-prefix: xalimenu_      # Must match across all servers sharing variables
+  type: mariadb                           # Use "mariadb" for MariaDB, or "mysql" for MySQL
+  table-prefix: xalimenu_                 # Must match across all servers sharing variables
   mysql:
-    host: 127.0.0.1            # Database server address
-    port: 3306                 # Default MariaDB/MySQL port
-    database: xalimenu         # Database name
-    username: xalimenu         # Database username
-    password: "password"       # Database password
-    use-ssl: false             # Set true to require TLS encryption
-    pool-size: 10              # Maximum open database connections
+    host: db.internal                     # Shared private database address
+    port: 3306                            # Default MariaDB/MySQL port
+    database: xalimenu                    # Database name
+    username: xalimenu                    # Database username
+    password: "replace-with-strong-pass"  # Replace this placeholder password!
+    use-ssl: false                        # Set true to require encrypted TLS connections
+    pool-size: 10                         # Maximum open database connections
+
+variables:
+  default: local
+  rules:
+    - { match: 'net_*', store: network }  # Share every net_* variable across servers
 ```
 
 ### Database Notes
@@ -88,7 +93,8 @@ database:
 > [!WARNING]
 > Always set `database.type: mariadb` when using MariaDB (especially MariaDB 11+). Using `database.type: mysql` against MariaDB breaks table setup and stops the plugin from starting.
 
-See [Configuration](Configuration#database-and-shared-variables) for how to route variables to `memory`, `local`, or `network`.
+- **Restart and test sync**: After saving `database` or `variables.rules`, restart every server. To verify sync, run `/xvar set net_test hello` on Server A, wait a second, and run `/xvar get net_test` on Server B.
+- See [Configuration](Configuration#database-and-shared-variables) for how to route variables to `memory`, `local`, or `network`.
 
 ## Building from Source
 
@@ -100,7 +106,7 @@ cd xali-menu
 ./gradlew :paper:shadowJar
 ```
 
-The built plugin jar is saved to `build/libs/xali-menu-<version>-paper.jar`. It includes `net.xalitoria.menu:api` so addon plugins can compile against it without shading it.
+The built plugin jar is saved to `build/libs/xali-menu-<version>-paper.jar`. It already includes `net.xalitoria.menu:api`, so addon plugins can compile against it without packing a second copy inside their own jar.
 
 Start a local test server (downloads PlaceholderAPI and VaultUnlocked automatically):
 

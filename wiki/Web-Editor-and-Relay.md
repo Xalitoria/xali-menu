@@ -1,6 +1,6 @@
 # Web Editor and Relay
 
-The **XaliMenu web editor** at [menu.xali.to](https://menu.xali.to) lets you build and edit your server's exact `.conf` menu files right in your browser — with live validation, visual item pickers, and resource-pack previews.
+The **XaliMenu web editor** at [menu.xali.to](https://menu.xali.to) lets you build and edit your server's exact `.conf` menu files right in your browser — with live error checks, visual item pickers, and resource-pack previews.
 
 ## Live Editing Workflow
 
@@ -13,16 +13,16 @@ The **XaliMenu web editor** at [menu.xali.to](https://menu.xali.to) lets you bui
 
    Adding `--auto-reload` reloads each menu automatically as soon as you save.
 
-2. Open the short 12-character link printed in chat (`https://menu.xali.to/#<code>`).
+2. Open the link printed in chat (`https://menu.xali.to/#<code>`), which includes a 12-character session code.
 3. Edit your menus in the browser:
-   - **Window canvas**: Click or drag items between slots (hold `Alt` or `Ctrl` to copy), click player-inventory rows to set `inventory-slots`, or use **Place in more slots**.
+   - **Visual slot grid**: Click or drag items between slots (hold `Alt` or `Ctrl` to copy), click player-inventory rows to set `inventory-slots`, or use **Place in more slots**.
    - **Visual pickers**: Built-in editors for `matrix` grids, `banner` layers, `firework` bursts, `potion` effects, `book` pages, `food`, `tool` rules, armor `trim`, `fish` buckets, `attributes`, and `color`.
-   - **Safe / Unsafe mode**: Safe mode (default) shows only item properties that make sense for that material while leaving extra keys untouched.
+   - **Safe / Unsafe mode**: Safe mode (default) shows only item options that make sense for that item while leaving extra keys untouched.
    - **Device preview (`View as`)**: Preview `Java (1.21.6+)`, `Java (< 1.21.6)`, `Bedrock (PC)`, `Bedrock (Mobile)`, and `Bedrock (Console)` — including live Java dialogs, older-client fallbacks, and Bedrock forms.
    - **Raw tab**: Edit HOCON directly with instant syntax and error checks (`Ctrl+S` applies and saves).
-   - **Pack & glyph bar**: Browse Nexo, Oraxen, or ItemsAdder custom icons and items rendered from your server's resource pack, and insert aligned title offsets.
-4. Save (`Ctrl+S` or **Save to server**). XaliMenu validates the file, backs up your old file to `<name>.conf.bak`, and writes the new `.conf` safely.
-5. Apply changes with `/xmenu reload [menu]` (skipped automatically with `--auto-reload`). Close links early anytime with `/xmenu edit stop`.
+   - **Pack & glyph bar**: Browse Nexo, Oraxen, or ItemsAdder custom icons and items rendered from your server's resource pack, and insert spacing shifts so custom background images line up behind the menu title.
+4. Save (`Ctrl+S` or **Save to server**). XaliMenu checks the file, backs up your old file to `<name>.conf.bak`, and writes the new `.conf` safely. (If IP verification in `editor.verify-ip` does not match an online admin, the save pauses safely in `/xmenu edits` for manual approval.)
+5. Apply changes with `/xmenu reload [menu]` (skipped automatically with `--auto-reload`). Close sessions early anytime with `/xmenu edit stop`. Sessions also expire after `editor.session-minutes` (default `60`, capped at **2 hours** on the hosted Cloudflare Worker relay and **4 hours** by default on a self-hosted Node.js relay).
 
 > [!TIP]
 > If your server restarts or disconnects while you are editing, your unsaved changes stay safe in browser draft recovery. Use the disconnect banner to reconnect, save to another server, download the `.conf` file, or copy a `#data=` share link.
@@ -31,13 +31,13 @@ The **XaliMenu web editor** at [menu.xali.to](https://menu.xali.to) lets you bui
 
 | Mode | Settings | Notes |
 |---|---|---|
-| **Encrypted relay (default)** | `editor.enabled: false`, `editor.relay.url` set (`https://menu.xali.to/relay`) | Outbound connection only — no open firewall ports needed. Gives short 12-character links (`https://menu.xali.to/#<code>`). |
-| **Direct HTTP endpoint** | `editor.enabled: true` | Plugin listens directly on `editor.host:editor.port`. Works locally on `127.0.0.1` or remotely behind an HTTPS reverse proxy (`editor.public-url`). |
+| **Encrypted relay (default)** | `editor.enabled: false`, `editor.relay.url` set (`https://menu.xali.to/relay`) | Outbound connection only — no open firewall ports needed. Gives links with a 12-character session code (`https://menu.xali.to/#<code>`). |
+| **Direct HTTP endpoint** | `editor.enabled: true` | Plugin listens directly on `editor.host:editor.port`. Works locally on `127.0.0.1`, or remotely behind an HTTPS reverse proxy (a web server like Caddy or Nginx that handles HTTPS for you) using `editor.public-url`. |
 | **Offline `#data=` link** | Both `editor.enabled` and `editor.relay.url` disabled | Requires `/xmenu edit <menu>`. Packs one menu inside the URL so you can edit offline and download the `.conf` file. |
 
 ### Direct HTTP Behind a Reverse Proxy
 
-On remote servers, keep `editor.host: 127.0.0.1` and put Caddy or Nginx with HTTPS in front of `editor.port`:
+On remote servers, keep `editor.host: 127.0.0.1` and put a reverse proxy (Caddy or Nginx with HTTPS) in front of `editor.port`:
 
 **File:** `/etc/caddy/Caddyfile`
 ```caddyfile
@@ -48,12 +48,24 @@ menu-api.example.com {
 
 **File:** `/etc/nginx/conf.d/xalimenu.conf`
 ```nginx
-location / {
-    proxy_pass http://127.0.0.1:8123;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $remote_addr;
+server {
+    listen 443 ssl;
+    server_name menu-api.example.com;
+
+    # Point these to your real TLS certificate files (e.g. from Certbot / Let's Encrypt)
+    ssl_certificate     /etc/letsencrypt/live/menu-api.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/menu-api.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8123;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
 }
 ```
+
+If you use Nginx, test your config with `sudo nginx -t` before reloading Nginx. Then point XaliMenu at your HTTPS address:
 
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
@@ -69,22 +81,39 @@ Apply with `/xmenu reload`.
 
 ## Security and Team Collaboration
 
-Both `/xmenu edit` and `/xmenu share` support the relay (`editor.relay.url`, default `https://menu.xali.to/relay`) and direct HTTP (`editor.enabled: true`). When **both** are enabled, `/xmenu edit` prefers the direct HTTP server while `/xmenu share` prefers the relay:
+Both `/xmenu edit` and `/xmenu share` support the encrypted relay (`editor.relay.url`, default `https://menu.xali.to/relay`) and direct HTTP (`editor.enabled: true`). When **both** are enabled, `/xmenu edit` prefers direct HTTP while `/xmenu share` prefers the relay.
 
-- **End-to-end encrypted**: Your 12-character link code stays in the `#` part of the URL, which browsers never send to web servers or relays. Your server and browser encrypt all menu traffic directly between themselves, so the relay cannot read your menus or save anything to disk. Sessions end when you stop them or after `editor.session-minutes` (default `60`).
-- **Tamper and replay protection**: Invalid, replayed, oversized, or expired requests (older than 2 minutes) are rejected automatically. The editor also removes the session code from your browser address bar right after connecting.
-- **IP checks (`editor.verify-ip`, default `admin`)**: In `admin` mode, `/xmenu edit` saves write straight to disk only if your browser IP matches the session owner **or** an online `xalimenu.admin` player. No online non-admin may share that IP. Unmatched saves, console links with no matching online admin, and all `/xmenu share` saves wait safely in `/xmenu edits`. A player-created edit session is revoked if its owner goes offline or loses `xalimenu.admin`.
-- **Builder sharing and review**: Use `/xmenu share [readonly|stop] [menu]` to let builders inspect menus and submit edits for approval. Review pending edits from game or console:
+> [!WARNING]
+> **Treat edit links like temporary passwords.** Anyone with an active `/xmenu edit` or `/xmenu share` link can read menus or submit edits until the session expires or you run `/xmenu edit stop` / `/xmenu share stop`.
 
-  ```text
-  /xmenu edits
-  /xmenu edits inspect <id>
-  /xmenu edits apply <id>
-  /xmenu edits drop <id>
-  ```
+How each connection mode stays safe:
 
-  `/xmenu edits inspect <id>` shows the browser IP, hold reason, and validation checks. It also lists every privileged action (`console`, `permission`, `group`, `meta`, `gamemode`, `player`, `chat` with commands or placeholders, `dialog-click: RUN_COMMAND`, `json` click events, and addon actions).
-- **Push menus between servers**: `/xmenu push <menu> <link-or-code>` sends a local menu directly to another XaliMenu server using its edit or share link/code (direct HTTP targets require `https://` except on localhost).
+- **Encrypted relay mode**: Your 12-character session code sits in the `#` part of the URL, which browsers never send to websites or relays. Your server and browser encrypt all menu data directly between themselves, so the relay cannot read your menus or write files.
+- **Direct HTTP mode**: Traffic goes straight from your browser to your server's web address. Always place an HTTPS reverse proxy (Caddy or Nginx) in front of `127.0.0.1:8123` on remote hosts so traffic is encrypted.
+- **Blocks edited or re-sent requests**: Requests that are modified, oversized, re-sent, or older than 2 minutes are rejected automatically. The web editor also clears the session code from your browser address bar right after connecting.
+- **IP checks (`editor.verify-ip`, default `admin`)**: In `admin` mode, `/xmenu edit` saves write straight to disk only if your browser IP matches the session creator **or** an online `xalimenu.admin` player (and no online non-admin shares that IP). Unmatched saves, console links with no matching online admin, and all `/xmenu share` saves wait safely in `/xmenu edits`. Player-created edit sessions stop if the creator goes offline or loses `xalimenu.admin`.
+
+### Builder Sharing and Review
+
+Choose the right share command for your team:
+
+- **Let builders propose edits (waits for admin approval)**: `/xmenu share [menu]`
+- **Read-only preview link (cannot submit edits)**: `/xmenu share readonly [menu]`
+- **Close your active share links early**: `/xmenu share stop`
+
+Review pending edits from game or console:
+
+1. List waiting edits and inspect one:
+   ```text
+   /xmenu edits
+   /xmenu edits inspect <id>
+   ```
+   `/xmenu edits inspect <id>` shows the browser IP, why it was held, error checks, and every privileged action (`console`, `permission`, `group`, `meta`, `gamemode`, `player`, `chat` with commands or placeholders, `dialog-click: RUN_COMMAND`, `json` click events, and addon actions).
+2. Then **either** approve and apply the edit **or** discard it:
+   - Approve and reload: `/xmenu edits apply <id>`
+   - Discard without saving: `/xmenu edits drop <id>`
+
+- **Push menus between servers**: `/xmenu push <menu> <link-or-code>` sends a local menu directly to another XaliMenu server using its edit or share link or 12-character session code (direct HTTP targets require `https://` except on localhost).
 
 ## Resource Pack Delivery
 
@@ -107,14 +136,17 @@ Want to run your own relay instead of `https://menu.xali.to/relay`? The source l
 
 Deploy the serverless relay with zero idle cost using `worker.js` and `wrangler.toml`:
 
+1. Open `relay/wrangler.toml` and **remove or replace** Xalitoria's `menu.xali.to` and `crate.xali.to` routes with your own domain (or leave routes empty to use your `workers.dev` URL). Set `XM_RELAY_ORIGINS` (for example `https://menu.xali.to`) if you want to restrict which editor sites can connect.
+2. Log in, deploy, and test the health endpoint:
+
 ```bash
 cd relay
 npx wrangler login
 npx wrangler deploy
-curl -i https://<your-worker>.workers.dev/relay/health
+curl -i "https://my-relay.example.workers.dev/relay/health"
 ```
 
-To make your relay private, set a secret token and match it in `editor.relay.token` in `config.yml`:
+3. Set `editor.relay.url` in `plugins/XaliMenu/config.yml` to your deployed relay URL (such as `https://my-relay.example.workers.dev/relay`). To make your relay private, set a secret token and put the exact same token in `editor.relay.token`:
 
 ```bash
 npx wrangler secret put XM_RELAY_TOKEN
@@ -129,7 +161,7 @@ cd relay
 node relay.js
 ```
 
-Run `relay.js` behind an HTTPS reverse proxy such as Caddy or Nginx.
+Run `relay.js` behind an HTTPS reverse proxy such as Caddy or Nginx, then point `editor.relay.url` in `plugins/XaliMenu/config.yml` at your HTTPS URL.
 
 ### Relay Environment Variables and Checklists
 
@@ -138,8 +170,8 @@ Run `relay.js` behind an HTTPS reverse proxy such as Caddy or Nginx.
 | `PORT`, `HOST` | `8787`, `127.0.0.1` | Listen port and bind address (`relay.js`). |
 | `XM_RELAY_TOKEN` | unset | Optional secret token required to open sessions (match in `editor.relay.token`). |
 | `XM_RELAY_ORIGINS` | any | Comma-separated allowed browser origins (for example `https://menu.xali.to`). |
-| `XM_RELAY_TRUST_PROXY` | `false` | Set to `1` behind a local reverse proxy so browser IPs forward for `editor.verify-ip`. |
-| `XM_RELAY_TRUST_CF` | `false` | Set to `1` alongside `XM_RELAY_TRUST_PROXY=1` only when all traffic arrives through Cloudflare. |
+| `XM_RELAY_TRUST_PROXY` | `0` | Set to `1` behind a local reverse proxy so browser IPs forward for `editor.verify-ip`. |
+| `XM_RELAY_TRUST_CF` | `0` | Set to `1` alongside `XM_RELAY_TRUST_PROXY=1` only when all traffic arrives through Cloudflare. |
 | `XM_RELAY_RECONNECT_GRACE` | `10` | Seconds (`worker.js`) to wait after a brief plugin disconnect before returning `503`. |
 
 See [relay/README.md](https://github.com/Xalitoria/xali-menu/blob/main/relay/README.md) and [editor/README.md](https://github.com/Xalitoria/xali-menu/blob/main/editor/README.md) for full self-hosting checklists.

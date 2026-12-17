@@ -1,17 +1,18 @@
 # Menu Format
 
-XaliMenu menus are written in [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md) (`.conf`) files inside `plugins/XaliMenu/menus/` or plugin-registered menu folders. Keys use **kebab-case** (lowercase words joined by hyphens, like `max-stack-size`, `on-open`, `shift-left`) and fixed choices use **UPPER_CASE** (`PLAYER`, `SURVIVAL`, `CONFIRMATION`).
+XaliMenu menus are saved as `.conf` files using [HOCON](https://github.com/lightbend/config/blob/main/HOCON.md) — a friendly config format similar to JSON, with comments and less punctuation — inside `plugins/XaliMenu/menus/` or plugin menu folders. Keys use **kebab-case** (lowercase words joined by hyphens, like `max-stack-size`, `on-open`, `shift-left`). Fixed choices are shown in **UPPER_CASE** by convention (`PLAYER`, `SURVIVAL`, `CONFIRMATION`), though any letter case works.
 
-> [!NOTE]
-> XaliMenu uses its own menu format and is not compatible with AbstractMenus files. For an auto-generated list of every key, type, default, and allowed range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).
+> [!TIP]
+> Moving from DeluxeMenus? Run `/xmenu import deluxemenus` to convert your menus automatically. For an auto-generated list of every key, type, default, and allowed range, see [REFERENCE.md](https://github.com/Xalitoria/xali-menu/blob/main/REFERENCE.md).
 
 ## Validation and Shorthand
 
 XaliMenu checks every menu file on startup, `/xmenu reload`, and `/xmenu validate`:
 
 - **Unknown keys** (like `max_stack_size`) log a warning with a `"did you mean ...?"` hint and still load the menu.
-- **Invalid values** (missing required keys, wrong types, unknown action/condition/catalog/trigger names, or out-of-range numbers) refuse the file and print every error with its exact path and line number.
-- **Helpful shorthand**: You can write a single value where a list is expected (`slots = 5`, `lore = "One line"`, `actions = { type = close }`), use any letter case for choices (`rarity = epic`), and quote numbers or booleans (`slot = "3"`).
+- **Out-of-range numbers** (like `amount = 200` or `slot = 99`) log a warning, and only refuse the menu if a layout or action cannot be built from them.
+- **Invalid values** (missing required keys, wrong types, or unknown action, condition, catalog, or trigger names) refuse the file and print every error with its exact path and line number.
+- **Helpful shorthand**: You can write a single value where a list is expected (`slots = 5`, `lore = "One line"`, `actions = { type = close }`), use any letter case for fixed choices (`rarity = epic`), and quote numbers or booleans (`slot = "3"`).
 
 ## Namespaces
 
@@ -31,11 +32,11 @@ Top-level keys control the window, commands, open checks, and open/close actions
 ```hocon
 title = "&8Jobs"                        # Window title
 size = 27                               # Number of slots (multiple of 9, up to 54)
-type = "chest"                          # chest | dialog | hopper | dispenser | dropper | ...
-commands = ["jobs", "jobs browse"]      # Commands that open this menu
+type = "CHEST"                          # CHEST | DIALOG | HOPPER | DISPENSER | DROPPER | ...
+commands = ["jobmenu", "jobmenu browse"] # Commands that open this menu (won't hijack /jobs!)
 register = true                         # Set false to listen for commands without registering them
-args = ["category", "note..."]          # Trailing '...' captures all remaining words
-args-usage = "<category> [note...]"
+args = ["category", "note..."]          # Both args required; trailing '...' grabs all remaining words
+args-usage = "<category> <note...>"
 complete {
     category = ["mining", "farming"]    # Also accepts "@players", "@worlds", "@plugin:name"
 }
@@ -61,6 +62,9 @@ items {
 }
 ```
 
+> [!NOTE]
+> **Ticks vs. durations**: Minecraft runs at **20 ticks per second**. Some keys (like `join` `delay`, `delay` actions, and `title` timings) take a plain number of **ticks** (`40` = 2 seconds). Other keys (like `refresh`, `cooldown`, and animation `delay`) accept **duration text** like `"300ms"`, `"5s"`, `"2m"`, or `"24h"`.
+
 ### Dynamic Titles and Resource-Pack Fonts
 
 Titles support `&` codes, `&#RRGGBB`, CMI gradients, MiniMessage, PlaceholderAPI, `{arg}` values, and page placeholders. Titles update automatically on page turns and refreshes. Titles with custom resource-pack textures (like `<white><shift:-18><glyph:shop_bg></white>` in Nexo or ItemsAdder) display on Java, while Bedrock uses `bedrock.title` or strips custom glyphs automatically.
@@ -69,7 +73,7 @@ Titles support `&` codes, `&#RRGGBB`, CMI gradients, MiniMessage, PlaceholderAPI
 
 ### `slot`, `slots`, and `priority`
 
-Items can sit in one `slot` (0-based from top-left) or a list of `slots`. When two items share a slot, XaliMenu checks them in ascending `priority` order (default `0`, ties broken alphabetically) and shows the first item whose `view` check passes.
+Slots start at **0** in the top-left corner (so a 27-slot chest uses `0` through `26`). Place an item in one `slot` or a list of `slots`. When two items share a slot, XaliMenu checks them from lowest `priority` upward (default `0`, ties broken alphabetically) and shows the first item whose `view` check passes.
 
 ### Global `matrix`
 
@@ -89,7 +93,14 @@ matrix {
 }
 items {
     border { material = "gray_stained_glass_pane", name = " " }
-    ok { material = "lime_wool", name = "&aConfirm" }
+    ok {
+        material = "lime_wool"
+        name = "&aConfirm"
+        click.any.actions = [
+            { type = "message", text = "&aConfirmed!" }
+            { type = "close" }
+        ]
+    }
     extra { material = "stone", name = "&7Extra" }
     close { material = "barrier", name = "&cClose", click.any.actions = [{ type = "close" }] }
 }
@@ -149,7 +160,7 @@ items {
 }
 ```
 
-XaliMenu verifies the item and **takes it before running `then`**. If an action in `then` aborts or fails **before** any committing action runs (for example, an early `take-item` fails), the deposited item goes back to the player. Once a committing action runs (such as a `money` deposit, `give-item`, `console`, `variable`, or addon action), the item stays taken. That prevents item duplication if a later action fails. `{item}` and `{amount}` are available inside `then`.
+XaliMenu verifies the item and **takes it before running `then`**. If an early check or action aborts **before** anything changes the player's account or world (for example, an early `take-item` fails), the deposited item goes back to the player. Once a real reward or state change runs — called a **committing action** (such as paying `money`, `give-item`, `console`, `variable`, or an addon action) — the item stays taken so a later failure cannot duplicate items. `{item}` and `{amount}` are available inside `then`.
 
 ## Item Sources and Properties
 
@@ -170,14 +181,15 @@ Missing custom IDs display as a barrier and log one warning. Custom items keep t
 
 **File:** `plugins/XaliMenu/menus/profile.conf`
 ```hocon
-title = "&8Player Profile"
+title = "&8Profile: {target}"
 size = 27
+args = ["target"]                       # Passed from players.conf or /xmenu open profile Steve Alex
 items {
     avatar {
-        material = "head:{player_name}"
+        material = "head:{target}"      # Shows the target player's head
         slot = 11
-        name = "&d{player_name}"
-        lore = ["&7Level: &f%player_level%"]
+        name = "&d{target}"
+        lore = ["&7Your level: &f%player_level%"]
         glow = "%player_is_op%"
     }
     badge {
@@ -188,6 +200,9 @@ items {
     }
 }
 ```
+
+> [!NOTE]
+> `{target}` holds the player name passed into `args`, while PlaceholderAPI placeholders like `%player_level%` and `%player_is_op%` always belong to the **viewer** (the player looking at the menu).
 
 ### Dynamic Numbers and Toggles
 
@@ -380,7 +395,8 @@ Store saved or temporary values with the `variable` action or `/xvar` / `/xvarp`
 
 - `%xmenu_var_<name>%` / `%xmenu_var_<name>:<default>%` — global variable
 - `%xmenu_varp_<name>%` / `%xmenu_varp_<name>:<default>%` — viewer's personal variable
-- `%xmenu_vart_<name>%` / `%xmenu_varpt_<name>%` — remaining expiration time (for example `1h 2m 3s`, or `0s`)
+- `%xmenu_vart_<name>%` / `%xmenu_vart_<name>:<default>%` — remaining global timer (for example `1h 2m 3s`, or `0s` / `<default>` when expired)
+- `%xmenu_varpt_<name>%` / `%xmenu_varpt_<name>:<default>%` — remaining personal timer for the viewer
 
 Open menus displaying a variable placeholder redraw automatically when that variable changes.
 
@@ -401,12 +417,21 @@ open-with = [
     { type = "npc", npcs = ["banker"], click = "RIGHT", args = ["{npc}"] }
     { type = "swap-hands", sneaking = true }
 ]
+items {
+    sample {
+        material = "emerald"
+        slot = 13
+        name = "&aShop Item"
+        lore = ["&7Replace this with your shop buttons!"]
+        click.any.actions = [{ type = "message", text = "&aYou opened the shop!" }]
+    }
+}
 ```
 
 | Type | Trigger | Placeholders |
 |---|---|---|
 | `item` | Left or right click with an item (`material`, `name`, `model`, `click`, `sneaking`) | `{item}` |
-| `join` | Player joins the server (`delay` in ticks, default `20`) | — |
+| `join` | Player joins the server (`delay` in ticks, default `20` = 1 second) | — |
 | `chat` | Chat message matching `text` (`EQUALS`, `EQUALS_IGNORE_CASE`, `CONTAINS`, `STARTS_WITH`, `REGEX`) | `{message}` |
 | `swap-hands` | Hand-swap key (`sneaking`) | — |
 | `block` | Click or step (`click = "PHYSICAL"`) on `types`/`#tags` or `at` coordinates | `{block}`, `{world}`, `{x}`, `{y}`, `{z}` |
@@ -433,11 +458,20 @@ bedrock {
     include-lore = true
     action-picker = true
 }
+items {
+    apple {
+        material = "apple"
+        slot = 13
+        name = "&aFresh Apple"
+        lore = ["&7Click to grab a snack."]
+        click.any.actions = [{ type = "message", text = "&aYou picked Fresh Apple!" }]
+    }
+}
 ```
 
 - `SIMPLE` uses your `buttons` list if set, or converts visible items and paged catalog entries automatically (skipping fillers and `bedrock.hidden = true` items).
 - `MODAL` shows `confirm` and `cancel` buttons.
-- `CUSTOM` shows interactive form `fields` (`label`, `input`, `toggle`, `dropdown`, `slider`, `step-slider`) and passes answers to `on-submit` as `{id}` (plus `{id}_index` for dropdowns and step sliders).
+- `CUSTOM` shows interactive form `fields` (`label`, `input`, `toggle`, `dropdown`, `slider`, `step-slider`). Answers go into `on-submit` using each field's `id` (for example `{rating}`, `{topic}`, and `{topic_index}` for the 0-based position chosen in the `topic` dropdown).
 
 ### Bedrock `CUSTOM` Form Recipe
 
@@ -462,14 +496,17 @@ bedrock {
 }
 ```
 
-## Java 1.21.6+ Dialog Menus
+> [!NOTE]
+> The `bedrock { ... }` block above only applies to **Bedrock** players. Java Edition players who run `/feedback` see an empty chest unless you also add `items { ... }` — or build the form with `type = "DIALOG"` below so Java and Bedrock players both get a native form from one file.
 
-Setting `type = "dialog"` opens a native Java 1.21.6+ dialog screen. One file works natively on Java 1.21.6+, maps automatically to Bedrock forms, and falls back smoothly on older Java clients (< 1.21.6 via ViaVersion).
+## Minecraft Java Edition 1.21.6+ Dialog Menus
+
+Setting `type = "DIALOG"` opens a native Minecraft Java Edition `1.21.6+` pop-up screen. One file works natively on Java `1.21.6+`, maps automatically to Bedrock forms, and falls back smoothly on older Java clients (`< 1.21.6` via ViaVersion).
 
 **File:** `plugins/XaliMenu/menus/status.conf`
 ```hocon
 title = "&dChange Status"
-type = "dialog"
+type = "DIALOG"
 commands = ["status"]
 
 dialog {
@@ -483,7 +520,7 @@ dialog {
         { type = "item", item { material = "name_tag", name = "&eCurrent Status" }, description = "&7%xmenu_varp_status:None%" }
     ]
     inputs = [
-        { type = "text", id = "status", label = "&fStatus", initial = "%xmenu_varp_status:%", placeholder = "Type a status...", max-length = 120, match = "^[A-Za-z0-9 _-]+$", invalid = "&cLetters, numbers, and spaces only." }
+        { type = "text", id = "status", label = "&fStatus", initial = "%xmenu_varp_status:%", placeholder = "Type a status...", max-length = 120, match = "^[A-Za-z0-9 _-]+$", invalid = "&cLetters, numbers, spaces, underscores, and hyphens only." }
         { type = "boolean", id = "visible", label = "&fShow publicly", initial = true, on-true = "yes", on-false = "no" }
         { type = "number-range", id = "priority", label = "&fPriority", start = 1, end = 10, step = 1, initial = 5 }
         { type = "single-option", id = "badge", label = "&fBadge", options = [{ id = "none", display = "&7None", initial = true }, { id = "star", display = "&e★ Star" }] }
@@ -492,8 +529,9 @@ dialog {
         label = "&aSave"
         tooltip = "&7Apply changes"
         actions = [
+            # Saves `status`; add more `variable` actions if you also want to save visible, priority, or badge
             { type = "variable", name = "status", scope = "PLAYER", value = "{status}" }
-            { type = "message", text = "&aSaved: {status} ({visible}, {priority}, {badge})" }
+            { type = "message", text = "&aSaved status: {status} &7(selected: visible={visible}, priority={priority}, badge={badge_display})" }
         ]
     }
     cancel { label = "&cCancel" }
@@ -502,10 +540,12 @@ dialog {
 
 ### Dialog Kinds, Body, Inputs, and Buttons
 
-- **Kinds**: `NOTICE` shows one `action` button, and `CONFIRMATION` shows `confirm` and `cancel`. `MULTI_ACTION` builds a multi-column `buttons` grid (or pulls from `items`/`pages`, plus an optional `exit` button). `DIALOG_LIST` shows child `dialogs` menu IDs, `SERVER_LINKS` opens a server links screen, and `AUTO` picks the kind from the keys you wrote.
-- **Body items**: `text` (formatted paragraphs with optional pixel `width`) and `item` (item preview with optional `description`, tooltip, and decorations).
-- **Inputs**: `text` (single-line or `multiline`; regex `match` + `invalid` retries without losing typed answers), `boolean` (checkbox with custom `on-true`/`on-false`), `number-range` (slider), and `single-option` (selector setting `{id}`, `{id}_display`, and `{id}_index`).
-- **Buttons**: Run server-side `actions` (with `{id}` values filled in), support `view`/`require` checks and `validate`, and support client-side static `click` actions (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`).
+| Part | Options | What It Does |
+|---|---|---|
+| **Kinds (`dialog.kind`)** | `NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, `SERVER_LINKS`, `AUTO` | `NOTICE` shows one `action` button; `CONFIRMATION` shows `confirm` and `cancel`; `MULTI_ACTION` builds a button grid (from `buttons`, `items`, or `pages`, plus optional `exit`); `DIALOG_LIST` links to child `dialogs`; `SERVER_LINKS` shows server links; `AUTO` picks based on the keys you wrote. |
+| **Body (`dialog.body`)** | `text`, `item` | `text` displays formatted paragraphs (optional pixel `width`); `item` shows an item icon with optional `description`, tooltip, and decorations. |
+| **Inputs (`dialog.inputs`)** | `text`, `boolean`, `number-range`, `single-option` | `text` asks for one line or `multiline` (regex `match` + `invalid` retries without erasing typed text); `boolean` is a checkbox (`on-true`/`on-false`); `number-range` is a slider; `single-option` is a selector that fills placeholders like `{badge}`, `{badge_display}`, and `{badge_index}`. |
+| **Buttons** | `actions`, `click`, `view`, `require`, `validate` | `actions` run server-side with input answers filled in; `click` runs client-side actions (`OPEN_URL`, `COPY_TO_CLIPBOARD`, `SUGGEST_COMMAND`, `RUN_COMMAND`, `SHOW_DIALOG`). |
 
 ### Automatic Bedrock Mapping and Legacy Java Fallbacks
 

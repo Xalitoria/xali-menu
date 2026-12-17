@@ -78,7 +78,7 @@ database:
     port: 3306
     database: xalimenu
     username: xalimenu
-    password: "password"
+    password: "replace-with-strong-pass"  # Replace this placeholder password!
     use-ssl: false
     pool-size: 10
 
@@ -188,31 +188,33 @@ bedrock:
 | `database.mysql.database` | `"xalimenu"` | Database name. |
 | `database.mysql.username` | `"root"` | Database username. |
 | `database.mysql.password` | `""` | Database password. |
-| `database.mysql.use-ssl` | `false` | Turns on TLS encryption and checks the server's certificate and hostname (`sslMode=verify-full` for MariaDB, `sslMode=VERIFY_IDENTITY` for MySQL). |
-| `database.mysql.pool-size` | `10` | Maximum number of pooled database connections. |
+| `database.mysql.use-ssl` | `false` | Turns on TLS (encrypted traffic) and checks the database server's certificate and address (`sslMode=verify-full` for MariaDB, `sslMode=VERIFY_IDENTITY` for MySQL). |
+| `database.mysql.pool-size` | `10` | Maximum number of open database connections kept ready. |
 | `variables.default` | `local` | Default store when no rule matches: `memory` (clears on restart), `local` (SQLite), or `network` (MariaDB/MySQL). |
-| `variables.rules` | `[]` | Ordered `{ match: '<glob>', store: memory\|local\|network }` rules (`*` matches any text, `?` matches one character; first match wins). Requires a restart; does not move old values. |
-| `variables.poll-interval` | `1000` | How often (in milliseconds) to check the shared database for changes from other servers. Values `>= 50` pass validation, but `50`–`99` are clamped up to `100` ms at runtime. |
+| `variables.rules` | `[]` | Ordered `{ match: '<pattern>', store: memory\|local\|network }` rules using name patterns (`*` matches any text, `?` matches one character; first match wins). Requires a restart; does not move old values. |
+| `variables.poll-interval` | `1000` | How often (in milliseconds) to check the shared database for changes from other servers. Values `50`–`99` pass validation, but XaliMenu raises them to `100` ms while running so it does not overload the database. |
 
 #### How Shared (`network`) Variables Behave
 
 - If `database.type` is `sqlite`, any `network` rule falls back to `local` with a startup warning.
-- SQLite loads right away on startup. MariaDB/MySQL connects in the background (5-second timeout, retrying up to every 30 seconds) so server boot is never held up.
-- While the shared database is offline, `network` variables are unavailable: `/xvar` and `variable` actions refuse changes, and `%xmenu_var_<name>%` stays unexpanded (ignoring `:<default>`). That way checks like `claimed == 0` fail safely instead of giving duplicate rewards.
-- Changes across two servers at the same time apply in order, so numbers add up safely without overwriting each other. Deletions stay tracked for 10 minutes so other servers see them. Keep server clocks synced for variable expirations.
-- Temporary write errors retry automatically, and server shutdown waits up to 5 seconds per store to save pending changes.
+- SQLite loads right away on startup. MariaDB/MySQL connects in the background (5-second timeout, retrying up to every 30 seconds) so server startup is never stuck waiting.
+- **Startup connection failure vs. mid-run disconnect**:
+  - **Before the first connection succeeds (startup)**: `network` variables are marked unavailable. `/xvar` and `variable` actions refuse changes, and `%xmenu_var_<name>%` stays unexpanded (ignoring `:<default>`) so checks fail safely.
+  - **Temporary mid-run disconnect**: Once the database has loaded, cached values stay readable in memory while new writes queue up and retry automatically when the database comes back.
+- **Single server vs. multi-server**: On a single server, `replace = false` and cooldowns stop duplicate claims right away. Across multiple servers, `network` variables update each server's local cache first and sync to the database in the background (polling every `poll-interval`, default `1000` ms). Simultaneous claims on two servers can both pass before sync finishes, so use a dedicated database-backed plugin (like [XaliRedeem](https://wiki.xalitoria.com/xali-redeem/)) for strict cross-server once-only rewards.
+- Number updates from two servers at the same time apply in order in the database so counters add up without overwriting each other. Deletions stay tracked for 10 minutes so other servers see them. Keep server clocks synced for variable expirations, and note shutdown waits up to 5 seconds per store to flush pending saves.
 
 ### Editor and Relay Settings
 
 | Key | Default | Description |
 |---|---|---|
 | `editor.enabled` | `false` | Starts the direct HTTP server on `host:port`. Keep `false` to use the outbound encrypted relay. |
-| `editor.host` | `"127.0.0.1"` | Bind address when `editor.enabled` is `true`. Keep on `127.0.0.1` behind an HTTPS reverse proxy. |
+| `editor.host` | `"127.0.0.1"` | Network address (bind address) the HTTP server listens on when `editor.enabled` is `true`. Keep `127.0.0.1` behind an HTTPS reverse proxy. |
 | `editor.port` | `8123` | Direct HTTP port (`1..65535`). |
 | `editor.public-url` | `""` | Public HTTPS URL of your reverse proxy (e.g. `https://menu-api.example.com`). Blank uses `http://<host>:<port>`. |
 | `editor.site` | `"https://menu.xali.to"` | Allowed editor website (`localhost` and `127.0.0.1` are always allowed for local tests). |
-| `editor.session-minutes` | `60` | How many minutes `/xmenu edit` and `/xmenu share` links stay valid (`>= 1`). |
-| `editor.verify-ip` | `admin` | IP check when saving from `/xmenu edit`: `admin` (browser IP matches the session owner's IP **or** any online `xalimenu.admin` player's IP, and no online non-admin shares it), `owner` (matches the creator's IP, unshared with other online players), or `off`. Unmatched saves wait in `/xmenu edits`. Player-created sessions are revoked if the owner goes offline or loses `xalimenu.admin`. |
+| `editor.session-minutes` | `60` | How many minutes `/xmenu edit` and `/xmenu share` session codes stay valid (`>= 1`). Relay servers enforce their own maximums (2 hours on the hosted relay, 4 hours default on self-hosted Node.js). |
+| `editor.verify-ip` | `admin` | Controls when `/xmenu edit` saves write straight to disk instead of waiting in `/xmenu edits` (see the table below). |
 | `editor.trust-proxy` | `false` | Reads browser IP from proxy headers (`X-Forwarded-For`) when direct HTTP runs behind a local reverse proxy (`127.0.0.1`/`::1`). |
 | `editor.trust-cloudflare` | `false` | Also reads `CF-Connecting-IP` when `trust-proxy` is `true` (only enable if all traffic comes through Cloudflare). |
 | `editor.pack` | `""` | Path to a resource pack `.zip`. Blank auto-detects Nexo, Oraxen, or ItemsAdder in that order. |
@@ -221,7 +223,15 @@ bedrock:
 | `editor.relay.token` | `""` | Optional secret token for a private self-hosted relay (`XM_RELAY_TOKEN`). |
 | `editor.relay.trust-ip` | `true` | Trusts browser IP info sent by an `https://` or local relay for `verify-ip`. Set `false` for untrusted third-party relays. |
 
-See [Web Editor and Relay](Web-Editor-and-Relay) for reverse proxy examples and security details.
+#### `editor.verify-ip` Modes
+
+| Mode | Saves Write Straight to Disk When... | Otherwise |
+|---|---|---|
+| `admin` *(default)* | Browser IP matches the session creator **or** any online `xalimenu.admin` player, and no online non-admin shares that IP. | Save waits in `/xmenu edits` for manual review. |
+| `owner` | Browser IP matches the session creator's IP, and no other online player shares that IP. | Save waits in `/xmenu edits` for manual review. |
+| `off` | Always (no IP check for `/xmenu edit`; `/xmenu share` still waits in `/xmenu edits`). | — |
+
+Player-created `/xmenu edit` sessions stop automatically if the creator goes offline or loses `xalimenu.admin`. See [Web Editor and Relay](Web-Editor-and-Relay) for reverse proxy examples and security details.
 
 ### Bedrock Settings
 
@@ -241,7 +251,7 @@ All plugin messages live in `plugins/XaliMenu/language/<language>.yml` (default 
 **File:** `plugins/XaliMenu/language/en-us.yml`
 ```yaml
 commands:
-  no-permission: "You do not have permission to do that."
+  no-permission: "You don't have permission to use this command."
   reload:
     pass: "Configuration reloaded."
     # Placeholders: {reason}

@@ -4,8 +4,14 @@ This page covers how actions run safely, click handlers, checks (`require`), bui
 
 ## How Actions Run Safely
 
+Two quick terms used on this page:
+- A **gate** is a check block (like `open`, `view`, or `require`) that decides whether a menu can open, an item can appear, or a button can run.
+- **Abort** means stopping the rest of the action list immediately so later rewards do not run.
+
+How XaliMenu keeps clicks safe:
+
 - **Folia-safe**: Actions and checks run on the player's own region thread. `console` actions run on the global thread.
-- **Stop on failure**: Actions run in order from top to bottom. If an action **aborts**, the rest of the list does not run. Common aborts include `take-item`, `money`, `experience`, or `level` without enough balance; `give-item` with `overflow = "ABORT"` and a full inventory; `variable` failing `replace = false` or `min`/`max`; an active `cooldown` with `replace = false`; or `stop`.
+- **Stop on failure**: Actions run in order from top to bottom. If an action **aborts**, the rest of the list stops. Common aborts include `take-item`, `money`, `experience`, or `level` without enough balance; `give-item` with `overflow = "ABORT"` and a full inventory; `variable` failing `replace = false` or `min`/`max`; an active `cooldown` with `replace = false`; or `stop`.
 - **No free rewards**: If a charging action (`money`, `experience`, `level`, `permission`, `group`, `variable`, `cooldown`, `take-item`, or `clear-items`) hits an error, XaliMenu stops the list. Later rewards are never given for free.
 - **Click re-check**: When a player clicks a slot, XaliMenu checks that item's `view` gate again (skipping `chance`). If the item should no longer be visible, the menu redraws and nothing runs. If the menu changed or disappeared during a reload, the menu closes safely.
 
@@ -16,7 +22,7 @@ This page covers how actions run safely, click handlers, checks (`require`), bui
 
 Each item's `click` block maps click types (`left`, `right`, `shift-left`, `shift-right`, `middle`, `any`) to an optional `require` gate and an `actions` list.
 
-In this shop button, left-click checks for `$100` and `1` free slot, takes `$100` first, and then gives `1` diamond. Right-click shows the price, and `any` plays a click sound for other clicks:
+In this shop button, left-click checks for `$100` and `1` free slot, takes `$100` first, and then gives `1` diamond. Right-click shows the price, and `any` plays a click sound for other clicks. Notice `require { require = [...] }`: the outer `require` is the check block (gate), and the inner `require` list holds the individual rules.
 
 **File:** `plugins/XaliMenu/menus/shop.conf`
 ```hocon
@@ -61,20 +67,32 @@ items {
 
 Gates work on menus (`open`), items (`view`), clicks (`require`), triggers (`require`), animation frames (`require`), and dialog or Bedrock buttons (`view`, `require`).
 
-In this example, `shop.access` is required, and the player must also pass at least one of the two `optional = true` checks (level 10 or `$500`) to meet `minimum = 2`:
+In this menu, `shop.access` is required, and the player must also pass at least one of the two `optional = true` checks (level 10 or `$500`) to meet `minimum = 2`:
 
-**File:** `plugins/XaliMenu/menus/shop.conf`
+**File:** `plugins/XaliMenu/menus/vip-shop.conf`
 ```hocon
-require {
-    minimum = 2
-    stop-at-success = true
-    require = [
-        { condition = { type = "permission", node = "shop.access" } }                          # Required
-        { condition = { type = "level", min = "10" }, optional = true }                        # Optional
-        { condition = { type = "money", amount = "500" }, optional = true, deny = [{ type = "message", text = "&cNeed $500 or level 10." }] }
-    ]
-    pass = [{ type = "sound", sound = "entity.experience_orb.pickup" }]
-    deny = [{ type = "sound", sound = "entity.villager.no" }]
+title = "&8VIP Shop"
+size = 27
+items {
+    vip-crate {
+        material = "ender_chest"
+        slot = 13
+        name = "&dClaim VIP Crate"
+        click.any {
+            require {
+                minimum = 2
+                stop-at-success = true
+                require = [
+                    { condition = { type = "permission", node = "shop.access" } }                          # Required
+                    { condition = { type = "level", min = "10" }, optional = true }                        # Optional
+                    { condition = { type = "money", amount = "500" }, optional = true, deny = [{ type = "message", text = "&cNeed $500 or level 10." }] }
+                ]
+                pass = [{ type = "sound", sound = "entity.experience_orb.pickup" }]
+                deny = [{ type = "sound", sound = "entity.villager.no" }]
+            }
+            actions = [{ type = "message", text = "&aAccess granted!" }]
+        }
+    }
 }
 ```
 
@@ -140,7 +158,7 @@ require {
 | Type | What It Does | Keys |
 |---|---|---|
 | `teleport` | Teleports the viewer (supports relative `~` and `~5`) | `x`, `y`, `z`, `yaw`, `pitch`, `world` |
-| `gamemode` | Changes game mode | `mode` (`survival`, `creative`, `adventure`, `spectator`) |
+| `gamemode` | Changes game mode | `mode` (`SURVIVAL`, `CREATIVE`, `ADVENTURE`, `SPECTATOR`) |
 | `health` | Changes health (clamped between `0` and max health) | `amount`, `change` (`SET`, `ADD`, `TAKE`) |
 | `food` | Changes hunger (`0..20`) and optional saturation | `amount`, `change`, `saturation` |
 | `experience` | Gives or takes XP points; aborts if the player has too few | `amount`, `take` |
@@ -153,26 +171,36 @@ require {
 
 Closes the menu, asks the player for text, and passes their answer as `{input}` into `then`:
 
-**File:** `plugins/XaliMenu/menus/profile.conf`
+**File:** `plugins/XaliMenu/menus/profile-nick.conf`
 ```hocon
-click.any.actions = [{
-    type = "input"
-    mode = "AUTO"                       # AUTO | DIALOG | ANVIL | CHAT | FORM
-    title = "&dSet Nickname"
-    prompt = "&eEnter your new nickname (or type Cancel):"
-    initial = "%xmenu_varp_nick:%"
-    submit = "&aSave"
-    cancel = "Cancel"
-    max-length = 16
-    timeout = "30s"
-    match = "^[A-Za-z0-9_]{3,16}$"
-    invalid = "&cUse 3–16 letters, numbers, or underscores."
-    then = [
-        { type = "variable", name = "nick", scope = "PLAYER", value = "{input}" }
-        { type = "open", menu = "profile" }
-    ]
-    on-cancel = [{ type = "message", text = "&7Canceled." }]
-}]
+title = "&8Profile"
+size = 27
+items {
+    change-nick {
+        material = "name_tag"
+        slot = 13
+        name = "&dSet Nickname"
+        lore = ["&7Current: &f%xmenu_varp_nick:None%"]
+        click.any.actions = [{
+            type = "input"
+            mode = "AUTO"                       # AUTO | DIALOG | ANVIL | CHAT | FORM
+            title = "&dSet Nickname"
+            prompt = "&eEnter your new nickname (or type Cancel):"
+            initial = "%xmenu_varp_nick:%"
+            submit = "&aSave"
+            cancel = "Cancel"
+            max-length = 16
+            timeout = "30s"
+            match = "^[A-Za-z0-9_]{3,16}$"
+            invalid = "&cUse 3–16 letters, numbers, or underscores."
+            then = [
+                { type = "variable", name = "nick", scope = "PLAYER", value = "{input}" }
+                { type = "open", menu = "profile-nick" }
+            ]
+            on-cancel = [{ type = "message", text = "&7Canceled." }]
+        }]
+    }
+}
 ```
 
 **What players see:**
@@ -180,11 +208,11 @@ click.any.actions = [{
 ```text
 [Prompt: Set Nickname]
 Enter your new nickname (or type Cancel): [ Starlight ]   [Save] [Cancel]
-# Saving stores "Starlight" and reopens the profile menu.
-# Canceling prints: Canceled.
 ```
 
-With `mode = "AUTO"`, Bedrock players get a native input form (when `bedrock.input-forms: true`), Java 1.21.6+ players get a Dialog, and older Java players (via ViaVersion) get a virtual anvil prompt.
+Clicking **Save** stores `"Starlight"` and reopens the profile menu. Clicking **Cancel** prints `Canceled.` in chat.
+
+With `mode = "AUTO"`, Bedrock players get a native input form (when `bedrock.input-forms: true`), Minecraft Java Edition `1.21.6+` players get a Dialog, and older Java players (via ViaVersion) get a virtual anvil prompt.
 
 ### Flow Control, Variables, and Cooldowns
 
@@ -193,15 +221,32 @@ With `mode = "AUTO"`, Bedrock players get a native input form (when `bedrock.inp
 | `all` | Runs a nested action list as one group (an abort stops only `all`) | `actions` |
 | `random` | Picks `count` different actions at random | `actions`, `count` |
 | `run-for` | Runs `actions` for each entry in a `catalog` (up to `limit`, default `100`) | `catalog`, `actions`, `limit` |
-| `delay` | Runs `action` later on the player's region thread after `ticks` | `ticks`, `action` |
-| `chance` | Runs `action` with a `percent` (`0..100`) chance (if `action` aborts directly, the outer list stops too; `all` catches inner aborts) | `percent`, `action` |
+| `delay` | Runs `action` later on the player's region thread after `ticks` (`20` ticks = 1 second) | `ticks`, `action` |
+| `chance` | Runs `action` with a `percent` (`0..100`) chance | `percent`, `action` |
 | `stop` | Stops the current action list immediately | — |
 | `variable` | Updates a variable; `replace = false` and `min`/`max` abort safely | `name`, `op` (`SET`, `REMOVE`, `INC`, `DEC`, `MUL`, `DIV`), `value`, `scope` (`GLOBAL`, `PLAYER`), `player`, `expiry`, `replace`, `min`, `max` |
 | `cooldown` | Starts cooldown `cooldown_<key>`; aborts if already active unless `replace = true` | `key`, `duration` (omit for permanent), `scope` (`PLAYER`, `GLOBAL`), `replace` |
 
+How aborts behave in normal lists vs. `all` vs. `chance`:
+
+| Wrapper | If an Action Inside It Aborts (`stop`, low money, etc.) |
+|---|---|
+| Normal `actions = [...]` list | Stops the rest of that list immediately. |
+| `{ type = "all", actions = [...] }` | Stops only the actions inside `all` — the outer list **keeps running**. |
+| `{ type = "chance", percent = ..., action = ... }` | If `action` aborts directly, the **outer list stops too** (wrap it in `all` if you want to catch the abort). |
+
+> [!IMPORTANT]
+> Do not put `{ type = "stop" }` inside `{ type = "all", ... }` to skip later prizes — `stop` inside `all` only ends that inner group, so the outer list keeps running and could give **both** prizes. Use `random` with `count = 1` for either-or multi-step prizes, or put `stop` directly inside `chance` (for example `{ type = "chance", percent = 75, action = { type = "stop" } }`) to end the outer list before a bonus reward.
+
 ## Built-In Conditions
 
-Conditions are read-only checks evaluated on every refresh and click. Number ranges accept placeholders, and leaving out `min` or `max` leaves that end unlimited.
+Conditions are read-only checks. When they run depends on which gate you put them in:
+
+- **`open` gate**: Runs once when a player tries to open the menu.
+- **`view` gate**: Runs on open, on menu refresh, and again when clicking that slot (skipping `chance`).
+- **`click` `require` gate**: Runs when the player clicks the button (use `chance` here, not in `view`).
+
+Number ranges accept placeholders, and leaving out `min` or `max` leaves that end unlimited.
 
 ### Permissions, Economy, and Inventory
 
@@ -262,11 +307,16 @@ Text in items, actions, and conditions fills in this order:
 
 ## Safe Reward, Toggle, and Bonus Recipes
 
-Always record the claim or deduct the cost **before** giving a reward so rapid clicks or multi-server logins can never duplicate items.
+Always record the claim or deduct the cost **before** giving a reward.
+
+> [!IMPORTANT]
+> **Single server vs. multi-server safety**:
+> - **On one server**: Atomic cooldowns and `variable` checks (`replace = false`, `min`/`max`) happen in one step, so rapid clicks cannot double-claim a reward.
+> - **Across multiple servers**: `network` variables update each server's local cache first and sync to the database in the background (polling every second by default). If a player triggers a claim on two servers at the exact same moment, both can pass before sync finishes. For strict once-only rewards across a network, use a dedicated database-backed reward plugin such as [XaliRedeem](https://wiki.xalitoria.com/xali-redeem/).
 
 ### Daily Cooldown Button (Ready vs. Waiting)
 
-Put two items on the same slot with different `priority`. The first shows when the cooldown is ready; the second shows while waiting:
+Requires **Vault** (or VaultUnlocked) plus an economy plugin for `{ type = "money" }`. Put two items on the same slot with different `priority`: the first shows when ready, and the second shows while waiting.
 
 **File:** `plugins/XaliMenu/menus/daily.conf`
 ```hocon
@@ -300,16 +350,16 @@ items {
 ```
 
 **What players see:**
+- **Before claiming**: Slot 13 shows a glowing chest (`Claim Daily Reward — Click to claim $250!`).
+- **On click**: Chat prints `Claimed your daily $250!`.
+- **After claiming**: Slot 13 turns into a minecart (`Already Claimed — Next claim in: 23h 59m 59s`).
 
-```text
-# Before claiming (slot 13, glowing chest): Claim Daily Reward — Click to claim $250!
-# On click (chat):                          Claimed your daily $250!
-# After claiming (slot 13, minecart):       Already Claimed — Next claim in: 23h 59m 59s
-```
+> [!NOTE]
+> The cooldown saves **before** paying money so rapid clicks cannot claim twice — there is no automatic rollback if your economy plugin rejects the deposit. If an admin ever needs to clear a player's cooldown manually, run `/xvarp <player> rem cooldown_daily`.
 
 ### One-Time Starter Reward (Safe With Full Inventories)
 
-Check `free-slots` **before** claiming `starter_claimed`, and use `overflow = "DROP"` as a backup so a full inventory never burns the player's one-time claim without giving the sword:
+Check `free-slots` **before** claiming `starter_claimed` (`require.require` sets the rule list inside the click's `require` gate), and use `overflow = "DROP"` as a backup so a full inventory never burns the player's one-time claim without giving the sword:
 
 **File:** `plugins/XaliMenu/menus/starter.conf`
 ```hocon
@@ -343,11 +393,8 @@ items {
 ```
 
 **What players see:**
-
-```text
-# With a free slot (chat): You claimed your Starter Sword!   (slot 13 becomes gray dye: Already Claimed)
-# With a full inventory:   Make room in your inventory first.
-```
+- **With a free slot**: Chat prints `You claimed your Starter Sword!`, and slot 13 turns into gray dye (`Already Claimed`).
+- **With a full inventory**: Chat prints `Make room in your inventory first.` and the claim stays available.
 
 ### Complete ON / OFF Setting Toggle
 
@@ -385,15 +432,18 @@ items {
 ```
 
 **What players see:**
-
-```text
-# Default (slot 11, lime dye):    Chat Tips: ON   -> click prints: Chat tips turned OFF.
-# After click (slot 11, red dye): Chat Tips: OFF  -> click prints: Chat tips turned ON.
-```
+- **Default**: Slot 11 shows lime dye (`Chat Tips: ON`). Clicking prints `Chat tips turned OFF.`.
+- **After clicking**: Slot 11 turns into red dye (`Chat Tips: OFF`). Clicking prints `Chat tips turned ON.`.
 
 ### Limited Global Stock and Mystery Roll (`random` + `all`)
 
-Deduct limited global stock safely with `min = "0"`, or roll an either-or 25% jackpot using `random` (`count = 1`) so a player never wins both prizes:
+First, set the starting stock in game or console before players open the shop:
+
+```text
+/xvar set event_stock 50
+```
+
+When a player buys a Limited Nether Star, `min = "0"` stops the stock from going negative — once `event_stock` hits `0`, the `variable` action aborts so no item is given. On the right, `random` (`count = 1`) rolls a clean either-or 25% jackpot so a player never wins both prizes:
 
 **File:** `plugins/XaliMenu/menus/event-shop.conf`
 ```hocon
@@ -459,12 +509,6 @@ items {
 }
 ```
 
-**What players see:**
-
-```text
-# 1 in 4 rolls (25%):  Jackpot! You won a Diamond!
-# 3 in 4 rolls (75%):  You won 16 Gold Ingots!
-```
-
-> [!NOTE]
-> Do not put `{ type = "stop" }` inside `{ type = "all", ... }` to skip later actions — `stop` inside `all` ends only that inner group, so the outer list keeps running (which would give both prizes). Use `random` with `count = 1` for either-or multi-step prizes, or put `stop` directly inside `chance` (for example `{ type = "chance", percent = 75, action = { type = "stop" } }`) to stop the outer list before an extra bonus.
+**What players see when clicking Mystery Box:**
+- **25% of rolls (1 in 4)**: `Jackpot! You won a Diamond!`
+- **75% of rolls (3 in 4)**: `You won 16 Gold Ingots!`
