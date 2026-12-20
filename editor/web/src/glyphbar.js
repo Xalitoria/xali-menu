@@ -2,9 +2,10 @@
 // glyphs, or a pack is loaded. A glyph is picked from the strip, shown larger in the card, and put in the title at an offset that the buttons
 // move; the window above shows it at once, so a glyph is lined up with the slots by looking at the window.
 
-import { h, fill } from './dom.js'
-import { DEFAULT_FONT } from './fonts.js'
-import { parseHead, realign, insert } from './glyphs.js'
+import { h, fill } from './shared/dom.js'
+import { DEFAULT_FONT } from './shared/fonts.js'
+import { parseHead, realign, insert } from './shared/glyphs.js'
+import { parseSafeNumber } from './shared/util.js'
 
 /** The most thumbnails drawn at once; a search narrows a font with more. */
 const LIMIT = 400
@@ -33,7 +34,7 @@ export class GlyphBar {
       return fill(root, h('div', { class: 'glyph-note' },
         h('b', null, 'Glyphs'),
         h('span', { class: 'muted' }, this.app.server ? 'The server has custom items but no resource pack could be read.' : 'Custom items and glyphs need the resource pack of the server.'),
-        h('button', { onclick: () => { this.app.tab = 'Pack'; this.app.draw() } }, 'Load the pack')))
+        h('button', { onclick: () => this.app.goTo('Pack') }, 'Load the pack')))
     }
     this.build(root).catch((error) => fill(root, h('span', { class: 'bad' }, `The glyphs could not be shown: ${error.message}`)))
     return root
@@ -53,7 +54,7 @@ export class GlyphBar {
     const keys = [...pack.fontKeys(), ...(panel.catalog.length ? [NAMED] : [])]
     if (!keys.includes(panel.fontKey)) panel.fontKey = keys[0]
 
-    const search = h('input', { type: 'search', class: 'glyph-search', placeholder: 'Search by name or code', value: this.query,
+    const search = h('input', { type: 'search', class: 'glyph-search', 'data-transient': 'true', placeholder: 'Search by name or code', value: this.query,
       oninput: () => { this.query = search.value; this.fillStrip(strip, fonts, pack).catch(() => {}) } })
     const font = h('select', { class: 'glyph-font', title: 'Font', onchange: () => { panel.fontKey = font.value; this.scroll = 0; this.query = ''; this.app.draw() } },
       keys.map((k) => h('option', { value: k, selected: k === panel.fontKey }, k === NAMED ? 'Named by plugins' : k)))
@@ -73,16 +74,22 @@ export class GlyphBar {
     const shown = panel.glyph ? { glyph: panel.glyph, font: panel.glyphFont ?? panel.fontKey } : head ? { glyph: head.glyph, font: head.font ?? DEFAULT_FONT } : null
     const named = shown && (panel.catalogByChar?.get(shown.glyph) ?? panel.catalog.find((g) => g.char === shown.glyph))
     const apply = (value) => {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) return
+      const clamped = Math.max(-4096, Math.min(4096, value))
       const next = head
-        ? realign(head, value, spaces)
-        : (panel.glyph ? insert(panel.glyph, panel.glyphFont && panel.glyphFont !== DEFAULT_FONT ? panel.glyphFont : null, widthOf(panel.glyph, panel.glyphFont ?? null), value, title, spaces) : null)
+        ? realign(head, clamped, spaces)
+        : (panel.glyph ? insert(panel.glyph, panel.glyphFont && panel.glyphFont !== DEFAULT_FONT ? panel.glyphFont : null, widthOf(panel.glyph, panel.glyphFont ?? null), clamped, title, spaces) : null)
       if (!next) return
       app.store.set(['title'], next.text)
       if (next.rest !== 0) app.setStatus(`The space characters of the default font cannot move it exactly: ${next.rest}px are left.`, true)
     }
-    const offset = h('input', { type: 'number', class: 'offset', value: head ? head.offset : 0, step: 1, 'aria-label': 'Offset in pixels',
-      onkeydown: (e) => { if (e.key === 'Enter') apply(Number(offset.value)) } })
-    const nudge = (delta) => () => apply((head ? head.offset : Number(offset.value)) + delta)
+    const readOffset = () => parseSafeNumber(offset.value, true)
+    const offset = h('input', { type: 'number', class: 'offset', value: head ? head.offset : 0, step: 1, min: -4096, max: 4096, 'aria-label': 'Offset in pixels',
+      onkeydown: (e) => { if (e.key === 'Enter') apply(readOffset()) } })
+    const nudge = (delta) => () => {
+      const base = head ? head.offset : readOffset()
+      if (base !== null) apply(base + delta)
+    }
     const can = Boolean(head || panel.glyph)
     const canvas = h('canvas', { class: 'glyph-big', width: 64, height: 64 })
     if (shown) {
@@ -101,7 +108,7 @@ export class GlyphBar {
           offset,
           [1, 8].map((d) => h('button', { onclick: nudge(d), disabled: !can, title: `+${d} px` }, `+${d}`))),
         h('div', { class: 'row' },
-          h('button', { class: 'primary', disabled: !can, onclick: () => apply(Number(offset.value)) }, head ? 'Move' : 'Put in title'),
+          h('button', { class: 'primary', disabled: !can, onclick: () => apply(readOffset()) }, head ? 'Move' : 'Put in title'),
           head && h('button', { class: 'danger', onclick: () => app.store.set(['title'], head.rest) }, 'Remove'))))
   }
 

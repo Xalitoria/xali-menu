@@ -1,7 +1,5 @@
 package mc.xalitoria.menu.paper.action
 
-import net.xalitoria.menu.model.Within
-import net.xalitoria.menu.model.WithinRange
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
 import kotlinx.serialization.SerialName
@@ -9,6 +7,7 @@ import kotlinx.serialization.Serializable
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
+import mc.xalitoria.menu.paper.runtime.MenuClicks
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.inventory.Book
 import net.kyori.adventure.key.Key
@@ -17,10 +16,13 @@ import net.kyori.adventure.title.Title
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.DurationAsString
+import net.xalitoria.menu.model.Within
+import net.xalitoria.menu.model.WithinRange
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Registry
 import org.bukkit.attribute.Attribute
+import org.bukkit.potion.PotionEffect
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import java.time.Duration as JavaDuration
@@ -88,7 +90,7 @@ object Effects {
                 ?: throw IllegalArgumentException("'$name' isn't a potion effect")
             if (remove) return player.removePotionEffect(type).let { }
             val ticks = duration.inWholeMilliseconds / 50
-            player.addPotionEffect(org.bukkit.potion.PotionEffect(type, ticks.coerceIn(1, Int.MAX_VALUE.toLong()).toInt(), amplifier, false, particles))
+            player.addPotionEffect(PotionEffect(type, ticks.coerceIn(1, Int.MAX_VALUE.toLong()).toInt(), amplifier, false, particles))
         }
     }
 
@@ -138,7 +140,7 @@ object Effects {
     data class Health(val amount: String, val change: Change = Change.SET) : Action {
         override fun run(ctx: MenuContext) {
             val raw = ctx.parse(amount)
-            val value = mc.xalitoria.menu.paper.runtime.MenuClicks.nonNegativeDouble(raw) ?: run {
+            val value = MenuClicks.nonNegativeDouble(raw) ?: run {
                 debug("Health amount '{0}' is not a non-negative number for {1}", raw, ctx.player.name)
                 ctx.abort()
             }
@@ -153,7 +155,7 @@ object Effects {
     data class Food(val amount: String, val change: Change = Change.SET, val saturation: String? = null) : Action {
         override fun run(ctx: MenuContext) {
             val raw = ctx.parse(amount)
-            val value = mc.xalitoria.menu.paper.runtime.MenuClicks.nonNegativeDouble(raw) ?: run {
+            val value = MenuClicks.nonNegativeDouble(raw) ?: run {
                 debug("Food amount '{0}' is not a non-negative number for {1}", raw, ctx.player.name)
                 ctx.abort()
             }
@@ -161,7 +163,7 @@ object Effects {
             player.foodLevel = change.apply(player.foodLevel.toDouble(), value, 20.0).toInt()
             saturation?.let { text ->
                 val rawSat = ctx.parse(text)
-                val level = mc.xalitoria.menu.paper.runtime.MenuClicks.nonNegativeDouble(rawSat)?.toFloat() ?: run {
+                val level = MenuClicks.nonNegativeDouble(rawSat)?.toFloat() ?: run {
                     debug("Saturation '{0}' is not a non-negative number for {1}", rawSat, ctx.player.name)
                     ctx.abort()
                 }
@@ -170,12 +172,12 @@ object Effects {
         }
     }
 
-    /** Gives the viewer [amount] experience levels, or with [take] takes that many (never below 0). */
+    /** Gives the viewer [amount] experience levels, or with [take] takes that many (aborts if the viewer has fewer). */
     @Serializable @SerialName("level")
     data class Levels(val amount: String, val take: Boolean = false) : Action {
         override fun run(ctx: MenuContext) {
             val raw = ctx.parse(amount)
-            val value = mc.xalitoria.menu.paper.runtime.MenuClicks.positiveInt(raw) ?: run {
+            val value = MenuClicks.positiveInt(raw) ?: run {
                 debug("Level amount '{0}' is not a positive whole number for {1}", raw, ctx.player.name)
                 ctx.abort()
             }
@@ -290,11 +292,9 @@ object Effects {
     @Serializable @SerialName("skin")
     data class Skin(val skin: String, val slim: Boolean = false) : Action {
         override fun run(ctx: MenuContext) {
-            val skins = XaliMenu.INSTANCE.skins
-            if (skins == null) {
+            val skins = XaliMenu.INSTANCE.skins ?: run {
                 debug("SkinsRestorer isn't installed, so the skin of {0} stays", ctx.player.name)
                 ctx.abort()
-                return
             }
             val source = ctx.parse(skin).trim()
             skins.set(ctx.player, source, slim) { XaliMenu.INSTANCE.logger.warning("Skin '$source' for ${ctx.player.name}: $it") }
@@ -305,11 +305,9 @@ object Effects {
     @Serializable @SerialName("skin-reset")
     data object SkinReset : Action {
         override fun run(ctx: MenuContext) {
-            val skins = XaliMenu.INSTANCE.skins
-            if (skins == null) {
+            val skins = XaliMenu.INSTANCE.skins ?: run {
                 debug("SkinsRestorer isn't installed, so the skin of {0} stays", ctx.player.name)
                 ctx.abort()
-                return
             }
             skins.reset(ctx.player) { XaliMenu.INSTANCE.logger.warning("Resetting the skin of ${ctx.player.name}: $it") }
         }

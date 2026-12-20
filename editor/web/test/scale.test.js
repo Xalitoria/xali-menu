@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deviceScale, fitScale, fitBox, viewOf } from '../src/scale.js'
+import { deviceScale, fitScale, fitBox, viewOf } from '../src/shared/scale.js'
 
 test('a pixel of the game is a whole number of screen pixels at any zoom', () => {
   for (const ratio of [0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {

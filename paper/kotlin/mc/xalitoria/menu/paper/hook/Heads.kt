@@ -94,7 +94,7 @@ class Heads internal constructor(
         val profile = runCatching { player.playerProfile }.getOrNull() ?: return
         if (!profile.hasTextures()) return
         val entry = Cached.Found(profile)
-        val keys = listOf(player.name.lowercase(), player.uniqueId.toString().lowercase())
+        val keys: List<String> = [player.name.lowercase(), player.uniqueId.toString().lowercase()]
         for (key in keys) {
             pruneProfilesIfFull(key)
             profiles[key] = entry
@@ -105,12 +105,12 @@ class Heads internal constructor(
     private fun pruneProfilesIfFull(incomingKey: String) {
         if (profiles.size < MAX_PROFILES || profiles.containsKey(incomingKey)) return
         val current = now()
-        profiles.entries.removeIf { entry -> entry.value is Cached.Missing && current - (entry.value as Cached.Missing).since >= MISSING_FOR_MS }
+        profiles.entries.removeIf { (it.value as? Cached.Missing)?.let { missing -> current - missing.since >= MISSING_FOR_MS } == true }
         if (profiles.size >= MAX_PROFILES) {
             var toDrop = profiles.size - MAX_PROFILES + (MAX_PROFILES / 8)
             val iter = profiles.entries.iterator()
             while (iter.hasNext() && toDrop > 0) {
-                iter.next()
+                iter.next().run {}
                 iter.remove()
                 toDrop--
             }
@@ -167,13 +167,9 @@ class Heads internal constructor(
         }
         return try {
             val startedGen = generation.get()
-            val cached = fresh(profiles[key])
-            val resolved = if (cached != null) {
-                cached
-            } else {
+            val resolved = fresh(profiles[key]) ?: run {
                 val found = runCatching { lookup(name) }.getOrNull()
-                val candidate: Cached = if (found != null) Cached.Found(found) else Cached.Missing(now())
-                publish(key, startedEntry, startedGen, candidate)
+                publish(key, startedEntry, startedGen, if (found != null) Cached.Found(found) else Cached.Missing(now()))
             }
             mine.complete(resolved)
             resolved
@@ -187,9 +183,7 @@ class Heads internal constructor(
     }
 
     private fun texture(base64: String): PlayerProfile {
-        if (textureProfiles.size >= MAX_PROFILES && !textureProfiles.containsKey(base64)) {
-            textureProfiles.clear()
-        }
+        if (textureProfiles.size >= MAX_PROFILES && !textureProfiles.containsKey(base64)) textureProfiles.clear()
         return textureProfiles.computeIfAbsent(base64) {
             plugin.server.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "").apply {
                 setProperty(ProfileProperty("textures", base64))
@@ -249,9 +243,7 @@ class Heads internal constructor(
                 val found = runCatching { lookup(name) }
                     .onFailure { plugin.logger.warning("Looking up the skin of $name failed: ${it.message}") }
                     .getOrNull()
-                if (found == null) {
-                    plugin.logger.info("No skin found for '$name'; retrying in ${MISSING_FOR_MS / 60_000} minutes.")
-                }
+                if (found == null) plugin.logger.info("No skin found for '$name'; retrying in ${MISSING_FOR_MS / 60_000} minutes.")
                 if (found != null) Cached.Found(found) else Cached.Missing(now())
             } catch (e: Throwable) {
                 plugin.logger.warning("Unexpected error looking up skin of $name: ${e.message}")
@@ -263,12 +255,8 @@ class Heads internal constructor(
 
     /** Publishes [result] only if no newer snapshot or [clear] superseded [startedEntry], and wakes only [request]'s waiters. */
     private fun finish(key: String, name: String, request: Request, startedEntry: Cached?, startedGen: Long, result: Cached) {
-        if (generation.get() == startedGen) {
-            publish(key, startedEntry, startedGen, result)
-        }
-        if (pending.remove(key, request)) {
-            notifyWaiters(name, request.drain())
-        }
+        if (generation.get() == startedGen) publish(key, startedEntry, startedGen, result)
+        if (pending.remove(key, request)) notifyWaiters(name, request.drain())
     }
 
     /** Stores [candidate] at [key] only if [generation] still matches [startedGen] and [profiles]`[key]` is still [startedEntry]. */
@@ -288,15 +276,11 @@ class Heads internal constructor(
     }
 
     private fun notifyWaiters(name: String, waiters: List<() -> Unit>) {
-        for (callback in waiters) {
-            runCatching(callback).onFailure { plugin.logger.warning("Redrawing a menu after loading the skin of $name failed: ${it.message}") }
-        }
+        for (callback in waiters) runCatching(callback).onFailure { plugin.logger.warning("Redrawing a menu after loading the skin of $name failed: ${it.message}") }
     }
 
     private fun lookup(name: String): PlayerProfile? {
-        if (skinsRestorer) {
-            fromSkinsRestorer(name)?.let { return it }
-        }
+        if (skinsRestorer) fromSkinsRestorer(name)?.let { return it }
         // Paper's local cache first (zero network calls and no noisy authlib 429 stack traces), then Mojang directly
         // with automatic Crafthead fallback when Mojang rate-limits.
         val uuid = parseUuid(name)
@@ -358,11 +342,8 @@ class Heads internal constructor(
                 }
             }
         }
-        val fallbackQuery = compactId ?: name
-        val craftheadReply = fetch("https://crafthead.net/profile/$fallbackQuery")
-        if (craftheadReply.status == 200) {
-            craftheadReply.body?.let { parseProfileJson(it, name, knownUuid) }?.let { return it }
-        }
+        val craftheadReply = fetch("https://crafthead.net/profile/${compactId ?: name}")
+        if (craftheadReply.status == 200) craftheadReply.body?.let { parseProfileJson(it, name, knownUuid) }?.let { return it }
         return null
     }
 

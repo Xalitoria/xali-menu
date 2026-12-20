@@ -34,7 +34,7 @@ class Overlay(val top: Int) {
     /** Replaces the items of [contents], the list a packet carries for the window, by those of the overlay. */
     @Suppress("UNCHECKED_CAST")
     fun <T> rewrite(contents: MutableList<T>) {
-        for (entry in packed) if (entry.key < contents.size) contents[entry.key] = entry.value as T
+        for ((key, value) in packed) if (key < contents.size) contents[key] = value as T
     }
 
     /** The replacement for the item of [index] in the window, if the overlay has one. */
@@ -121,11 +121,11 @@ class Screens(private val plugin: XaliMenu) {
         if (backend === source) backend = null
         pending.clear()
         bound.clear()
-        runCatching { source.stop() }
+        try { source.stop() } catch (_: Throwable) {}
         val detail = generateSequence(error) { it.cause }.last().let { it.message ?: it::class.simpleName }
         plugin.logger.warning(
             "${source.name} failed to rewrite inventory packets on Minecraft ${plugin.server.minecraftVersion} ($detail); " +
-                "disabling player-inventory overlays. Update ${source.name} or install PacketEvents.",
+                "disabling player-inventory overlays. Update ${source.name} or install PacketEvents."
         )
     }
 
@@ -160,34 +160,21 @@ class Screens(private val plugin: XaliMenu) {
         val prevPacked = overlay.packed
         val nextPacked = HashMap<Int, Any>(items.size * 2)
         val dirtySlots = ArrayList<Pair<Int, Any>>()
-        var removedAny = false
-        for (entry in items) {
-            val idx = windowIndex(overlay.top, entry.key)
-            val prevStack = prevItems[entry.key]
-            val reused = if (prevStack != null && prevStack == entry.value) prevPacked[idx] else null
-            val packed = reused ?: backend.pack(entry.value).also { dirtySlots.add(idx to it) }
-            nextPacked[idx] = packed
+        for ((key, value) in items) {
+            val idx = windowIndex(overlay.top, key)
+            val reused = if (prevItems[key] == value) prevPacked[idx] else null
+            nextPacked[idx] = reused ?: backend.pack(value).also { dirtySlots.add(idx to it) }
         }
-        if (prevItems.isNotEmpty() && prevItems.keys.any { it !in items }) removedAny = true
+        val removedAny = prevItems.isNotEmpty() && prevItems.keys.any { it !in items }
         overlay.items = items
         overlay.packed = nextPacked
         val wid = overlay.windowId
+        if (wid == Overlay.UNBOUND) return
         // A window the client has is updated incrementally via SET_SLOT when only overlay items changed (none removed).
-        if (wid != Overlay.UNBOUND) {
-            if (!removedAny && dirtySlots.isNotEmpty()) {
-                val stateId = overlay.stateId
-                var allSent = true
-                for ([idx, packed] in dirtySlots) {
-                    if (!backend.sendSlot(player, wid, stateId, idx, packed)) {
-                        allSent = false
-                        break
-                    }
-                }
-                if (!allSent) player.updateInventory()
-            } else if (removedAny) {
-                player.updateInventory()
-            }
-        }
+        if (removedAny) return player.updateInventory()
+        if (dirtySlots.isEmpty()) return
+        val stateId = overlay.stateId
+        if (dirtySlots.any { !backend.sendSlot(player, wid, stateId, it.first, it.second) }) player.updateInventory()
     }
 
     /** Updates one already-shown overlay [slot] in place without repacking other slots or resending the full window. */
@@ -196,14 +183,10 @@ class Screens(private val plugin: XaliMenu) {
         val overlay = pending[player.uniqueId] ?: bound[player.uniqueId] ?: return
         val idx = windowIndex(overlay.top, slot)
         val packed = backend.pack(stack)
-        val nextItems = HashMap(overlay.items).apply { put(slot, stack) }
-        val nextPacked = HashMap(overlay.packed).apply { put(idx, packed) }
-        overlay.items = nextItems
-        overlay.packed = nextPacked
+        overlay.items = HashMap(overlay.items).apply { put(slot, stack) }
+        overlay.packed = HashMap(overlay.packed).apply { put(idx, packed) }
         val wid = overlay.windowId
-        if (wid != Overlay.UNBOUND && !backend.sendSlot(player, wid, overlay.stateId, idx, packed)) {
-            player.updateInventory()
-        }
+        if (wid != Overlay.UNBOUND && !backend.sendSlot(player, wid, overlay.stateId, idx, packed)) player.updateInventory()
     }
 
     /**
@@ -219,14 +202,10 @@ class Screens(private val plugin: XaliMenu) {
 
     /** A window is opened for [id]'s player: it is the one of the pending menu, or some other window, which the overlay no longer applies to. */
     fun opened(id: UUID, windowId: Int) {
-        val own = pending[id]
-        if (own != null) {
-            own.windowId = windowId
-            bound[id] = own
-            pending.remove(id, own)
-        } else {
-            bound[id]?.onOtherWindowOpened(windowId)
-        }
+        val own = pending[id] ?: run { bound[id]?.onOtherWindowOpened(windowId); return }
+        own.windowId = windowId
+        bound[id] = own
+        pending.remove(id, own)
     }
 
     /** The overlay that applies to the window [windowId] of [id]'s player, if there is one. */

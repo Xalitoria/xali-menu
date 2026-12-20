@@ -2,9 +2,12 @@
 
 import { parse } from './hocon.js'
 import { write } from './hoconWriter.js'
+import { createRangePackFile, createRequestTimeout, createTimeoutError, isSafeEndpoint, PACK_FETCH_TIMEOUT_MS, SESSION_CODE_RE, wrapTimedResponse } from './shared/net.js'
+import { downloadBlob, isPlainObject, parseSafeJson, stringifySafeJson } from './shared/util.js'
 
 /** Pattern of a short 12-character URL-safe base64 session code (`https://menu.xali.to/#<code>`). */
-export const SHORT_CODE = /^[A-Za-z0-9_-]{12}$/
+export const SHORT_CODE = SESSION_CODE_RE
+export { isSafeEndpoint }
 
 /** Default relay URL paired with the hosted editor (`https://menu.xali.to/relay`). */
 export function defaultRelay(base = globalThis.location?.href) {
@@ -27,19 +30,6 @@ export function fromHash(hash) {
 }
 
 const MAX_DECODED_DATA_BYTES = 4 * 1024 * 1024
-
-/** Returns true if [url] uses https:// (or http:// on loopback) and has no embedded credentials. */
-export function isSafeEndpoint(url) {
-  try {
-    const u = new URL(url)
-    if (u.username || u.password) return false
-    if (u.protocol === 'https:') return true
-    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')) return true
-    return false
-  } catch {
-    return false
-  }
-}
 
 /** The link the plugin prints for a menu, read back: gzip and base64url of `{"menu": ...}`. */
 export async function decodeData(data) {
@@ -68,11 +58,11 @@ export async function decodeData(data) {
     out.set(chunk, offset)
     offset += chunk.byteLength
   }
-  return JSON.parse(new TextDecoder().decode(out))
+  return parseSafeJson(new TextDecoder().decode(out))
 }
 
 export async function encodeData(value) {
-  const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))
+  const stream = new Blob([stringifySafeJson(value)]).stream().pipeThrough(new CompressionStream('gzip'))
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
   let binary = ''
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -87,12 +77,15 @@ export async function dataLink(baseUrl, name, menu) {
   return `${String(baseUrl).split('#')[0]}#data=${packed}&name=${encodeURIComponent(name || 'menu')}`
 }
 
+export const DIRECT_TIMEOUT_MS = 30_000
+
 /** A server with the editor endpoint turned on. */
 export class Server {
-  constructor(url, token, from = null) {
+  constructor(url, token, from = null, { timeoutMs = DIRECT_TIMEOUT_MS } = {}) {
     this.url = url.replace(/\/+$/, '')
     this.token = token
     this.from = from
+    this.timeoutMs = timeoutMs
     /** True after a save that was held for admin approval (shared link or IP mismatch). */
     this.held = false
     /** Pending edit id when [held] is true. */
@@ -104,32 +97,58 @@ export class Server {
   }
 
   async request(path, options = {}) {
-    let response
+    const { timeoutMs: reqTimeout, ...fetchOpts } = options
+    const method = (fetchOpts.method ?? 'GET').toUpperCase()
     const headers = {
       Authorization: `Bearer ${this.token}`,
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(fetchOpts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(this.from ? { 'X-Editor-From': this.from } : {}),
-      ...options.headers,
+      ...fetchOpts.headers,
     }
+    const timeoutMs = reqTimeout ?? this.timeoutMs ?? DIRECT_TIMEOUT_MS
+    const timeout = createRequestTimeout(fetchOpts.signal, timeoutMs)
+    const makeTimeoutError = (status = null) => createTimeoutError(this.url, method, timeoutMs, status)
+    let response
     try {
-      response = await fetch(`${this.url}/v1${path}`, { ...options, headers })
+      response = await timeout.race(fetch(`${this.url}/v1${path}`, {
+        ...fetchOpts,
+        headers,
+        ...(timeout.signal ? { signal: timeout.signal } : {}),
+      }))
     } catch (error) {
+      timeout.cleanup()
+      if (timeout.isCallerAborted()) throw error
+      if (timeout.isTimedOut()) throw makeTimeoutError()
       const err = new Error(`Cannot reach ${this.url}. The server may be offline, or needs https unless it is on this computer (${error.message}).`)
       err.offline = true
       throw err
     }
     if (response.status === 401) {
+      timeout.cleanup()
+      try { await response.body?.cancel?.() } catch { /* ignore */ }
       const err = new Error('The link has expired. Run /xmenu edit again.')
+      err.status = 401
       err.offline = true
       throw err
     }
     if (!response.ok) {
-      const body = await response.json().catch(() => ({}))
-      const err = new Error(body.error ?? `The server answered ${response.status}`)
+      let body = {}
+      try {
+        body = await timeout.race(response.json())
+      } catch (error) {
+        if (timeout.isCallerAborted()) throw error
+        if (timeout.isTimedOut()) throw makeTimeoutError(response.status)
+      } finally {
+        timeout.cleanup()
+      }
+      const err = new Error(body?.error ?? `The server answered ${response.status}`)
+      err.status = response.status
       if (response.status === 503 || response.status === 504) err.offline = true
+      if (response.status === 504) err.timeout = true
       throw err
     }
-    return response
+    if (response.status === 204) timeout.cleanup()
+    return wrapTimedResponse(response, timeout, () => makeTimeoutError())
   }
 
   async info() { return (await this.request('/info')).json() }
@@ -142,14 +161,20 @@ export class Server {
   /** Tells the server this browser tab is closing or switching servers. */
   async leavePresence(clientId) {
     if (!clientId) return
-    await this.request(`/presence?clientId=${encodeURIComponent(clientId)}`, { method: 'DELETE' }).catch(() => {})
+    const res = await this.request(`/presence?clientId=${encodeURIComponent(clientId)}`, { method: 'DELETE' }).catch(() => null)
+    res?.cleanup?.()
   }
 
-  async menu(name) { return (await (await this.request(`/menus/${encodeURIComponent(name)}`)).json()).menu }
+  async menu(name) {
+    const res = await this.request(`/menus/${encodeURIComponent(name)}`)
+    const body = typeof res.text === 'function' ? parseSafeJson(await res.text()) : await res.json()
+    return body.menu
+  }
 
   /** Writes the menu (or holds it for admin approval on a shared link or IP mismatch). @returns {Promise<string[]>} the problems the server found in it */
   async save(name, menu) {
-    const body = await (await this.request(`/menus/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ menu }) })).json()
+    const serialized = stringifySafeJson({ menu })
+    const body = await (await this.request(`/menus/${encodeURIComponent(name)}`, { method: 'PUT', body: serialized })).json()
     this.held = body.held === true
     this.heldId = body.id ?? null
     this.heldReason = body.reason ?? null
@@ -162,10 +187,28 @@ export class Server {
     return body.problems ?? []
   }
 
-  /** The resource pack the server uses, as a Blob, or null if it has none. */
+  /** The resource pack the server uses, as a Blob, or null if the server has none (404/204). */
   async pack() {
-    const response = await this.request('/pack', { headers: { Accept: 'application/zip' } }).catch(() => null)
-    return response ? response.blob() : null
+    try {
+      const response = await this.request('/pack', { headers: { Accept: 'application/zip' }, timeoutMs: PACK_FETCH_TIMEOUT_MS })
+      // Subclasses such as RelayServer override request() and may return a 404/204 or non-ok Response directly.
+      if (response.status === 204 || response.status === 404) {
+        response.cleanup?.()
+        return null
+      }
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        const err = new Error(body?.error ?? `The server answered ${response.status}`)
+        err.status = response.status
+        if (response.status === 503 || response.status === 504) err.offline = true
+        if (response.status === 504) err.timeout = true
+        throw err
+      }
+      return response.blob()
+    } catch (err) {
+      if (!err?.offline && (err?.status === 404 || err?.status === 204)) return null
+      throw err
+    }
   }
 
   /**
@@ -173,7 +216,16 @@ export class Server {
    * @param {number|null} size the size of the pack, from `info`
    * @param {string|null} [hash] SHA-256 hash of the pack, for persistent browser chunk caching
    */
-  async packFile(size, hash = null) { return this.pack() }
+  async packFile(size, hash = null) {
+    if (size) {
+      return createRangePackFile(
+        size,
+        hash,
+        async (Range) => new Uint8Array(await (await this.request('/pack', { headers: { Range } })).arrayBuffer()),
+      )
+    }
+    return this.pack()
+  }
 
   /** What the plugins that own custom items (`nexo:ruby`) say they are: material, item model and custom model data. */
   async resolve(materials) {
@@ -187,18 +239,18 @@ export class Server {
 
   /** A file of the game's own resources that the page cannot get itself, such as `font/unifont.zip`, through the server. @returns {Promise<Uint8Array|null>} */
   async gameFile(file) {
-    const response = await this.request(`/game-file?name=${encodeURIComponent(file)}`, { headers: { Accept: 'application/zip' } }).catch(() => null)
+    const response = await this.request(`/game-file?name=${encodeURIComponent(file)}`, { headers: { Accept: 'application/zip' }, timeoutMs: PACK_FETCH_TIMEOUT_MS }).catch(() => null)
     return response ? new Uint8Array(await response.arrayBuffer()) : null
   }
 
   /** A skin of Mojang's texture server, through the server of the plugin. */
   async skin(url) {
-    return (await this.request(`/skin?url=${encodeURIComponent(url)}`, { headers: { Accept: 'image/png' } })).blob()
+    return (await this.request(`/skin?url=${encodeURIComponent(url)}`, { headers: { Accept: 'image/png' }, timeoutMs: PACK_FETCH_TIMEOUT_MS })).blob()
   }
 
   /** A player's skin by username, resolved by the server (online player, SkinsRestorer, or Mojang). */
   async playerSkin(name) {
-    return (await this.request(`/skin?player=${encodeURIComponent(name)}`, { headers: { Accept: 'image/png' } })).blob()
+    return (await this.request(`/skin?player=${encodeURIComponent(name)}`, { headers: { Accept: 'image/png' }, timeoutMs: PACK_FETCH_TIMEOUT_MS })).blob()
   }
 
   /** Every item a menu can use: `{vanilla: [...], custom: {prefix: [...]}}`. */
@@ -217,7 +269,9 @@ export class Server {
 
 /** Reads the text of a menu file (`.conf` or `.json`) into a menu. */
 export function readFile(name, text) {
-  return name.endsWith('.json') ? JSON.parse(text) : parse(text)
+  const parsed = name.endsWith('.json') ? parseSafeJson(text) : parse(text)
+  if (!isPlainObject(parsed)) throw new Error('The root of a menu file must be an object.')
+  return parsed
 }
 
 /** The file name and the text to save [menu] as. */
@@ -227,9 +281,5 @@ export function toFile(name, menu) {
 
 /** Offers [text] as a download called [name]. */
 export function download(name, text) {
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
-  link.download = name
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  downloadBlob(name, text, 'text/plain;charset=utf-8')
 }

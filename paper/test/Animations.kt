@@ -23,7 +23,7 @@ class Animations {
     private fun steps(cursor: FrameCursor, count: Int) = List(count) { cursor.advance() }
 
     @Test
-    fun anAnimationEndsAfterItsLastFrame() {
+    fun `an animation ends after its last frame`() {
         val cursor = FrameCursor(3, loop = false)
         assertEquals(0, cursor.index)
         assertEquals(listOf(Step.NEXT, Step.NEXT, Step.ENDED), steps(cursor, 3))
@@ -31,7 +31,7 @@ class Animations {
     }
 
     @Test
-    fun aLoopWrapsToTheFirstFrame() {
+    fun `a loop wraps to the first frame`() {
         val cursor = FrameCursor(2, loop = true)
         assertEquals(listOf(Step.NEXT, Step.WRAPPED, Step.NEXT, Step.WRAPPED), steps(cursor, 4))
         assertEquals(0, cursor.index)
@@ -40,9 +40,8 @@ class Animations {
     }
 
     @Test
-    fun framesAreRead() {
-        val menu = Registry.format.decode(
-            """
+    fun `frames are read`() {
+        val animation = Registry.format.decode("""
             title = "Spin"
             size = 9
             animation {
@@ -55,9 +54,7 @@ class Animations {
                 { items {} }
               ]
             }
-            """.trimIndent()
-        )
-        val animation = menu.animation!!
+        """.trimIndent()).animation!!
         assertEquals(true, animation.loop)
         assertEquals([Actions.Message("go")], animation.onStart)
         assertEquals(3, animation.frames.size)
@@ -71,7 +68,7 @@ class Animations {
     }
 
     @Test
-    fun anAnimationIsWrittenAndReadBack() {
+    fun `an animation is written and read back`() {
         val menu = Menu(
             title = "x",
             animation = Animation(
@@ -84,19 +81,17 @@ class Animations {
     }
 
     @Test
-    fun anAnimationNeedsAFrame() {
+    fun `an animation needs a frame`() {
         assertFailsWith<IllegalArgumentException> { Animation(frames = []) }
         assertFailsWith<Exception> { Registry.format.decode("title = x\nanimation.frames = []") }
     }
 
     @Test
-    fun itemsOfAFrameAreSortedIntoSlotsByPriority() {
-        val slots = slotted(
-            mapOf(
-                "late" to Item(material = "stone", slot = 1, priority = 5),
-                "early" to Item(material = "dirt", slots = [1, 2], priority = 0),
-            ),
-        )
+    fun `items of a frame are sorted into slots by priority`() {
+        val slots = slotted(mapOf(
+            "late"  to Item(material = "stone", slot = 1, priority = 5),
+            "early" to Item(material = "dirt", slots = [1, 2], priority = 0),
+        ))
         assertEquals(listOf("early", "late"), slots.getValue(1).map { it.first })
         assertEquals(listOf("early"), slots.getValue(2).map { it.first })
     }
@@ -106,44 +101,41 @@ class Animations {
     private val item = Item(material = "stone")
 
     @Test
-    fun aLayoutMarksTheSlotsOfTheElements() {
-        val pages = Pages(Catalogs.Worlds, item = item, layout = listOf("#########", "#xxxxxxx#", "#xxxxxxx#", "####x####"))
+    fun `a layout marks the slots of the elements`() {
+        val pages = Pages(Catalogs.Worlds, item = item, layout = ["#########", "#xxxxxxx#", "#xxxxxxx#", "####x####"])
         assertEquals((10..16).toList() + (19..25).toList() + 31, pages.listed())
         assertEquals(15, pages.listed().size)
     }
 
     @Test
-    fun aLayoutMayUseAnotherCellAndShortRows() {
-        val pages = Pages(Catalogs.Worlds, item = item, layout = listOf("..o", "", "o"), cell = "o")
-        assertEquals([2, 18], pages.listed())
+    fun `a layout may use another cell and short rows`() {
+        assertEquals([2, 18], Pages(Catalogs.Worlds, item = item, layout = ["..o", "", "o"], cell = "o").listed())
     }
 
     @Test
-    fun slotsAreUsedAsTheyAre() {
+    fun `slots are used as they are`() {
         assertEquals([4, 2, 3], Pages(Catalogs.Worlds, item = item, slots = [4, 2, 3]).listed())
     }
 
     @Test
-    fun slotsAndLayoutAreNotMixed() {
-        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, slots = [1], layout = listOf("x")) }
+    fun `slots and layout are not mixed`() {
+        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, slots = [1], layout = ["x"]) }
         assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item) }
-        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = listOf("#########")) }
-        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = listOf("xxxxxxxxxx")) }
-        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = listOf("x"), cell = "xx") }
+        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = ["#########"]) }
+        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = ["xxxxxxxxxx"]) }
+        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, item = item, layout = ["x"], cell = "xx") }
     }
 
     @Test
-    fun aLayoutIsRead() {
-        val menu = Registry.format.decode(
-            """
+    fun `a layout is read`() {
+        val menu = Registry.format.decode("""
             title = x
             pages {
               catalog { type = worlds }
               layout = ["#########", "#xxxxxxx#"]
               item { material = stone }
             }
-            """.trimIndent()
-        )
+        """.trimIndent())
         assertEquals((10..16).toList(), menu.pages!!.listed())
         assertEquals(menu, Registry.format.decode(Registry.format.encode(menu)))
     }
@@ -151,7 +143,7 @@ class Animations {
     // Nested menus: an element of a catalog opens another menu with its values.
 
     @Test
-    fun anElementOpensAnotherMenuWithItsValues() {
+    fun `an element opens another menu with its values`() {
         val opened = mutableListOf<Pair<String, List<String>>>()
         val host = object : Host {
             override fun run(actions: List<Action>, ctx: Context) = Unit

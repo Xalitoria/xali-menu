@@ -7,7 +7,14 @@
 #   server.sh log        the log, without colors
 set -euo pipefail
 dir=${XM_DIR:-/tmp/xm-live}/server
-[ -x "${JAVA_HOME:-}/bin/java" ] || export JAVA_HOME=/opt/openjdk-bin-25
+if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
+  for cand in /opt/openjdk-bin-25 "$HOME"/.jdks/*25* "$HOME"/.jdks/*26* "$HOME"/.jdks/*; do
+    if [ -x "$cand/bin/java" ]; then
+      export JAVA_HOME="$cand"
+      break
+    fi
+  done
+fi
 cd "$dir"
 case "${1:-}" in
   start)

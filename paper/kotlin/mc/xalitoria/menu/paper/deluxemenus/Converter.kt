@@ -3,7 +3,16 @@ package mc.xalitoria.menu.paper.deluxemenus
 import com.charleskorn.kaml.YamlMap
 import net.kyori.adventure.nbt.CompoundBinaryTag
 import net.kyori.adventure.nbt.TagStringIO
-import net.xalitoria.menu.model.*
+import net.xalitoria.menu.model.BannerLayer
+import net.xalitoria.menu.model.Clicks
+import net.xalitoria.menu.model.DynamicBoolean
+import net.xalitoria.menu.model.DynamicInt
+import net.xalitoria.menu.model.Handler
+import net.xalitoria.menu.model.Item
+import net.xalitoria.menu.model.Menu
+import net.xalitoria.menu.model.PotionEffect
+import net.xalitoria.menu.model.Rarity
+import net.xalitoria.menu.model.Trim
 import kotlin.time.Duration.Companion.seconds
 
 private val MENU_OPTIONS = [
@@ -19,31 +28,22 @@ private enum class ClickKind(val prefix: String) {
     val requirement get() = "${prefix}click_requirement"
 }
 
-private fun Clicks.with(kind: ClickKind, handler: Handler): Clicks = when (kind) {
-    ANY -> copy(any = handler)
-    LEFT -> copy(left = handler)
-    RIGHT -> copy(right = handler)
-    SHIFT_LEFT -> copy(shiftLeft = handler)
-    SHIFT_RIGHT -> copy(shiftRight = handler)
-    MIDDLE -> copy(middle = handler)
-}
-
 /** The tooltip parts each DeluxeMenus `hide_*` option and `item_flags` entry hides, by data component key. */
 private val HIDES = mapOf(
-    "hide_attributes" to "attribute_modifiers",
-    "hide_enchantments" to "enchantments",
-    "hide_effects" to "potion_contents",
+    "hide_attributes"     to "attribute_modifiers",
+    "hide_enchantments"   to "enchantments",
+    "hide_effects"        to "potion_contents",
     "hide_potion_effects" to "potion_contents",
-    "hide_unbreakable" to "unbreakable",
+    "hide_unbreakable"    to "unbreakable",
 )
 private val FLAGS = mapOf(
-    "hide_attributes" to "attribute_modifiers",
-    "hide_enchants" to "enchantments",
+    "hide_attributes"     to "attribute_modifiers",
+    "hide_enchants"       to "enchantments",
     "hide_potion_effects" to "potion_contents",
-    "hide_unbreakable" to "unbreakable",
-    "hide_destroys" to "can_break",
-    "hide_placed_on" to "can_place_on",
-    "hide_dye" to "dyed_color",
+    "hide_unbreakable"    to "unbreakable",
+    "hide_destroys"       to "can_break",
+    "hide_placed_on"      to "can_place_on",
+    "hide_dye"            to "dyed_color",
 )
 
 private val ITEM_OPTIONS = [
@@ -176,7 +176,17 @@ private fun Context.trim(item: YamlMap): Trim? {
 private fun Context.clicks(item: YamlMap): Clicks = ClickKind.entries.fold(Clicks()) { clicks, kind ->
     val commands = actions(item.option(kind.commands))
     val require = at(kind.requirement) { parseGate(item.option(kind.requirement)) }
-    if (commands.isEmpty() && require == null) clicks else clicks.with(kind, Handler(commands, require))
+    if (commands.isEmpty() && require == null) clicks
+    else Handler(commands, require).let {
+        when (kind) {
+            ANY -> clicks.copy(any = it)
+            LEFT -> clicks.copy(left = it)
+            RIGHT -> clicks.copy(right = it)
+            SHIFT_LEFT -> clicks.copy(shiftLeft = it)
+            SHIFT_RIGHT -> clicks.copy(shiftRight = it)
+            MIDDLE -> clicks.copy(middle = it)
+        }
+    }
 }
 
 private fun splitDelimited(entry: String): List<String> =

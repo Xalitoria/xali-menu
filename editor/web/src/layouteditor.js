@@ -3,8 +3,9 @@
 // character stands for. Painting is shown in the grid while the pointer is down and written to the menu when it is let go, so that the window
 // behind is not drawn again for every cell.
 
-import { h } from './dom.js'
-import { icon } from './icons.js'
+import { h } from './shared/dom.js'
+import { isPlainObject, ownPlain, safeText } from './shared/util.js'
+import { icon } from './shared/icons.js'
 import { slotCount } from './check.js'
 import { claimsOf } from './placement.js'
 import { COLUMNS, grid, paint, rowsOf, counts, strays } from './layout.js'
@@ -21,7 +22,7 @@ if (typeof window !== 'undefined') {
 /** The tool that is painting: a character of the matrix map, or a space (erase). It stays when the panel is drawn again. */
 let chosen = ' '
 
-const itemOf = (menu, id) => (id && menu.items?.[id]) || null
+const itemOf = (menu, id) => (typeof id === 'string' ? ownPlain(menu?.items, id) : null)
 
 /** Explicit `slot`/`slots` claims per slot, so the matrix grid can warn when a cell overlaps an item placed outside the matrix. */
 function explicitClaims(menu) {
@@ -53,21 +54,24 @@ export function matrixEditor(store, path = ['matrix'], value = null, menu = null
   }
 
   const cellFace = (char) => {
-    const map = liveMatrix().map ?? {}
-    const item = itemOf(live(), map[char])
+    const rawMap = liveMatrix().map
+    const map = isPlainObject(rawMap) ? rawMap : {}
+    const mapped = Object.hasOwn(map, char) ? map[char] : null
+    const item = itemOf(live(), mapped)
     if (char === ' ') return h('span', { class: 'cell-empty' }, '')
     return item ? icon(item, 2) : h('span', { class: 'cell-char', title: `'${char}' is not in matrix.map, so it is nothing` }, char)
   }
 
   const drawBoard = () => {
     const current = live()
-    const map = liveMatrix().map ?? {}
+    const rawMap = liveMatrix().map
+    const map = isPlainObject(rawMap) ? rawMap : {}
     const total = slotCount(current)
     const explicit = explicitClaims(current)
     const matrix = grid(cells, rowsOfMenu())
     board.replaceChildren(...matrix.flatMap((row, r) => row.map((char, c) => {
       const slot = r * COLUMNS + c
-      const mappedId = char === ' ' ? null : (map[char] ?? null)
+      const mappedId = char === ' ' ? null : (Object.hasOwn(map, char) && typeof map[char] === 'string' ? map[char] : null)
       const others = (explicit.get(slot) ?? []).filter((id) => id !== mappedId)
       const overlap = Boolean(mappedId && others.length > 0)
       const title = slot >= total
@@ -103,23 +107,27 @@ export function matrixEditor(store, path = ['matrix'], value = null, menu = null
 
   // The palette: `matrix.map`, a single character and the item it names.
   const drawPalette = () => {
-    const map = liveMatrix().map ?? {}
+    const map = isPlainObject(liveMatrix().map) ? liveMatrix().map : {}
     const used = counts(cells)
-    const ids = Object.keys(live().items ?? {})
+    const ids = Object.keys(isPlainObject(live().items) ? live().items : {})
     // The tool is marked in place, not by drawing the palette again: a button that is taken out of the page by its own click is taken for a click outside the panel, which closes it.
     const tool = (char, face, label) => h('button', { class: `palette-tool ${chosen === char ? 'on' : ''}`, 'data-char': char, role: 'radio', 'aria-checked': chosen === char, title: label,
       onclick: () => { chosen = char; for (const b of palette.querySelectorAll('.palette-tool')) { const on = b.dataset.char === char; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)) } } }, face, h('b', null, char === ' ' ? '␣' : char))
-    const entry = ([char, id]) => h('div', { class: 'palette-entry' },
-      tool(char, itemOf(live(), id) ? icon(itemOf(live(), id), 2) : h('span', { class: 'cell-char' }, '?'), `${char} is ${id}${used.has(char) ? `, in ${used.get(char)} ${used.get(char) === 1 ? 'cell' : 'cells'}` : ', in no cell'}`),
-      h('select', { 'aria-label': `The item of ${char}`, onchange: (e) => writeMatrix(cells, { ...liveMatrix().map, [char]: e.target.value }) },
-        ids.includes(id) ? null : h('option', { value: id, selected: true }, `${id} (not an item)`), ids.map((i) => h('option', { value: i, selected: i === id }, i))),
-      h('button', { class: 'icon remove small', title: `Remove '${char}' from matrix.map`, 'aria-label': `Remove '${char}' from matrix.map`, onclick: () => {
-        if (chosen === char) chosen = ' '
-        const nextMap = { ...(liveMatrix().map ?? {}) }
-        delete nextMap[char]
-        writeMatrix(cells, nextMap)
-      } }, '×'))
-    const newChar = h('input', { type: 'text', maxlength: 2, class: 'layout-char', placeholder: 'x', 'aria-label': 'A new character', spellcheck: false })
+    const entry = ([char, id]) => {
+      const idText = safeText(id)
+      const knownItem = typeof id === 'string' && ids.includes(id)
+      return h('div', { class: 'palette-entry' },
+        tool(char, itemOf(live(), idText) ? icon(itemOf(live(), idText), 2) : h('span', { class: 'cell-char' }, '?'), `${char} is ${idText}${used.has(char) ? `, in ${used.get(char)} ${used.get(char) === 1 ? 'cell' : 'cells'}` : ', in no cell'}`),
+        h('select', { 'aria-label': `The item of ${char}`, onchange: (e) => writeMatrix(cells, { ...liveMatrix().map, [char]: e.target.value }) },
+          knownItem ? null : h('option', { value: idText, selected: true }, `${idText} (not an item)`), ids.map((i) => h('option', { value: i, selected: i === id }, i))),
+        h('button', { class: 'icon remove small', title: `Remove '${char}' from matrix.map`, 'aria-label': `Remove '${char}' from matrix.map`, onclick: () => {
+          if (chosen === char) chosen = ' '
+          const nextMap = { ...(liveMatrix().map ?? {}) }
+          delete nextMap[char]
+          writeMatrix(cells, nextMap)
+        } }, '×'))
+    }
+    const newChar = h('input', { type: 'text', maxlength: 2, value: '', 'data-transient': 'true', class: 'layout-char', placeholder: 'x', 'aria-label': 'A new character', spellcheck: false })
     const newItem = h('select', { 'aria-label': 'Its item' }, ids.map((i) => h('option', { value: i }, i)))
     const add = () => {
       const char = [...newChar.value.trim()][0]

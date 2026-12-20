@@ -1,8 +1,12 @@
+import com.typesafe.config.ConfigFactory
 import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.api.TypeRegistry
+import mc.xalitoria.menu.paper.catalog.Catalogs
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.format.MenuFormat
+import mc.xalitoria.menu.paper.format.MenuFormatException
 import mc.xalitoria.menu.paper.runtime.ActivatorIndex
+import mc.xalitoria.menu.paper.runtime.MenuArgs
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActionType
 import net.xalitoria.menu.ActivatorFilter
@@ -17,6 +21,7 @@ import net.xalitoria.menu.Settings
 import net.xalitoria.menu.ValidatedItemProperty
 import net.xalitoria.menu.model.Activator
 import net.xalitoria.menu.model.Handler
+import org.bukkit.command.CommandSender
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import java.lang.reflect.Proxy
@@ -34,7 +39,7 @@ data class Lucky(val odds: Int) : Condition {
     override fun test(ctx: MenuContext) = true
 }
 
-data class TagProp(val key: String, val value: String, val problems: List<String> = emptyList()) : ValidatedItemProperty {
+data class TagProp(val key: String, val value: String, val problems: List<String> = []) : ValidatedItemProperty {
     override fun apply(item: ItemStack, ctx: MenuContext) = Unit
     override fun validate(): List<String> = problems
 }
@@ -45,7 +50,7 @@ private val tagPropType = ItemPropertyType {
     TagProp(
         key = it.string("key", "default"),
         value = it.requireString("value"),
-        problems = if (it.string("value") == "bad") listOf("'bad' is not allowed") else emptyList(),
+        problems = if (it.string("value") == "bad") ["'bad' is not allowed"] else [],
     )
 }
 
@@ -76,21 +81,20 @@ class Extensions {
     """.trimIndent()
 
     @Test
-    fun addedTypesAreReadFromMenuFiles() {
+    fun `added types are read from menu files`() {
         val registry = registry()
         assertFailsWith<Exception> { MenuFormat(registry.module, registry.externalNames).decode(menu) }
 
         registry.addAction(owner, "test:reward", rewardType)
         registry.addCondition(owner, "test:lucky", luckyType)
         assertEquals(setOf("test:reward", "test:lucky"), registry.externalNames)
-        val format = MenuFormat(registry.module, registry.externalNames)
-        val handler: Handler = format.decode(menu).items.getValue("a").click.any!!
+        val handler: Handler = MenuFormat(registry.module, registry.externalNames).decode(menu).items.getValue("a").click.any!!
         assertEquals(listOf(Reward(7), Actions.Close), handler.actions)
         assertEquals(Lucky(3), handler.require?.require?.single()?.condition)
     }
 
     @Test
-    fun whatAPluginAddedGoesWithIt() {
+    fun `what a plugin added goes with it`() {
         val registry = registry()
         registry.addAction(owner, "test:reward", rewardType)
         registry.addCondition(owner, "test:lucky", luckyType)
@@ -101,7 +105,7 @@ class Extensions {
     }
 
     @Test
-    fun aNameCanBeTakenOnlyOnce() {
+    fun `a name can be taken only once`() {
         val registry = registry()
         registry.addAction(owner, "test:reward", rewardType)
         assertFailsWith<IllegalArgumentException> { registry.addAction(owner, "test:reward", rewardType) }
@@ -110,15 +114,14 @@ class Extensions {
     }
 
     @Test
-    fun aNameHasAPluginInFrontOfIt() {
+    fun `a name has a plugin in front of it`() {
         val registry = registry()
-        for (bad in listOf("reward", "Test:Reward", "test:", ":reward", "a b:c", "test:re ward", "..:reward", ".:reward", ".hidden:reward", "a..b:reward", "a.:reward")) {
+        for (bad in ["reward", "Test:Reward", "test:", ":reward", "a b:c", "test:re ward", "..:reward", ".:reward", ".hidden:reward", "a..b:reward", "a.:reward"])
             assertFailsWith<IllegalArgumentException>(bad) { registry.addAction(owner, bad, rewardType) }
-        }
     }
 
     @Test
-    fun theKeysReachTheFactoryInTheirOwnKinds() {
+    fun `the keys reach the factory in their own kinds`() {
         val seen = mutableListOf<Settings>()
         val registry = registry()
         registry.addAction(owner, "test:keys", ActionType { seen += it; Actions.Close })
@@ -141,7 +144,7 @@ class Extensions {
     }
 
     @Test
-    fun aBadKeyBreaksTheMenuWithItsMessage() {
+    fun `a bad key breaks the menu with its message`() {
         val registry = registry()
         registry.addAction(owner, "test:strict", ActionType { Reward(it.requireString("target").length) })
         val error = assertFailsWith<Exception> {
@@ -151,7 +154,7 @@ class Extensions {
     }
 
     @Test
-    fun itemSourcesAreFoundByPrefix() {
+    fun `item sources are found by prefix`() {
         val registry = registry()
         val source = object : ItemSource {
             override val prefix = "Custom"
@@ -173,7 +176,7 @@ class Extensions {
     """.trimIndent()
 
     @Test
-    fun anAddedActivatorIsReadWithTheKeysEveryActivatorHas() {
+    fun `an added activator is read with the keys every activator has`() {
         val registry = registry()
         registry.addCondition(owner, "test:lucky", luckyType)
         registry.addActivator(owner, "test:emote", ActivatorType { ActivatorFilter { values -> values["emote"] == it.requireString("name") } })
@@ -185,26 +188,29 @@ class Extensions {
         assertEquals(listOf("{emote}"), added.args)
         assertEquals(Lucky(3), added.require?.require?.single()?.condition, "the gate is read like any other")
         assertEquals(Activator.Join(), menu.openWith[1], "the built-in ones are read as before")
-        val values = com.typesafe.config.ConfigFactory.parseString(added.values).root().unwrapped()
-        assertEquals(mapOf<String, Any?>("name" to "wave", "repeat" to 2), values, "only the plugin's own keys are left for it")
+        assertEquals(
+            mapOf<String, Any?>("name" to "wave", "repeat" to 2),
+            ConfigFactory.parseString(added.values).root().unwrapped(),
+            "only the plugin's own keys are left for it",
+        )
     }
 
     @Test
-    fun anAddedActivatorOnlyFiresWhenItsFilterAgrees() {
+    fun `an added activator only fires when its filter agrees`() {
         val registry = registry()
         registry.addActivator(owner, "test:emote", ActivatorType { ActivatorFilter { values -> values["emote"] == it.requireString("name") } })
         val menu = MenuFormat(registry.module, registry.externalNames, registry.activatorNames).decode("""
             title = x
             open-with = [{ type = "test:emote", name = wave }, { type = "test:emote", name = bow }]
         """.trimIndent())
-        val index = ActivatorIndex(mapOf("m" to menu.openWith)) { registry.activator(it.name)?.create(Settings(com.typesafe.config.ConfigFactory.parseString(it.values).root().unwrapped())) }
+        val index = ActivatorIndex(mapOf("m" to menu.openWith)) { registry.activator(it.name)?.create(Settings(ConfigFactory.parseString(it.values).root().unwrapped())) }
         assertEquals(2, index.added.size)
         assertEquals(listOf(true, false), index.added.map { it.filter.matches(mapOf("emote" to "wave")) })
         assertEquals(0, ActivatorIndex(mapOf("m" to menu.openWith)).added.size, "no plugin, no activator")
     }
 
     @Test
-    fun anAddedActivatorGoesWithItsPlugin() {
+    fun `an added activator goes with its plugin`() {
         val registry = registry()
         registry.addActivator(owner, "test:emote", ActivatorType { ActivatorFilter { true } })
         assertFailsWith<IllegalArgumentException> { registry.addActivator(owner, "test:emote", ActivatorType { ActivatorFilter { true } }) }
@@ -216,8 +222,8 @@ class Extensions {
     }
 
     @Test
-    fun addedItemPropertiesAreReadFromObjectsAndScalarsAndShareNamesWithActions() {
-        val registry = registry().also { mc.xalitoria.menu.paper.catalog.Catalogs.register(it) }
+    fun `added item properties are read from objects and scalars and share names with actions`() {
+        val registry = registry().also { Catalogs.register(it) }
         registry.addAction(owner, "test:tag", rewardType)
         registry.addItemProperty(owner, "test:tag", tagPropType, mapOf("key" to "quest", "value" to "intro"))
         registry.addItemProperty(owner, "test:flag", ItemPropertyType { TagProp("flag", it.requireString("value")) })
@@ -226,8 +232,7 @@ class Extensions {
         assertEquals(emptyMap(), registry.itemPropertyInfo["test:flag"])
 
         val format = MenuFormat(registry.module, registry.externalNames, registry.activatorNames, registry.propertyNames)
-        val read = format.decodeChecked(
-            """
+        val read = format.decodeChecked("""
             title = "x"
             items.a {
               material = stone
@@ -244,8 +249,7 @@ class Extensions {
                 "test:tag" { key = "page", value = "{value}" }
               }
             }
-            """.trimIndent(),
-        )
+        """.trimIndent())
         assertEquals(emptyList(), read.warnings)
         val item = read.menu.items.getValue("a")
         assertEquals(TagProp("quest", "intro"), item.properties["test:tag"])
@@ -255,13 +259,13 @@ class Extensions {
     }
 
     @Test
-    fun unknownOrBrokenItemPropertiesReportClearErrorsAndGoWithTheirOwner() {
+    fun `unknown or broken item properties report clear errors and go with their owner`() {
         val registry = registry()
         registry.addItemProperty(owner, "test:tag", tagPropType)
         val format = MenuFormat(registry.module, registry.externalNames, registry.activatorNames, registry.propertyNames)
 
         // Unknown namespaced property fails with suggestion.
-        val unknown = assertFailsWith<mc.xalitoria.menu.paper.format.MenuFormatException> {
+        val unknown = assertFailsWith<MenuFormatException> {
             format.decode("""title = x\nitems.a { material = stone, slot = 0, "test:tga" { value = "v" } }""".replace("\\n", "\n"))
         }
         assertTrue("is not an item property" in unknown.message!! && "did you mean 'test:tag'?" in unknown.message!!, unknown.message)
@@ -274,8 +278,7 @@ class Extensions {
 
         // ValidatedItemProperty reports non-fatal problems.
         val badItem = format.decode("""title = x\nitems.a { material = stone, slot = 0, "test:tag" { value = "bad" } }""".replace("\\n", "\n")).items.getValue("a")
-        val prop = badItem.properties.getValue("test:tag") as ValidatedItemProperty
-        assertEquals(listOf("'bad' is not allowed"), prop.validate())
+        assertEquals(listOf("'bad' is not allowed"), (badItem.properties.getValue("test:tag") as ValidatedItemProperty).validate())
 
         // Writing raw `properties` on an item produces a warning.
         val rawProps = format.decodeChecked("""title = x\nitems.a { material = stone, slot = 0, properties {} }""".replace("\\n", "\n"))
@@ -291,17 +294,17 @@ class Extensions {
     }
 
     @Test
-    fun addedCompletersExpandInMenuArgsAndGoWithTheirOwner() {
+    fun `added completers expand in menu args and go with their owner`() {
         val registry = registry()
-        registry.addCompleter(owner, "test:kits", Completer { listOf("tools", "dtools", "firework") })
+        registry.addCompleter(owner, "test:kits", Completer { ["tools", "dtools", "firework"] })
         assertEquals(setOf("test:kits"), registry.completerNames)
-        val sender = Proxy.newProxyInstance(org.bukkit.command.CommandSender::class.java.classLoader, arrayOf(org.bukkit.command.CommandSender::class.java)) { _, _, _ -> null } as org.bukkit.command.CommandSender
-        val complete = mapOf("kit" to listOf("@test:kits"))
+        val sender = Proxy.newProxyInstance(CommandSender::class.java.classLoader, arrayOf(CommandSender::class.java)) { _, _, _ -> null } as CommandSender
+        val complete = mapOf("kit" to ["@test:kits"])
         val expand: (String) -> Collection<String> = { kind -> registry.completer(kind.removePrefix("@"))?.suggest(sender).orEmpty() }
-        assertEquals(listOf("tools", "dtools", "firework"), mc.xalitoria.menu.paper.runtime.MenuArgs.suggestions(listOf("kit"), complete, listOf(""), expand))
-        assertEquals(listOf("dtools"), mc.xalitoria.menu.paper.runtime.MenuArgs.suggestions(listOf("kit"), complete, listOf("dt"), expand))
-        assertFailsWith<IllegalArgumentException> { registry.addCompleter(owner, "test:kits", Completer { emptyList() }) }
-        assertFailsWith<IllegalArgumentException> { registry.addCompleter(owner, "kits", Completer { emptyList() }) }
+        assertEquals(listOf("tools", "dtools", "firework"), MenuArgs.suggestions(["kit"], complete, [""], expand))
+        assertEquals(listOf("dtools"), MenuArgs.suggestions(["kit"], complete, ["dt"], expand))
+        assertFailsWith<IllegalArgumentException> { registry.addCompleter(owner, "test:kits", Completer { [] }) }
+        assertFailsWith<IllegalArgumentException> { registry.addCompleter(owner, "kits", Completer { [] }) }
         assertTrue(registry.removeAll(owner))
         assertEquals(emptySet(), registry.completerNames)
         assertEquals(null, registry.completer("test:kits"))

@@ -2,12 +2,17 @@ package mc.xalitoria.menu.paper.command
 
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.arguments.StringArgumentType.getString
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
-import com.xalitoria.util.bukkit.visiblePlayerNames
-import com.xalitoria.util.message.*
+import com.xalitoria.util.paper.visiblePlayerNames
+import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.info
+import com.xalitoria.util.message.warn
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.runtime.MenuArgs
 import org.bukkit.command.CommandSender
@@ -33,23 +38,26 @@ object OpenCommands {
         // Plugins and extensions may have registered folders of menus since the labels were first read.
         plugin.menus.scan()
         val labels = plugin.menus.registered()
-        claim(labels.keys)
+        // Free labels another plugin already holds: Paper never replaces another plugin's command, and a menu command should win.
+        val known = plugin.server.commandMap.knownCommands
+        val replaced = labels.keys.filter { label ->
+            val holder = known.remove(label) ?: return@filter false
+            (holder as? PluginIdentifiableCommand)?.plugin.let { it != null && it != plugin }
+        }
+        if (replaced.isNotEmpty()) plugin.logger info "/${replaced.joinToString(", /")} now open XaliMenu's menus instead of another plugin's command."
         for ((key, value) in labels) {
-            val taken = registrar.register(node(key, value), "Opens the menu $value", emptyList())
+            val node = literal(key)
+                .executes { open(it.source, value, "") }
+                .then(argument("args", StringArgumentType.greedyString())
+                    .suggests { ctx, builder -> suggest(ctx.source.sender, value, builder) }
+                    .executes { open(it.source, value, getString(it, "args")) }
+                )
+                .build()
+            val taken = registrar.register(node, "Opens the menu $value", emptyList())
             if (key !in taken) plugin.logger warn "/$key could not be registered for the menu '$value'; it is still /xalimenu:$key."
         }
         registered = labels.keys
     }
-
-    private fun node(label: String, menu: String) = Commands
-        .literal(label)
-        .executes { ctx -> open(ctx.source, menu, "") }
-        .then(Commands
-            .argument("args", StringArgumentType.greedyString())
-            .suggests { ctx, builder -> suggest(ctx.source.sender, menu, builder) }
-            .executes { ctx -> open(ctx.source, menu, StringArgumentType.getString(ctx, "args")) }
-        )
-        .build()
 
     /** The words for the argument being typed; they replace only that word, not the ones before it. */
     private fun suggest(sender: CommandSender, menu: String, builder: SuggestionsBuilder): CompletableFuture<Suggestions> {
@@ -64,31 +72,17 @@ object OpenCommands {
             }
         }
         val word = builder.createOffset(builder.start + typed.length - words.last().length)
-        offered.forEach { word.suggest(it) }
+        offered.forEach(word::suggest)
         return word.buildFuture()
     }
 
     private fun open(source: CommandSourceStack, menu: String, args: String): Int {
-        val player = source.sender as? Player
-        if (player == null) {
+        val player = source.sender as? Player ?: run {
             source.sender fail plugin.messageConfig.data.commands.menu.playerOnly
             return Command.SINGLE_SUCCESS
         }
         // Looked up again by name, so a menu reloaded since the command was registered is the one that opens.
         plugin.menus.open(player, menu, args.split(' ').filter { it.isNotEmpty() })
         return Command.SINGLE_SUCCESS
-    }
-
-    /**
-     * Frees [labels] that another plugin already holds. Paper never replaces a plugin's command with another plugin's,
-     * and a menu for `/shop` is meant to win over any other `/shop`.
-     */
-    private fun claim(labels: Collection<String>) {
-        val known = plugin.server.commandMap.knownCommands
-        val taken = labels.filter { label ->
-            val holder = known.remove(label) ?: return@filter false
-            (holder as? PluginIdentifiableCommand)?.plugin.let { it != null && it != plugin }
-        }
-        if (taken.isNotEmpty()) plugin.logger info "/${taken.joinToString(", /")} now open XaliMenu's menus instead of another plugin's command."
     }
 }

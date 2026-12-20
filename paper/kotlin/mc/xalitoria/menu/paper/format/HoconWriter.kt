@@ -26,7 +26,7 @@ internal object HoconWriter {
 
     private fun body(obj: ConfigObject, indent: String): String = keys(obj).joinToString("") { key ->
         val value = obj.getValue(key)
-        if (value.valueType() == OBJECT && (holdsObjects(value as ConfigObject) || inline(value) == null)) {
+        if (value.valueType() == OBJECT && ((value as ConfigObject).values.any { it.valueType() == OBJECT && (it as ConfigObject).isNotEmpty() } || inline(value) == null)) {
             "$indent${label(key)} {\n${body(value, indent + INDENT)}$indent}\n"
         } else {
             "$indent${label(key)} = ${value(value, indent)}\n"
@@ -41,15 +41,17 @@ internal object HoconWriter {
         else -> "{\n${body(value as ConfigObject, indent + INDENT)}$indent}"
     }
 
-    /** Whether [obj] has an object (that isn't empty) among its values: a map of things, not one thing. */
-    private fun holdsObjects(obj: ConfigObject): Boolean = obj.values.any { it.valueType() == OBJECT && (it as ConfigObject).isNotEmpty() }
-
     /** A long list of numbers (the slots of a menu) filled in lines, not one number to a line. */
     private fun numbers(items: List<String>, indent: String): String {
         val lines = mutableListOf<String>()
         var line = ""
         for (item in items) {
-            if (line.isNotEmpty() && (indent + INDENT + line + ", " + item + ",").length > WIDTH) { lines += "$line,"; line = item } else line = if (line.isEmpty()) item else "$line, $item"
+            if (line.isNotEmpty() && (indent + INDENT + line + ", " + item + ",").length > WIDTH) {
+                lines += "$line,"
+                line = item
+            } else {
+                line = if (line.isEmpty()) item else "$line, $item"
+            }
         }
         lines += line
         return lines.joinToString("", "[\n", "$indent]") { "${indent + INDENT}$it\n" }
@@ -64,12 +66,12 @@ internal object HoconWriter {
                 val obj = value as ConfigObject
                 val entries = keys(obj).map { key -> inline(obj.getValue(key))?.let { "${label(key)} = $it" } }
                 if (null in entries) return null
-                if (entries.isEmpty()) "{}" else entries.joinToString(", ", "{ ", " }")
+                if (entries.isEmpty()) "{}" else entries.joinToString(prefix = "{ ", postfix = " }")
             }
             LIST -> {
                 val items = (value as Iterable<*>).map { inline(it as ConfigValue) }
                 if (null in items) return null
-                items.joinToString(", ", "[", "]")
+                items.joinToString(prefix = "[", postfix = "]")
             }
             else -> value.unwrapped().toString()
         }

@@ -64,7 +64,7 @@ class SchemaBuilder(
             "Activator" to serializer<Activator>().descriptor,
         )
         // Walking a variant can reach more bases and more variants, so go on until nothing is new.
-        for (entry in baseDescriptors) base(entry.key, entry.value)
+        for ((key, value) in baseDescriptors) base(key, value)
         return SchemaFile(
             version = version,
             root = root,
@@ -91,8 +91,11 @@ class SchemaBuilder(
 
     private fun define(id: String, descriptor: SerialDescriptor, base: String? = null): String {
         if (id in types) return id
-        types[id] = TypeDef(fields = emptyList()) // Breaks a cycle of classes that refer to each other.
+        types[id] = TypeDef(fields = []) // Breaks a cycle of classes that refer to each other.
         val source = docs.find(descriptor.serialName.removeSuffix("?"), base)
+        val renames = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
+            .associateWith(::kebab)
+            .filter { [prop, key] -> prop != key }
         val fields = (0 until descriptor.elementsCount).mapNotNull { index ->
             val property = descriptor.getElementName(index)
             // Packed custom item properties are written under their own namespaced keys (`"plugin:name"`), not under `properties`.
@@ -106,56 +109,73 @@ class SchemaBuilder(
                 ?: withinRange?.min?.takeIf { it.isFinite() }?.let(::JsonPrimitive)
             val max = within?.max?.takeIf { it != Long.MAX_VALUE }?.let(::JsonPrimitive)
                 ?: withinRange?.max?.takeIf { it.isFinite() }?.let(::JsonPrimitive)
+            val fieldDesc = descriptor.getElementDescriptor(index)
+            val isEnum = fieldDesc.kind == SerialKind.ENUM
+            val elementIsEnum = fieldDesc.kind == StructureKind.LIST && fieldDesc.getElementDescriptor(0).kind == SerialKind.ENUM
             FieldDef(
                 key = kebab(property),
-                type = typeOf(descriptor.getElementDescriptor(index)),
+                type = typeOf(fieldDesc),
                 required = !descriptor.isElementOptional(index),
-                default = documented?.default?.let { literal(it) },
+                default = documented?.default?.let { literal(it, isEnum = isEnum, elementIsEnum = elementIsEnum) },
                 min = min,
                 max = max,
-                doc = documented?.doc?.takeIf { it.isNotEmpty() },
+                doc = documented?.doc?.takeIf { it.isNotEmpty() }?.let { kebabDocRefs(it, renames) },
             )
         }
-        types[id] = TypeDef(doc = source?.doc?.takeIf { it.isNotEmpty() }, fields = fields)
+        types[id] = TypeDef(doc = source?.doc?.takeIf { it.isNotEmpty() }?.let { kebabDocRefs(it, renames) }, fields = fields)
         return id
     }
 
-    private fun typeOf(descriptor: SerialDescriptor): FieldType = when {
-        descriptor.serialName.contains("Duration") -> FieldType.Time
-        // A number or a switch that may be written as text with placeholders: the editor offers a box that takes either.
-        descriptor.serialName.contains("DynamicInt") -> DynamicType("int")
-        descriptor.serialName.contains("DynamicBoolean") -> DynamicType("boolean")
-        descriptor.kind is PrimitiveKind -> when (descriptor.kind) {
-            PrimitiveKind.BOOLEAN -> FieldType.Switch
-            PrimitiveKind.BYTE, PrimitiveKind.SHORT, PrimitiveKind.INT, PrimitiveKind.LONG -> FieldType.Whole
-            PrimitiveKind.FLOAT, PrimitiveKind.DOUBLE -> FieldType.Decimal
-            else -> FieldType.Text
+    private fun typeOf(descriptor: SerialDescriptor): FieldType {
+        val serial = descriptor.serialName.removeSuffix("?")
+        return when {
+            serial in DURATION_SERIAL_NAMES -> FieldType.Time
+            // A number or a switch that may be written as text with placeholders: the editor offers a box that takes either.
+            serial == DYNAMIC_INT_SERIAL -> DynamicType("int")
+            serial == DYNAMIC_BOOLEAN_SERIAL -> DynamicType("boolean")
+            descriptor.kind is PrimitiveKind -> when (descriptor.kind) {
+                PrimitiveKind.BOOLEAN -> FieldType.Switch
+                PrimitiveKind.BYTE, PrimitiveKind.SHORT, PrimitiveKind.INT, PrimitiveKind.LONG -> FieldType.Whole
+                PrimitiveKind.FLOAT, PrimitiveKind.DOUBLE -> FieldType.Decimal
+                else -> FieldType.Text
+            }
+            descriptor.kind == SerialKind.ENUM -> EnumType(descriptor.elementNames.toList())
+            descriptor.kind == StructureKind.LIST -> ListType(typeOf(descriptor.getElementDescriptor(0)))
+            descriptor.kind == StructureKind.MAP -> MapType(typeOf(descriptor.getElementDescriptor(1)))
+            descriptor.kind == PolymorphicKind.OPEN -> {
+                val name = descriptor.serialName.substringAfter('<').substringBefore('>')
+                val baseClass = when (name) {
+                    "Action" -> Action::class
+                    "Condition" -> Condition::class
+                    "Catalog" -> Catalog::class
+                    else -> error("The editor does not know the base '$name'")
+                }
+                base(name, PolymorphicSerializer(baseClass).descriptor)
+                PolyType(name)
+            }
+            descriptor.kind == PolymorphicKind.SEALED -> {
+                val name = typeId(descriptor)
+                base(name, descriptor)
+                PolyType(name)
+            }
+            descriptor.kind == StructureKind.CLASS || descriptor.kind == StructureKind.OBJECT -> ObjectType(describe(descriptor))
+            else -> FieldType.Anything
         }
-        descriptor.kind == SerialKind.ENUM -> EnumType(descriptor.elementNames.toList())
-        descriptor.kind == StructureKind.LIST -> ListType(typeOf(descriptor.getElementDescriptor(0)))
-        descriptor.kind == StructureKind.MAP -> MapType(typeOf(descriptor.getElementDescriptor(1)))
-        descriptor.kind == PolymorphicKind.OPEN -> {
-            val name = descriptor.serialName.substringAfter('<').substringBefore('>')
-            base(name, PolymorphicSerializer(baseClass(name)).descriptor)
-            PolyType(name)
-        }
-        descriptor.kind == PolymorphicKind.SEALED -> {
-            val name = typeId(descriptor)
-            base(name, descriptor)
-            PolyType(name)
-        }
-        descriptor.kind == StructureKind.CLASS || descriptor.kind == StructureKind.OBJECT -> ObjectType(describe(descriptor))
-        else -> FieldType.Anything
-    }
-
-    private fun baseClass(name: String) = when (name) {
-        "Action" -> Action::class
-        "Condition" -> Condition::class
-        "Catalog" -> Catalog::class
-        else -> error("The editor does not know the base '$name'")
     }
 
     companion object {
+        private val DURATION_SERIAL_NAMES = setOf("net.xalitoria.menu.model.Duration", "kotlin.time.Duration")
+        private const val DYNAMIC_INT_SERIAL = "net.xalitoria.menu.model.DynamicInt"
+        private const val DYNAMIC_BOOLEAN_SERIAL = "net.xalitoria.menu.model.DynamicBoolean"
+
+        private val DYNAMIC_WRAPPER = Regex("""Dynamic\w+\((.*)\)""")
+        private val INT_LITERAL = Regex("""-?\d[\d_]*[Ll]?""")
+        private val FLOAT_LITERAL = Regex("""-?\d[\d_]*(?:\.\d+[Ff]?|[Ff])""")
+        private val DURATION_LITERAL = Regex("""(\d+)\.(seconds|minutes|milliseconds)""")
+        private val QUALIFIED_ENUM = Regex("""[\w.]+\.([A-Z][A-Z0-9_]*)""")
+        private val ENUM_IDENT = Regex("""[A-Z][A-Z0-9_]*""")
+        private val INLINE_CODE = Regex("""`([a-z][A-Za-z0-9]*)`""")
+
         /** `dynamicAmount` is written `dynamic-amount` in menu files. */
         fun kebab(property: String): String = buildString {
             for ([i, c] in property.withIndex()) {
@@ -163,25 +183,116 @@ class SchemaBuilder(
             }
         }
 
-        /** The default of a property as JSON, for the literals that can be shown; null for an expression. */
-        fun literal(expression: String): JsonElement? {
+        /** Rewrites backtick-quoted Kotlin camelCase property references to their HOCON kebab-case key names outside code fences. */
+        internal fun kebabDocRefs(doc: String, renames: Map<String, String>): String {
+            if (renames.isEmpty()) return doc
+            var inFence = false
+            return doc.lines().joinToString("\n") { line ->
+                if (line.trimStart().startsWith("```")) {
+                    inFence = !inFence
+                    line
+                } else if (inFence) {
+                    line
+                } else {
+                    INLINE_CODE.replace(line) { m -> renames[m.groupValues[1]]?.let { "`$it`" } ?: m.value }
+                }
+            }
+        }
+
+        /** The default of a property as JSON, for literals that can be represented; null for expressions. */
+        fun literal(expression: String, isEnum: Boolean = false, elementIsEnum: Boolean = false): JsonElement? {
             val text = expression.trim()
-            Regex("""Dynamic\w+\((.*)\)""").matchEntire(text)?.let { return literal(it.groupValues[1]) }
+            DYNAMIC_WRAPPER.matchEntire(text)?.let { return literal(it.groupValues[1], isEnum, elementIsEnum) }
             return when {
-                text == "[]" || text == "emptyList()" -> JsonArray(emptyList())
+                text == "null" -> null
+                text == "[]" || text == "emptyList()" -> JsonArray([])
                 text == "emptyMap()" -> JsonObject(emptyMap())
                 text == "true" -> JsonPrimitive(true)
                 text == "false" -> JsonPrimitive(false)
-                text.startsWith("\"") && text.endsWith("\"") && text.length >= 2 -> JsonPrimitive(text.substring(1, text.length - 1))
-                Regex("""-?\d[\d_]*[Ll]?""").matches(text) -> JsonPrimitive(text.removeSuffix("L").removeSuffix("l").replace("_", "").toLong())
-                Regex("""-?\d[\d_]*(?:\.\d+[Ff]?|[Ff])""").matches(text) -> JsonPrimitive(text.removeSuffix("f").removeSuffix("F").replace("_", "").toDouble())
-                Regex("""(\d+)\.(seconds|minutes|milliseconds)""").matches(text) -> {
+                text.startsWith("\"") -> parseStringLiteral(text)?.let(::JsonPrimitive)
+                INT_LITERAL.matches(text) -> text.removeSuffix("L").removeSuffix("l").replace("_", "").toLongOrNull()?.let(::JsonPrimitive)
+                FLOAT_LITERAL.matches(text) -> text.removeSuffix("f").removeSuffix("F").replace("_", "").toDoubleOrNull()?.let(::JsonPrimitive)
+                DURATION_LITERAL.matches(text) -> {
                     val [n, unit] = text.split('.')
                     JsonPrimitive(n + when (unit) { "seconds" -> "s"; "minutes" -> "m"; else -> "ms" })
                 }
-                Regex("""[\w.]+\.([A-Z][A-Z0-9_]*)""").matches(text) -> JsonPrimitive(text.substringAfterLast('.'))
+                QUALIFIED_ENUM.matches(text) -> JsonPrimitive(text.substringAfterLast('.'))
+                isEnum && ENUM_IDENT.matches(text) -> JsonPrimitive(text)
+                text.startsWith("[") && text.endsWith("]") -> {
+                    val inner = text.substring(1, text.length - 1).trim()
+                    if (inner.isEmpty()) JsonArray([])
+                    else {
+                        val parts = splitTopLevel(inner) ?: return null
+                        val items = parts.mapNotNull { literal(it, isEnum = elementIsEnum) }
+                        if (items.size == parts.size) JsonArray(items) else null
+                    }
+                }
                 else -> null
             }
+        }
+
+        private fun parseStringLiteral(text: String): String? {
+            if (text.length < 2 || !text.startsWith("\"") || !text.endsWith("\"")) return null
+            val out = StringBuilder(text.length - 2)
+            var i = 1
+            while (i < text.length - 1) {
+                val c = text[i]
+                if (c == '"') return null // Reject unescaped inner quotes such as `"a" + "b"`.
+                if (c == '\\') {
+                    i++
+                    if (i >= text.length - 1) return null
+                    when (val esc = text[i]) {
+                        '"', '\\', '\'', '$' -> out.append(esc)
+                        'n' -> out.append('\n')
+                        'r' -> out.append('\r')
+                        't' -> out.append('\t')
+                        'b' -> out.append('\b')
+                        else -> return null
+                    }
+                } else {
+                    out.append(c)
+                }
+                i++
+            }
+            return out.toString()
+        }
+
+        private fun splitTopLevel(inner: String): List<String>? {
+            val parts = mutableListOf<String>()
+            val current = StringBuilder()
+            var depth = 0
+            var inString = false
+            var i = 0
+            while (i < inner.length) {
+                val c = inner[i]
+                when {
+                    inString -> {
+                        current.append(c)
+                        if (c == '\\') {
+                            i++
+                            if (i >= inner.length) return null
+                            current.append(inner[i])
+                        } else if (c == '"') {
+                            inString = false
+                        }
+                    }
+                    c == '"' -> { inString = true; current.append(c) }
+                    c in "([{" -> { depth++; current.append(c) }
+                    c in ")]}" -> { depth--; if (depth < 0) return null; current.append(c) }
+                    c == ',' && depth == 0 -> {
+                        val item = current.toString().trim()
+                        if (item.isEmpty()) return null
+                        parts += item
+                        current.clear()
+                    }
+                    else -> current.append(c)
+                }
+                i++
+            }
+            if (inString || depth != 0) return null
+            val tail = current.toString().trim()
+            if (tail.isNotEmpty()) parts += tail
+            return parts
         }
     }
 }

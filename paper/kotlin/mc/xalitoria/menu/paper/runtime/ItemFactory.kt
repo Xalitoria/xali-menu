@@ -15,9 +15,12 @@ import io.papermc.paper.registry.TypedKey
 import io.papermc.paper.registry.set.RegistrySet
 import io.papermc.paper.registry.tag.TagKey
 import mc.xalitoria.menu.paper.XaliMenu
+import mc.xalitoria.menu.paper.format.Suggest
+import mc.xalitoria.menu.paper.hook.ListsItems
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.util.TriState
+import net.xalitoria.menu.ValidatedItemProperty
 import net.xalitoria.menu.model.AttributeOperation
 import net.xalitoria.menu.model.Item
 import net.xalitoria.menu.model.Trim
@@ -28,6 +31,7 @@ import org.bukkit.FireworkEffect
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.attribute.AttributeModifier
+import org.bukkit.block.BlockType
 import org.bukkit.block.banner.Pattern
 import org.bukkit.entity.TropicalFish
 import org.bukkit.inventory.EquipmentSlot
@@ -44,9 +48,11 @@ import org.bukkit.inventory.meta.FireworkMeta
 import org.bukkit.inventory.meta.PotionMeta
 import org.bukkit.inventory.meta.TropicalFishBucketMeta
 import org.bukkit.inventory.meta.trim.ArmorTrim
+import org.bukkit.persistence.PersistentDataType
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionType
 import java.util.concurrent.ConcurrentHashMap
+import net.xalitoria.menu.model.FireworkEffect as ModelFireworkEffect
 
 /** Builds the stack an [Item] shows as. Anything that cannot be resolved is skipped (and noted by [validate]) rather than failing the menu. */
 class ItemFactory(private val plugin: XaliMenu) {
@@ -56,14 +62,9 @@ class ItemFactory(private val plugin: XaliMenu) {
      * inside the same metadata pass (avoiding a second `editMeta` clone) and static vanilla templates are cached.
      */
     fun build(item: Item, ctx: Context, markDisplay: Boolean = false, loaded: () -> Unit = {}): ItemStack = try {
-        if (markDisplay && isStaticItem(item)) {
-            staticDisplayCache[item]?.let { return it.clone() }
-        }
+        if (markDisplay && isStaticItem(item)) staticDisplayCache[item]?.let { return it.clone() }
         val built = construct(item, ctx, markDisplay, loaded)
-        if (markDisplay && built.second && isStaticItem(item)) {
-            if (staticDisplayCache.size >= MAX_STATIC_ITEMS) staticDisplayCache.clear()
-            staticDisplayCache[item] = built.first.clone()
-        }
+        if (markDisplay && built.second && isStaticItem(item)) staticDisplayCache.put(item, built.first.clone())
         built.first
     } catch (e: RuntimeException) {
         // One item that cannot be made must not take the whole menu down with it; it shows as a barrier, and is noted once.
@@ -80,7 +81,7 @@ class ItemFactory(private val plugin: XaliMenu) {
     }
 
     private val failed = ConcurrentHashMap.newKeySet<String>()
-    private val staticDisplayCache = ConcurrentHashMap<Item, ItemStack>()
+    private val staticDisplayCache = TwoGenCache<Item, ItemStack>(MAX_STATIC_ITEMS)
 
     /** Clears one-time item resolution warnings (for example after ItemsAdder finishes async data loading). */
     fun clearWarnings() = failed.clear()
@@ -97,12 +98,12 @@ class ItemFactory(private val plugin: XaliMenu) {
         if (prefix == "head" || prefix == "texture" || spec.isBlank() || !failed.add("no item: $spec")) return
         val source = plugin.registry.sources[prefix]
         val [what, candidates] = if (source != null) {
-            "an item of $prefix" to ((source as? mc.xalitoria.menu.paper.hook.ListsItems)?.let { runCatching { it.ids() }.getOrNull() }.orEmpty())
+            "an item of $prefix" to ((source as? ListsItems)?.let { runCatching { it.ids() }.getOrNull() }.orEmpty())
         } else {
             "an item of the game" to RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).map { it.key().value() }
         }
         val word = if (source != null) spec.substringAfter(':') else spec.substringAfter(':').lowercase()
-        plugin.logger.warning("Item '${item.material}' of menu '${ctx.menu}' isn't $what${mc.xalitoria.menu.paper.format.Suggest.hint(word, candidates)}, so it is shown as a barrier")
+        plugin.logger.warning("Item '${item.material}' of menu '${ctx.menu}' isn't $what${Suggest.hint(word, candidates)}, so it is shown as a barrier")
     }
 
     private fun construct(item: Item, ctx: Context, markDisplay: Boolean, loaded: () -> Unit): Pair<ItemStack, Boolean> {
@@ -118,9 +119,7 @@ class ItemFactory(private val plugin: XaliMenu) {
 
         val deferMarkDisplay = markDisplay && (!item.nbt.isNullOrBlank() || item.properties.isNotEmpty())
         stack.editMeta { meta ->
-            if (markDisplay && !deferMarkDisplay) {
-                meta.persistentDataContainer.set(MenuClicks.MENU_ITEM_MARK, org.bukkit.persistence.PersistentDataType.BYTE, 1)
-            }
+            if (markDisplay && !deferMarkDisplay) meta.persistentDataContainer.set(MenuClicks.MENU_ITEM_MARK, PersistentDataType.BYTE, 1)
             item.name?.let { meta.displayName(ctx.component(it).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
             if (item.lore.isNotEmpty()) meta.lore(item.lore.map { line ->
                 ctx.component(line).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
@@ -212,12 +211,12 @@ class ItemFactory(private val plugin: XaliMenu) {
             val spec = if (snbt.startsWith("[") && snbt.endsWith("]")) snbt else "[custom_data=$snbt]"
             stack = Bukkit.getUnsafe().modifyItemStack(stack, spec)
         }
-        for (entry in item.properties) {
+        for ((key, value) in item.properties) {
             try {
-                entry.value.apply(stack, ctx)
+                value.apply(stack, ctx)
             } catch (e: RuntimeException) {
-                if (failed.add("property:${entry.key}:$e")) {
-                    plugin.logger.warning("Item property '${entry.key}' on '${item.material}' in menu '${ctx.menu}' failed: ${e.message}")
+                if (failed.add("property:$key:$e")) {
+                    plugin.logger.warning("Item property '$key' on '${item.material}' in menu '${ctx.menu}' failed: ${e.message}")
                 }
             }
         }
@@ -249,13 +248,18 @@ class ItemFactory(private val plugin: XaliMenu) {
         item.tool?.let { spec ->
             spec.rules.forEach { rule ->
                 if (rule.blocks.isEmpty()) problems += "a tool rule needs blocks"
-                rule.blocks.filter { entry -> blocks(listOf(entry)).isEmpty() }.forEach { problems += "tool rule: '$it' isn't a block or a tag of blocks" }
+                rule.blocks.filter { entry -> blocks([entry]).isEmpty() }.forEach { problems += "tool rule: '$it' isn't a block or a tag of blocks" }
             }
         }
         // Numbers written in a file are limited by `@Within` on the model, which the file check tells with a path and a line; here only what a file cannot show.
-        for (entry in listOf("amount" to item.amount, "model" to item.model, "damage" to item.damage, "max-stack-size" to item.maxStackSize)) {
-            val value = entry.second
-            if (value != null && value.fixed == null && !hasPlaceholder(value.text)) problems += "${entry.first} '${value.text}' isn't a number"
+        val dynamicNumbers = listOf(
+            "amount"         to item.amount,
+            "model"          to item.model,
+            "damage"         to item.damage,
+            "max-stack-size" to item.maxStackSize,
+        )
+        for ([label, value] in dynamicNumbers) {
+            if (value != null && value.fixed == null && !hasPlaceholder(value.text)) problems += "$label '${value.text}' isn't a number"
         }
         item.firework?.let { firework ->
             firework.effects.flatMap { it.colors + it.fade }.filter { parseColor(it) == null }.forEach { problems += "firework color '$it' isn't #rrggbb" }
@@ -265,14 +269,14 @@ class ItemFactory(private val plugin: XaliMenu) {
             if (runCatching { TropicalFish.Pattern.valueOf(fish.pattern.uppercase()) }.isFailure) problems += "fish pattern '${fish.pattern}' doesn't exist"
             listOf(fish.bodyColor, fish.patternColor).filter { runCatching { DyeColor.valueOf(it.uppercase()) }.isFailure }.forEach { problems += "fish color '$it' doesn't exist" }
         }
-        for (entry in item.properties) {
-            val property = entry.value as? net.xalitoria.menu.ValidatedItemProperty ?: continue
-            val found = try {
+        for ((key, value) in item.properties) {
+            val property = value as? ValidatedItemProperty ?: continue
+            val found: List<String> = try {
                 property.validate()
             } catch (e: RuntimeException) {
-                listOf("validation failed: ${e.message ?: e::class.java.simpleName}")
+                ["validation failed: ${e.message ?: e::class.java.simpleName}"]
             }
-            found.forEach { problems += "${entry.key}: $it" }
+            found.forEach { problems += "$key: $it" }
         }
         return problems
     }
@@ -284,7 +288,7 @@ class ItemFactory(private val plugin: XaliMenu) {
             prefix == "head" || prefix == "texture" ->
                 if (probe) ItemStack(Material.PLAYER_HEAD) else plugin.heads.head(spec, loaded)
             prefix in plugin.registry.sources -> if (probe) ItemStack(Material.BARRIER) else runCatching { plugin.registry.sources.getValue(prefix).item(spec.substringAfter(':')) }.getOrNull()?.clone()
-            else -> material(spec)?.let { ItemStack(it) }
+            else -> material(spec)?.let(::ItemStack)
         }
     }
 
@@ -338,7 +342,7 @@ class ItemFactory(private val plugin: XaliMenu) {
         private fun namespaced(key: String): NamespacedKey? = NamespacedKey.fromString(key.trim().lowercase())
 
         /** The blocks for keys such as `stone` and tags such as `#minecraft:mineable/pickaxe`; what cannot be found is left out. */
-        private fun blocks(specs: List<String>): List<TypedKey<org.bukkit.block.BlockType>> {
+        private fun blocks(specs: List<String>): List<TypedKey<BlockType>> {
             val registry = RegistryAccess.registryAccess().getRegistry(RegistryKey.BLOCK)
             return specs.flatMap { spec ->
                 val key = namespaced(spec.removePrefix("#")) ?: return@flatMap emptyList()
@@ -359,10 +363,7 @@ class ItemFactory(private val plugin: XaliMenu) {
             AttributeOperation.MULTIPLY_TOTAL -> AttributeModifier.Operation.MULTIPLY_SCALAR_1
         }
 
-        private fun potionType(key: String): PotionType? {
-            val id = namespaced(key) ?: return null
-            return RegistryAccess.registryAccess().getRegistry(RegistryKey.POTION).get(id)
-        }
+        private fun potionType(key: String): PotionType? = namespaced(key)?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.POTION).get(it) }
 
         private fun armorTrim(trim: Trim): ArmorTrim? {
             val registry = RegistryAccess.registryAccess()
@@ -372,7 +373,7 @@ class ItemFactory(private val plugin: XaliMenu) {
         }
 
         /** The burst for [effect], or null if it has no color that can be read. */
-        private fun burst(effect: net.xalitoria.menu.model.FireworkEffect): FireworkEffect? {
+        private fun burst(effect: ModelFireworkEffect): FireworkEffect? {
             val colors = effect.colors.mapNotNull(::parseColor)
             if (colors.isEmpty()) return null
             return FireworkEffect.builder()

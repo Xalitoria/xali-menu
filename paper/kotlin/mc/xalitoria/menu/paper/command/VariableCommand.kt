@@ -2,21 +2,27 @@ package mc.xalitoria.menu.paper.command
 
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.BoolArgumentType
+import com.mojang.brigadier.arguments.BoolArgumentType.getBool
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.arguments.StringArgumentType.getString
 import com.mojang.brigadier.builder.ArgumentBuilder
-import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
-import com.xalitoria.util.bukkit.suggestMatching
-import com.xalitoria.util.bukkit.visiblePlayerNames
-import com.xalitoria.util.message.*
+import com.xalitoria.util.paper.suggestMatching
+import com.xalitoria.util.paper.visiblePlayerNames
+import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.info
+import com.xalitoria.util.message.pass
+import com.xalitoria.util.message.send
+import com.xalitoria.util.message.warn
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import net.xalitoria.menu.Scope
 import net.xalitoria.menu.Variable
 import org.bukkit.command.CommandSender
-import org.bukkit.entity.Player
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -33,123 +39,105 @@ object VariableCommand {
     private val msg get() = plugin.messageConfig.data.commands.variable
     private val noPermission get() = plugin.messageConfig.data.commands.noPermission
 
+    private fun <T : ArgumentBuilder<CommandSourceStack, T>> T.executor(block: CommandContext<CommandSourceStack>.(CommandSender) -> Unit): T =
+        executes { ctx ->
+            val sender = ctx.source.sender
+            if (sender.hasPermission(Permissions.ADMIN)) ctx.block(sender) else sender fail noPermission
+            Command.SINGLE_SUCCESS
+        }
+
     fun register(registrar: Commands) {
-        registrar.register(global().build(), "Reads and changes global variables", listOf("var"))
-        registrar.register(personal().build(), "Reads and changes the variables of a player", listOf("varp"))
-    }
+        literal("xvar")
+            .requires { it.sender.hasPermission(Permissions.ADMIN) }
+            .executor { it send msg.help() }
+            .also { root -> operations { _, _ -> Scope.Global }.forEach(root::then) }
+            .let { registrar.register(it.build(), "Reads and changes global variables", listOf("var")) }
 
-    private fun global(): LiteralArgumentBuilder<CommandSourceStack> = Commands
-        .literal("xvar")
-        .requires { it.sender.hasPermission(Permissions.ADMIN) }
-        .executes { ctx -> help(ctx.source.sender) }
-        .also { root -> operations { _, _ -> Scope.Global }.forEach(root::then) }
-
-    private fun personal(): LiteralArgumentBuilder<CommandSourceStack> = Commands
-        .literal("xvarp")
-        .requires { it.sender.hasPermission(Permissions.ADMIN) }
-        .executes { ctx -> help(ctx.source.sender) }
-        .then(Commands
-            .argument("player", StringArgumentType.word())
-            .suggests { ctx, builder -> builder.suggestMatching(plugin.server.visiblePlayerNames(ctx.source.sender)) }
-            .executes { ctx -> help(ctx.source.sender) }
-            .also { node ->
-                operations { ctx, notify ->
-                    val name = StringArgumentType.getString(ctx, "player")
-                    val id = plugin.server.getPlayerExact(name)?.uniqueId ?: plugin.server.getOfflinePlayerIfCached(name)?.uniqueId
-                    if (id == null && notify) ctx.source.sender fail msg.unknownPlayer(plugin.filler, name)
-                    id?.let { Scope.Player(it) }
-                }.forEach(node::then)
-            }
-        )
-
-    private fun help(sender: CommandSender): Int {
-        if (!sender.hasPermission(Permissions.ADMIN)) sender fail noPermission else sender send msg.help()
-        return Command.SINGLE_SUCCESS
+        literal("xvarp")
+            .requires { it.sender.hasPermission(Permissions.ADMIN) }
+            .executor { it send msg.help() }
+            .then(argument("player", StringArgumentType.word())
+                .suggests { ctx, builder -> builder.suggestMatching(plugin.server.visiblePlayerNames(ctx.source.sender)) }
+                .executor { it send msg.help() }
+                .also { node ->
+                    operations { ctx, notify ->
+                        val name = getString(ctx, "player")
+                        val id = plugin.server.getPlayerExact(name)?.uniqueId ?: plugin.server.getOfflinePlayerIfCached(name)?.uniqueId
+                        if (id == null && notify) ctx.source.sender fail msg.unknownPlayer(plugin.filler, name)
+                        id?.let(Scope::Player)
+                    }.forEach(node::then)
+                }
+            )
+            .let { registrar.register(it.build(), "Reads and changes the variables of a player", listOf("varp")) }
     }
 
     /** The subcommands, which act on what [scope] says (null if it has already told the sender why there is none). */
     private fun operations(scope: (CommandContext<CommandSourceStack>, Boolean) -> Scope?): List<ArgumentBuilder<CommandSourceStack, *>> {
-        fun name() = Commands.argument("name", StringArgumentType.word())
-        fun names(ctx: CommandContext<CommandSourceStack>) = scope(ctx, false)?.let(variables::names).orEmpty()
+        fun name() = argument("name", StringArgumentType.word())
+            .suggests { ctx, builder -> builder.suggestMatching(scope(ctx, false)?.let(variables::names).orEmpty()) }
 
-        /** Runs [action] on the variable [label] if the sender may, there is a scope, and the variable's store is ready. */
-        fun run(ctx: CommandContext<CommandSourceStack>, label: String, action: (CommandSender, Scope) -> Unit): Int {
-            val sender = ctx.source.sender
-            if (!sender.hasPermission(Permissions.ADMIN)) {
-                sender fail noPermission
-                return Command.SINGLE_SUCCESS
-            }
-            val owner = scope(ctx, true) ?: return Command.SINGLE_SUCCESS
-            if (!variables.isAvailable(label)) sender fail msg.unavailable(plugin.filler, label) else action(sender, owner)
-            return Command.SINGLE_SUCCESS
+        /** Runs [action] on the variable [label] if there is a scope and the variable's store is ready. */
+        fun run(ctx: CommandContext<CommandSourceStack>, sender: CommandSender, label: String, action: (Scope) -> Unit) {
+            val owner = scope(ctx, true) ?: return
+            if (!variables.isAvailable(label)) sender fail msg.unavailable(plugin.filler, label) else action(owner)
         }
 
-        fun numeric(literal: String, change: (BigDecimal, BigDecimal) -> BigDecimal) = Commands.literal(literal).then(
-            name()
-                .suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }
-                .then(Commands.argument("amount", StringArgumentType.word()).executes { ctx ->
-                    val label = StringArgumentType.getString(ctx, "name")
-                    val rawAmount = StringArgumentType.getString(ctx, "amount")
+        fun numeric(cmd: String, change: (BigDecimal, BigDecimal) -> BigDecimal) = literal(cmd)
+            .then(name()
+                .then(argument("amount", StringArgumentType.word()).executor { sender ->
+                    val label = getString(this, "name")
+                    val rawAmount = getString(this, "amount")
                     val amount = Variable.parseNumber(rawAmount)
-                    run(ctx, label) { sender, owner ->
-                        if (amount == null) {
-                            sender fail msg.notANumber(plugin.filler, rawAmount)
-                        } else if (variables.change(owner, label) { change(it, amount) }) {
-                            sender pass msg.changed(plugin.filler, label, variables[owner, label]?.value.orEmpty())
-                        } else {
-                            sender fail msg.notANumber(plugin.filler, label)
-                        }
+                    run(this, sender, label) { owner ->
+                        if (amount == null) sender fail msg.notANumber(plugin.filler, rawAmount)
+                        else if (variables.change(owner, label) { change(it, amount) }) sender pass msg.changed(plugin.filler, label, variables[owner, label]?.value.orEmpty())
+                        else sender fail msg.notANumber(plugin.filler, label)
                     }
                 })
-        )
+            )
 
-        val get = Commands.literal("get").then(
-            name().suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }.executes { ctx ->
-                val label = StringArgumentType.getString(ctx, "name")
-                run(ctx, label) { sender, owner ->
-                    val value = variables[owner, label]?.value
-                    if (value == null) sender warn msg.unset(plugin.filler, label) else sender info msg.got(plugin.filler, label, value)
-                }
-            }
-        )
-
-        fun set(ctx: CommandContext<CommandSourceStack>, time: String?, replace: Boolean): Int {
-            val label = StringArgumentType.getString(ctx, "name")
-            val value = StringArgumentType.getString(ctx, "value")
-            val duration = time?.let { Duration.parseOrNull(it) }
-            if (time != null && (duration == null || !duration.isPositive())) {
-                ctx.source.sender fail msg.invalidTime(plugin.filler, time)
-                return Command.SINGLE_SUCCESS
-            }
-            debug("{0} sets {1} to '{2}' (expiry {3}, replace {4})", ctx.source.sender.name, label, value, time, replace)
-            return run(ctx, label) { sender, owner ->
+        fun set(ctx: CommandContext<CommandSourceStack>, sender: CommandSender, time: String?, replace: Boolean) {
+            val label = getString(ctx, "name")
+            val value = getString(ctx, "value")
+            val duration = time?.let(Duration::parseOrNull)
+            if (time != null && (duration == null || !duration.isPositive())) return sender fail msg.invalidTime(plugin.filler, time)
+            debug("{0} sets {1} to '{2}' (expiry {3}, replace {4})", sender.name, label, value, time, replace)
+            run(ctx, sender, label) { owner ->
                 val expiry = duration?.let { Instant.now().plusMillis(it.inWholeMilliseconds) }
                 if (variables.set(owner, label, value, expiry, replace)) sender pass msg.set(plugin.filler, label, value)
                 else sender warn msg.kept(plugin.filler, label)
             }
         }
 
-        val set = Commands.literal("set").then(
-            name().suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }.then(
-                Commands.argument("value", StringArgumentType.string())
-                    .executes { ctx -> set(ctx, null, replace = true) }
-                    .then(Commands.argument("time", StringArgumentType.word())
-                        .executes { ctx -> set(ctx, StringArgumentType.getString(ctx, "time"), replace = true) }
-                        .then(Commands.argument("replace", BoolArgumentType.bool()).executes { ctx ->
-                            set(ctx, StringArgumentType.getString(ctx, "time"), BoolArgumentType.getBool(ctx, "replace"))
+        val get = literal("get")
+            .then(name().executor { sender ->
+                val label = getString(this, "name")
+                run(this, sender, label) { owner ->
+                    val value = variables[owner, label]?.value
+                    if (value == null) sender warn msg.unset(plugin.filler, label) else sender info msg.got(plugin.filler, label, value)
+                }
+            })
+
+        val set = literal("set")
+            .then(name()
+                .then(argument("value", StringArgumentType.string())
+                    .executor { set(this, it, null, replace = true) }
+                    .then(argument("time", StringArgumentType.word())
+                        .executor { set(this, it, getString(this, "time"), replace = true) }
+                        .then(argument("replace", BoolArgumentType.bool()).executor {
+                            set(this, it, getString(this, "time"), getBool(this, "replace"))
                         })
                     )
+                )
             )
-        )
 
-        val rem = Commands.literal("rem").then(
-            name().suggests { ctx, builder -> builder.suggestMatching(names(ctx)) }.executes { ctx ->
-                val label = StringArgumentType.getString(ctx, "name")
-                run(ctx, label) { sender, owner ->
+        val rem = literal("rem")
+            .then(name().executor { sender ->
+                val label = getString(this, "name")
+                run(this, sender, label) { owner ->
                     if (variables.remove(owner, label)) sender pass msg.removed(plugin.filler, label) else sender warn msg.missing(plugin.filler, label)
                 }
-            }
-        )
+            })
 
         return listOf(
             get, set, rem,

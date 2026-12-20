@@ -212,3 +212,58 @@ test('RelayServer surfaces server-down disconnects (503/504/404), captures held 
     assert.deepEqual(savedOnB, [{ path: '/menus/shop', menu: { title: 'Edited', size: 27 } }])
   } finally { globalThis.fetch = real }
 })
+
+test('direct Server requests time out hung headers and stalled bodies with offline=true and rethrow caller aborts', async () => {
+  const real = globalThis.fetch
+  let call = 0
+  globalThis.fetch = (_url, opts) => {
+    call++
+    if (call === 1) {
+      return new Promise((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    }
+    if (call === 2) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => new Promise(() => {}),
+      })
+    }
+    if (call === 3) {
+      return Promise.resolve({
+        ok: false,
+        status: 500,
+        headers: new Headers(),
+        json: () => new Promise(() => {}),
+      })
+    }
+    return new Promise((_resolve, reject) => {
+      opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('canceled'), { name: 'AbortError' })))
+    })
+  }
+  try {
+    const server = new Server('https://srv-timeout.example.com', 'tok', null, { timeoutMs: 25 })
+    await assert.rejects(
+      () => server.info(),
+      (err) => err.offline === true && err.timeout === true && err.status === undefined && /timed out/i.test(err.message),
+    )
+    await assert.rejects(
+      () => server.save('shop', { title: 'Shop', size: 27 }),
+      (err) => err.offline === true && err.timeout === true && /may still have been saved/i.test(err.message),
+    )
+    await assert.rejects(
+      () => server.info(),
+      (err) => err.offline === true && err.timeout === true && err.status === 500 && /timed out/i.test(err.message),
+    )
+    const caller = new AbortController()
+    setTimeout(() => caller.abort(Object.assign(new Error('canceled'), { name: 'AbortError' })), 5)
+    await assert.rejects(
+      () => server.request('/info', { signal: caller.signal, timeoutMs: 500 }),
+      (err) => err.offline !== true && err.timeout !== true,
+    )
+  } finally {
+    globalThis.fetch = real
+  }
+})

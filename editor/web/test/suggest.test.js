@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closest, hint, distance } from '../src/suggest.js'
+import { closest, hint, distance } from '../src/shared/suggest.js'
 
 test('the closest word is found by style first, then by a few edits, and not when nothing is near', () => {
   assert.equal(closest('on_open', ['on-open', 'on-close']), 'on-open')

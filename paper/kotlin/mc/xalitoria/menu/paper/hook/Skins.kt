@@ -23,10 +23,7 @@ class Skins(private val plugin: Plugin) {
                 val found = SkinsRestorerProvider.get().skinStorage
                     .findOrCreateSkinData(source, if (slim) SkinVariant.SLIM else SkinVariant.CLASSIC)
                     .orElse(null)
-                if (found == null) {
-                    failed("there is no skin '$source'")
-                    return@runNow
-                }
+                    ?: return@runNow failed("there is no skin '$source'")
                 apply(player) { SkinsRestorerProvider.get().playerStorage.setSkinIdOfPlayer(player.uniqueId, found.identifier) }
             } catch (e: Exception) {
                 failed(e.message ?: e::class.simpleName.orEmpty())

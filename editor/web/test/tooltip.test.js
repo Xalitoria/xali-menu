@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { tooltipLines, level } from '../src/tooltip.js'
+import { tooltipLines, level } from '../src/shared/tooltip.js'
 
 const lang = { 'item.minecraft.diamond_sword': 'Diamond Sword', 'enchantment.minecraft.sharpness': 'Sharpness', 'enchantment.minecraft.mending': 'Mending' }
 

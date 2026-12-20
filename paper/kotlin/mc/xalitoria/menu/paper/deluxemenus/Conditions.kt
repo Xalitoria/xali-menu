@@ -15,22 +15,43 @@ private val CHECK_OPTIONS: Set<String> = ["type", "optional", "success_commands"
 
 /** The other names DeluxeMenus 1.14 gives each type of requirement (the `!` before a name is read separately). */
 private val ALIASES = mapOf(
-    "has perm" to "has permission", "hasperm" to "has permission", "perm" to "has permission", "haspermission" to "has permission",
-    "has perms" to "has permissions", "hasperms" to "has permissions", "haspermissions" to "has permissions", "perms" to "has permissions",
-    "money" to "has money", "hasmoney" to "has money",
-    "item" to "has item", "hasitem" to "has item",
-    "exp" to "has exp", "hasexp" to "has exp",
-    "contains" to "string contains", "stringcontains" to "string contains",
-    "equals" to "string equals", "stringequals" to "string equals",
-    "equalsignorecase" to "string equals ignorecase", "stringequalsignorecase" to "string equals ignorecase",
-    "regex" to "regex matches",
-    "near" to "is near",
-    "greater than" to ">", "greaterthan" to ">",
-    "greater than or equal to" to ">=", "greaterthanorequalto" to ">=",
-    "equal to" to "==", "equalto" to "==",
-    "not equal to" to "!=", "notequalto" to "!=",
-    "less than or equal to" to "<=", "lessthanorequalto" to "<=",
-    "less than" to "<", "lessthan" to "<",
+    "has perm"        to "has permission",
+    "hasperm"         to "has permission",
+    "perm"            to "has permission",
+    "haspermission"   to "has permission",
+    "has perms"       to "has permissions",
+    "hasperms"        to "has permissions",
+    "haspermissions"  to "has permissions",
+    "perms"           to "has permissions",
+
+    "money"    to "has money",
+    "hasmoney" to "has money",
+    "item"     to "has item",
+    "hasitem"  to "has item",
+    "exp"      to "has exp",
+    "hasexp"   to "has exp",
+
+    "contains"               to "string contains",
+    "stringcontains"         to "string contains",
+    "equals"                 to "string equals",
+    "stringequals"           to "string equals",
+    "equalsignorecase"       to "string equals ignorecase",
+    "stringequalsignorecase" to "string equals ignorecase",
+    "regex"                  to "regex matches",
+    "near"                   to "is near",
+
+    "greater than"             to ">",
+    "greaterthan"              to ">",
+    "greater than or equal to" to ">=",
+    "greaterthanorequalto"     to ">=",
+    "equal to"                 to "==",
+    "equalto"                  to "==",
+    "not equal to"             to "!=",
+    "notequalto"               to "!=",
+    "less than or equal to"    to "<=",
+    "lessthanorequalto"        to "<=",
+    "less than"                to "<",
+    "lessthan"                 to "<",
 )
 
 /**
@@ -82,13 +103,27 @@ private fun Context.parseCheck(body: YamlMap): Check? {
 
     val condition: Condition = when (base) {
         "has permission", "haspermission" -> take("permission")?.let(Conditions::Permission)
-        "has permissions" -> permissions(body, negate, ::take).also { used += "permissions" }
+        "has permissions" -> {
+            used += "permissions"
+            val list = body.option("permissions").texts()
+            if (list.isEmpty()) null else {
+                // Negated, DeluxeMenus asks for at least `minimum` of them to be missing, not for not having `minimum`.
+                val minimum = (take("minimum")?.toIntOrNull() ?: list.size).coerceIn(1, list.size)
+                val checks = list.map<String, Condition>(Conditions::Permission)
+                Logic.AtLeast(minimum, if (negate) checks.map(Conditions::Not) else checks)
+            }
+        }
         "string length" -> take("input")?.let { input ->
             val min = take("min")?.toIntOrNull() ?: 0
             val max = take("max")?.toIntOrNull()
             Conditions.Regex(input, ".{$min,${max ?: ""}}")
         }
-        "is near" -> near(take("location"), take("distance"))
+        "is near" -> {
+            val parts = take("location")?.split(',', limit = 4)?.map(String::trim)
+            val range = take("distance")?.trim()?.toDoubleOrNull()?.takeIf { it > 0 }
+            val numbers = parts?.takeIf { it.size == 4 }?.drop(1)?.mapNotNull(String::toDoubleOrNull)?.takeIf { it.size == 3 }
+            if (parts != null && numbers != null && range != null) PlayerConditions.Near(parts[0], numbers[0], numbers[1], numbers[2], range) else null
+        }
         "has money", "hasmoney" -> take("amount")?.let { Conditions.Money(it) }
         "has item", "hasitem" -> take("material")?.let {
             val data = take("data")?.toIntOrNull()
@@ -133,27 +168,6 @@ private fun Context.parseCheck(body: YamlMap): Check? {
         pass = actions(body.option("success_commands")),
         deny = actions(body.option("deny_commands")),
     )
-}
-
-/**
- * A list of permissions of which at least `minimum` (all, by default) are needed. Negated, DeluxeMenus asks for at least
- * `minimum` of them to be missing, which is not the same as not having `minimum` of them.
- */
-private fun Context.permissions(body: YamlMap, negate: Boolean, take: (String) -> String?): Condition? {
-    val list = body.option("permissions").texts()
-    if (list.isEmpty()) return null
-    val minimum = (take("minimum")?.toIntOrNull() ?: list.size).coerceIn(1, list.size)
-    val checks = list.map<String, Condition>(Conditions::Permission)
-    return Logic.AtLeast(minimum, if (negate) checks.map(Conditions::Not) else checks)
-}
-
-/** `world,x,y,z` and a distance. DeluxeMenus accepts a location with no world, which it cannot compare, so that is left out. */
-private fun near(location: String?, distance: String?): Condition? {
-    val parts = location?.split(',', limit = 4)?.map { it.trim() } ?: return null
-    if (parts.size != 4) return null
-    val numbers = parts.drop(1).map { it.toDoubleOrNull() ?: return null }
-    val range = distance?.trim()?.toDoubleOrNull()?.takeIf { it > 0 } ?: return null
-    return PlayerConditions.Near(parts[0], numbers[0], numbers[1], numbers[2], range)
 }
 
 private fun text(take: (String) -> String?, op: Conditions.Text.Op): Conditions.Text? {

@@ -1,6 +1,7 @@
 package mc.xalitoria.menu.paper.runtime
 
 import com.xalitoria.util.message.PLAIN
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import net.kyori.adventure.text.Component
@@ -28,7 +29,7 @@ object FallbackLayout {
     /** Computes centered slot indices inside a single 9-slot [row] for [count] items (clamped to 9). */
     fun centeredRow(row: Int, count: Int): List<Int> {
         val n = count.coerceIn(0, 9)
-        if (n == 0) return emptyList()
+        if (n == 0) return []
         val base = row * 9
         val start = (9 - n) / 2
         return (0 until n).map { base + start + it }
@@ -63,10 +64,15 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         var page: Int = 0,
         var awaitingTextEdit: Boolean = false,
         var closing: Boolean = false,
+        @Volatile var timeoutTask: ScheduledTask? = null,
         val slotActions: MutableMap<Int, SlotAction> = LinkedHashMap(),
     ) : InventoryHolder {
         lateinit var backing: Inventory
         override fun getInventory(): Inventory = backing
+        fun cancelTimeout() {
+            timeoutTask?.cancel()
+            timeoutTask = null
+        }
     }
 
     /** Click action bound to one slot of a [FallbackHolder]. */
@@ -87,28 +93,56 @@ class DialogFallbacks(private val plugin: XaliMenu) {
     fun session(player: Player): FallbackHolder? = active[player.uniqueId]
 
     fun left(player: Player) {
-        active.remove(player.uniqueId)?.closing = true
+        val removed = active.remove(player.uniqueId) ?: return
+        removed.closing = true
+        removed.cancelTimeout()
+        if (removed.awaitingTextEdit) plugin.inputs.cancel(player)
     }
 
     fun close(player: Player) {
-        val holder = active.remove(player.uniqueId) ?: return
-        holder.closing = true
-        runCatching {
-            if (player.openInventory.topInventory === holder.backing) player.closeInventory()
-        }
+        val removed = active.remove(player.uniqueId) ?: return
+        removed.closing = true
+        removed.cancelTimeout()
+        if (removed.awaitingTextEdit) plugin.inputs.cancel(player)
+        try { if (player.openInventory.topInventory === removed.backing) player.closeInventory() } catch (_: Throwable) {}
     }
 
     fun closeAll() {
         for (id in active.keys.toList()) {
             val holder = active.remove(id) ?: continue
             holder.closing = true
-            runCatching { holder.backing.clear() }
+            holder.cancelTimeout()
+            try { holder.backing.clear() } catch (_: Throwable) {}
             plugin.server.getPlayer(id)?.let { p ->
-                runCatching {
-                    if (p.openInventory.topInventory === holder.backing) p.closeInventory()
-                }
+                if (holder.awaitingTextEdit) try { plugin.inputs.cancel(p) } catch (_: Throwable) {}
+                try { if (p.openInventory.topInventory === holder.backing) p.closeInventory() } catch (_: Throwable) {}
             }
         }
+    }
+
+    private fun scheduleClose(player: Player, holder: FallbackHolder) {
+        holder.closing = true
+        holder.cancelTimeout()
+        active.remove(player.uniqueId, holder)
+        player.scheduler.run(plugin, {
+            if (!player.isOnline || !player.isConnected) return@run
+            if (player.openInventory.topInventory === holder.backing) player.closeInventory()
+        }, null)
+    }
+
+    private fun scheduleTimeout(player: Player, holder: FallbackHolder) {
+        holder.cancelTimeout()
+        val timeout = holder.dialog.timeout ?: return
+        val ticks = (timeout.inWholeMilliseconds / 50).coerceAtLeast(1)
+        holder.timeoutTask = player.scheduler.runDelayed(plugin, {
+            if (!active.remove(player.uniqueId, holder)) return@runDelayed
+            holder.closing = true
+            holder.timeoutTask = null
+            if (holder.awaitingTextEdit) plugin.inputs.cancel(player)
+            if (!player.isOnline || !player.isConnected || player.isDead) return@runDelayed
+            try { if (player.openInventory.topInventory === holder.backing) player.closeInventory() } catch (_: Throwable) {}
+            if (plugin.menus.menu(holder.name)?.menu == holder.target.menu) plugin.actions.run(holder.target.menu.onClose, holder.opened)
+        }, null, ticks)
     }
 
     /** Re-renders an active fallback chest for [player], if one is open. */
@@ -140,19 +174,13 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         val timeout = dialog.timeout ?: 30.seconds
 
         // Show visible body text lines in chat so legacy clients still see instructions above the input.
-        for (el in dialog.body) {
-            if (el is DialogBodyElement.Text && el.view.passes(ctx, run = false)) {
-                player.sendMessage(ctx.component(el.text))
-            }
-        }
-        if (channel == Prompt.Channel.CHAT && field.label.isNotBlank()) {
-            player.sendMessage(ctx.component(field.label))
-        }
+        for (el in dialog.body) if (el is DialogBodyElement.Text && el.view.passes(ctx, run = false)) player.sendMessage(ctx.component(el.text))
+        if (channel == Prompt.Channel.CHAT && field.label.isNotBlank()) player.sendMessage(ctx.component(field.label))
 
         val prompt = Prompt(
             ctx = ctx,
-            then = emptyList(),
-            cancelled = emptyList(),
+            then = [],
+            cancelled = [],
             cancelWord = cancelWord,
             match = field.match?.let(::Regex),
             invalid = field.invalid,
@@ -210,11 +238,16 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         holder.awaitingTextEdit = false
         draw(holder)
 
-        active.put(player.uniqueId, holder)?.closing = true
+        active.put(player.uniqueId, holder)?.let { prev ->
+            prev.closing = true
+            prev.cancelTimeout()
+        }
         if (player.openInventory(inv) == null) {
             active.remove(player.uniqueId, holder)
+            holder.cancelTimeout()
             return
         }
+        scheduleTimeout(player, holder)
         if (runOnOpen) {
             debug("{0} opened {1} (legacy dialog fallback chest, {2} slots)", player.name, holder.name, size)
             plugin.actions.run(holder.target.menu.onOpen, holder.opened)
@@ -256,7 +289,7 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         // Row 0: body items + optional validation error banner.
         val bodyStacks = mutableListOf<ItemStack>()
         holder.error?.let { err ->
-            bodyStacks += displayStack(Material.BARRIER, ctx.component("&cInvalid Input"), listOf(ctx.component("&c$err")))
+            bodyStacks += displayStack(Material.BARRIER, ctx.component("&cInvalid Input"), [ctx.component("&c$err")])
         }
         for (el in cfg.body) {
             when (el) {
@@ -268,7 +301,7 @@ class DialogFallbacks(private val plugin: XaliMenu) {
                 }
                 is DialogBodyElement.Item -> {
                     if (!el.view.passes(ctx, run = false)) continue
-                    val stack = plugin.items.build(el.item, ctx) ?: continue
+                    val stack = plugin.items.build(el.item, ctx)
                     if (stack.type.isAir) continue
                     val copy = stack.clone()
                     el.description?.takeIf { it.isNotBlank() }?.let { desc ->
@@ -292,29 +325,33 @@ class DialogFallbacks(private val plugin: XaliMenu) {
             when (field) {
                 is DialogInputField.Text -> {
                     val value = holder.drafts[field.id].orEmpty()
-                    val preview = if (value.isBlank()) "&8(empty)" else "&f$value"
-                    val lore = listOf(
-                        ctx.component("&7Value: $preview"),
+                    val previewLine = if (value.isBlank()) {
+                        ctx.component("&7Value: &8(empty)")
+                    } else {
+                        ctx.component("&7Value: ").append(Component.text(value, NamedTextColor.WHITE))
+                    }
+                    val lore: List<Component> = [
+                        previewLine,
                         ctx.component("&eClick to edit text"),
-                    )
+                    ]
                     contentItems += displayStack(Material.NAME_TAG, ctx.component(field.label), lore) to SlotAction.EditText(field)
                 }
                 is DialogInputField.Toggle -> {
                     val checked = DialogValues.parseToggle(field, holder.drafts[field.id])
                     val mat = if (checked) Material.LIME_DYE else Material.GRAY_DYE
                     val stateText = if (checked) "&aON &7(${field.onTrue})" else "&cOFF &7(${field.onFalse})"
-                    val lore = listOf(
+                    val lore: List<Component> = [
                         ctx.component("&7State: $stateText"),
                         ctx.component("&eClick to toggle"),
-                    )
+                    ]
                     contentItems += displayStack(mat, ctx.component(field.label), lore) to SlotAction.FlipToggle(field)
                 }
                 is DialogInputField.NumberRange -> {
                     val current = holder.drafts[field.id] ?: DialogValues.normalizeNumber(field, null)
-                    val lore = listOf(
+                    val lore: List<Component> = [
                         ctx.component("&7Value: &f$current &8(${field.start}..${field.end})"),
                         ctx.component("&eLeft: +step &7| &eRight: -step &7| &eShift: ×5"),
-                    )
+                    ]
                     contentItems += displayStack(Material.REPEATER, ctx.component(field.label), lore) to SlotAction.StepRange(field)
                 }
                 is DialogInputField.SingleOption -> {
@@ -349,15 +386,14 @@ class DialogFallbacks(private val plugin: XaliMenu) {
                     val label = child.menu.dialog?.externalTitle?.takeIf { it.isNotBlank() }
                         ?: child.menu.dialog?.title?.takeIf { it.isNotBlank() }
                         ?: child.menu.title
-                    contentItems += displayStack(Material.BOOK, ctx.component(label), emptyList()) to SlotAction.OpenMenu(child.name)
+                    contentItems += displayStack(Material.BOOK, ctx.component(label), []) to SlotAction.OpenMenu(child.name)
                 }
             }
             DialogMenu.Kind.SERVER_LINKS -> {
                 for (link in Bukkit.getServer().serverLinks.links) {
                     val label = link.type?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercaseChar() }
-                        ?: link.displayName()?.let { PLAIN.serialize(it) }
-                        ?: link.url.toString()
-                    val lore = listOf(Component.text(link.url.toString(), NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false))
+                        ?: PLAIN.serialize(link.displayName()).ifBlank { link.url.toString() }
+                    val lore: List<Component> = [Component.text(link.url.toString(), NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false)]
                     contentItems += displayStack(Material.ENCHANTED_BOOK, Component.text(label, NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false), lore) to
                         SlotAction.OpenUrl(link.url.toString())
                 }
@@ -385,11 +421,11 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         // Footer row: paging arrows + kind-specific footer buttons.
         val footerBase = footerRow * 9
         if (holder.page > 0) {
-            inv.setItem(footerBase, displayStack(Material.ARROW, ctx.component("&e« Previous"), emptyList()))
+            inv.setItem(footerBase, displayStack(Material.ARROW, ctx.component("&e« Previous"), []))
             holder.slotActions[footerBase] = SlotAction.TurnPage(-1)
         }
         if (holder.page + 1 < totalPages) {
-            inv.setItem(footerBase + 8, displayStack(Material.ARROW, ctx.component("&eNext »"), emptyList()))
+            inv.setItem(footerBase + 8, displayStack(Material.ARROW, ctx.component("&eNext »"), []))
             holder.slotActions[footerBase + 8] = SlotAction.TurnPage(1)
         }
 
@@ -417,7 +453,7 @@ class DialogFallbacks(private val plugin: XaliMenu) {
                     inv.setItem(footerBase + 4, displayStack(mat, ctx.component(exit.label), exit.tooltip?.split('\n')?.map(ctx::component).orEmpty()))
                     holder.slotActions[footerBase + 4] = SlotAction.SubmitButton(exit, DialogPlanner.shouldValidate(exit, false), isClose = true)
                 } else {
-                    inv.setItem(footerBase + 4, displayStack(Material.BARRIER, ctx.component("&cClose"), emptyList()))
+                    inv.setItem(footerBase + 4, displayStack(Material.BARRIER, ctx.component("&cClose"), []))
                     holder.slotActions[footerBase + 4] = SlotAction.Dismiss
                 }
             }
@@ -428,7 +464,12 @@ class DialogFallbacks(private val plugin: XaliMenu) {
     /** Handles a click inside a [FallbackHolder] chest inventory (already cancelled by [MenuListener]). */
     fun handleClick(event: InventoryClickEvent, holder: FallbackHolder) {
         val player = event.whoClicked as? Player ?: return
-        if (active[player.uniqueId] !== holder) return
+        if (active[player.uniqueId] !== holder || holder.closing) return
+        if (!player.isOnline || !player.isConnected || player.isDead) return
+        if (plugin.menus.menu(holder.name)?.menu != holder.target.menu) {
+            scheduleClose(player, holder)
+            return
+        }
         if (event.clickedInventory !== holder.backing) return
         if (event.click !in MenuClicks.HANDLED_CLICKS) return
         if (!plugin.menus.allowClick(player)) return
@@ -440,16 +481,17 @@ class DialogFallbacks(private val plugin: XaliMenu) {
                 draw(holder)
             }
             is SlotAction.Dismiss -> {
-                close(player)
+                scheduleClose(player, holder)
                 plugin.actions.run(holder.target.menu.onClose, holder.opened)
             }
             is SlotAction.OpenMenu -> {
                 holder.closing = true
+                holder.cancelTimeout()
                 active.remove(player.uniqueId, holder)
                 plugin.menus.open(player, action.menuName)
             }
             is SlotAction.OpenUrl -> {
-                close(player)
+                scheduleClose(player, holder)
                 player.sendMessage(Component.text(action.url, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(action.url)))
             }
             is SlotAction.FlipToggle -> {
@@ -480,12 +522,8 @@ class DialogFallbacks(private val plugin: XaliMenu) {
                 holder.error = null
                 draw(holder)
             }
-            is SlotAction.EditText -> {
-                openFieldTextEditor(player, holder, action.field)
-            }
-            is SlotAction.SubmitButton -> {
-                submitHolder(player, holder, action.button, action.validate, action.isClose)
-            }
+            is SlotAction.EditText -> openFieldTextEditor(player, holder, action.field)
+            is SlotAction.SubmitButton -> submitHolder(player, holder, action.button, action.validate, action.isClose)
         }
     }
 
@@ -493,53 +531,68 @@ class DialogFallbacks(private val plugin: XaliMenu) {
     fun handleClose(player: Player, holder: FallbackHolder) {
         if (holder.awaitingTextEdit) return
         if (!active.remove(player.uniqueId, holder)) return
+        holder.cancelTimeout()
         if (holder.closing) return
         holder.closing = true
         if (!player.isOnline || !player.isConnected || player.isDead || holder.target.menu.onClose.isEmpty()) return
         player.scheduler.run(plugin, {
             if (!player.isOnline || !player.isConnected || player.isDead) return@run
+            if (plugin.menus.menu(holder.name)?.menu != holder.target.menu) return@run
             plugin.actions.run(holder.target.menu.onClose, holder.opened)
         }, null)
     }
 
     private fun openFieldTextEditor(player: Player, holder: FallbackHolder, field: DialogInputField.Text) {
         holder.awaitingTextEdit = true
+        holder.cancelTimeout()
         val channel = if (holder.dialog.fallback == DialogMenu.FallbackMode.CHAT) Prompt.Channel.CHAT else Prompt.Channel.ANVIL
         val current = holder.drafts[field.id].orEmpty()
         val prompt = Prompt(
             ctx = holder.opened,
-            then = emptyList(),
-            cancelled = emptyList(),
+            then = [],
+            cancelled = [],
             cancelWord = "Cancel",
             match = field.match?.let(::Regex),
             invalid = field.invalid,
             channel = channel,
             title = field.label,
             initial = current,
+            parseInitial = false,
             submit = "Save",
             maxLength = field.maxLength,
             sourceMenu = holder.target.menu,
             onAccept = { _, reply ->
-                holder.drafts[field.id] = reply
-                holder.error = null
-                openHolder(player, holder, runOnOpen = false)
+                if (!holder.closing && active[player.uniqueId] === holder && player.isOnline && !player.isDead &&
+                    plugin.menus.menu(holder.name)?.menu == holder.target.menu
+                ) {
+                    holder.drafts[field.id] = reply
+                    holder.error = null
+                    openHolder(player, holder, runOnOpen = false)
+                }
             },
             onDismiss = { _ ->
-                openHolder(player, holder, runOnOpen = false)
+                if (!holder.closing && active[player.uniqueId] === holder && player.isOnline && !player.isDead &&
+                    plugin.menus.menu(holder.name)?.menu == holder.target.menu
+                ) {
+                    openHolder(player, holder, runOnOpen = false)
+                }
             },
         )
-        player.closeInventory()
-        plugin.inputs.ask(prompt)
-        if (channel == Prompt.Channel.CHAT) {
-            player.sendMessage(holder.opened.component(field.label))
-        } else {
-            player.scheduler.runDelayed(plugin, {
-                if (player.isOnline && plugin.inputs.waiting(prompt)) plugin.anvils.show(prompt)
-            }, null, 1)
-        }
-        val timeout = holder.dialog.timeout ?: 30.seconds
-        val ticks = (timeout.inWholeMilliseconds / 50).coerceAtLeast(1)
-        player.scheduler.runDelayed(plugin, { plugin.inputs.expire(prompt) }, null, ticks)
+        player.scheduler.run(plugin, {
+            if (holder.closing || active[player.uniqueId] !== holder || !player.isOnline || !player.isConnected || player.isDead) return@run
+            if (player.openInventory.topInventory === holder.backing) player.closeInventory()
+            plugin.inputs.ask(prompt)
+            if (channel == Prompt.Channel.CHAT) {
+                player.sendMessage(holder.opened.component(field.label))
+            } else {
+                player.scheduler.runDelayed(plugin, {
+                    if (player.isOnline && plugin.inputs.waiting(prompt)) plugin.anvils.show(prompt)
+                }, null, 1)
+            }
+            val timeout = holder.dialog.timeout ?: 30.seconds
+            val ticks = (timeout.inWholeMilliseconds / 50).coerceAtLeast(1)
+            player.scheduler.runDelayed(plugin, { plugin.inputs.expire(prompt) }, null, ticks)
+        }, null)
     }
 
     private fun submitHolder(player: Player, holder: FallbackHolder, button: DialogButton, validate: Boolean, isClose: Boolean) {
@@ -565,11 +618,7 @@ class DialogFallbacks(private val plugin: XaliMenu) {
             }
             is DialogValues.Result.Valid -> {
                 val stayOpen = holder.dialog.afterAction == DialogMenu.AfterAction.NONE && !isClose
-                if (!stayOpen) {
-                    holder.closing = true
-                    active.remove(player.uniqueId, holder)
-                    player.closeInventory()
-                }
+                if (!stayOpen) scheduleClose(player, holder)
                 if (!menu.open.passes(ctx, run = false)) {
                     menu.open?.let { plugin.actions.run(it.deny, ctx) }
                     return
@@ -593,9 +642,7 @@ class DialogFallbacks(private val plugin: XaliMenu) {
         val stack = ItemStack(material)
         stack.editMeta { meta ->
             meta.displayName(name.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-            if (lore.isNotEmpty()) {
-                meta.lore(lore.map { it.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
-            }
+            if (lore.isNotEmpty()) meta.lore(lore.map { it.decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
         }
         return MenuClicks.markDisplayItem(stack)
     }

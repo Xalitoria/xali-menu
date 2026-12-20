@@ -5,6 +5,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.serializer
+import mc.xalitoria.menu.paper.runtime.MenuRegistrations
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActionType
 import net.xalitoria.menu.ActivatorType
@@ -59,7 +60,7 @@ class TypeRegistry {
     private val itemSources = ConcurrentHashMap<String, Source>()
 
     /** The folders and files plugins and extensions asked to have read as menus; they go with their owner like everything else here. */
-    val menuRegistrations = mc.xalitoria.menu.paper.runtime.MenuRegistrations()
+    val menuRegistrations = MenuRegistrations()
 
     @Volatile
     var module: SerializersModule = build()

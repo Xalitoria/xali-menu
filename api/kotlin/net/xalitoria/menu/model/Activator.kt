@@ -65,7 +65,7 @@ sealed interface Activator {
         init {
             if (match == TextMatch.REGEX) {
                 try {
-                    Regex(text)
+                    Regex(text).run {}
                 } catch (e: IllegalArgumentException) {
                     throw IllegalArgumentException("'$text' isn't a regular expression: ${e.message}")
                 }

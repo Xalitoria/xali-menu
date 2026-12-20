@@ -69,8 +69,7 @@ class MenuFormat(
                 val summary = if (displayName.isNullOrBlank()) base else "$displayName: $base"
                 val singleLine = unwrapped.problems.singleOrNull()?.line?.takeIf { it > 0 }
                 val excerpt = if (source != null && singleLine != null) ConfigErrors.snippet(source, singleLine) else null
-                val details = if (excerpt != null) "$summary\n$excerpt" else summary
-                return ConfigErrors.Formatted(summary, details, singleLine)
+                return ConfigErrors.Formatted(summary, if (excerpt != null) "$summary\n$excerpt" else summary, singleLine)
             }
             if (unwrapped is ConfigException) return formatHoconError(displayName, unwrapped, source)
             return ConfigErrors.format(unwrapped, displayName = displayName, source = source)
@@ -78,8 +77,7 @@ class MenuFormat(
 
         private fun formatHoconError(displayName: String?, error: ConfigException, source: String?): ConfigErrors.Formatted {
             val line = error.origin()?.lineNumber()?.takeIf { it > 0 }
-            val raw = error.message?.trim().orEmpty()
-            val reason = raw.replace(HOCON_ORIGIN_PREFIX, "").trim().ifEmpty { "malformed HOCON syntax" }
+            val reason = error.message?.trim().orEmpty().replace(HOCON_ORIGIN_PREFIX, "").trim().ifEmpty { "malformed HOCON syntax" }
             val summary = buildString {
                 if (!displayName.isNullOrBlank()) append(displayName)
                 if (line != null) {
@@ -90,8 +88,7 @@ class MenuFormat(
                 append(reason)
             }
             val excerpt = if (source != null && line != null) ConfigErrors.snippet(source, line) else null
-            val details = if (excerpt != null) "$summary\n$excerpt" else summary
-            return ConfigErrors.Formatted(summary, details, line)
+            return ConfigErrors.Formatted(summary, if (excerpt != null) "$summary\n$excerpt" else summary, line)
         }
 
         private val NO_INCLUDE = object : ConfigIncluder {

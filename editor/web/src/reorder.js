@@ -2,7 +2,7 @@
 // inserted there (not swapped with another), which is what an ordered list such as a list of actions needs. The grip also answers
 // Alt + Up and Alt + Down, so the order can be changed without a pointer.
 
-import { h } from './dom.js'
+import { h } from './shared/dom.js'
 
 /**
  * Where a dragged row goes: the number of the other rows whose middle is above [y]. The row is put in front of the one at that

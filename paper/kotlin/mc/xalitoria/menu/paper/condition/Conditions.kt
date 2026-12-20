@@ -1,6 +1,5 @@
 package mc.xalitoria.menu.paper.condition
 
-import net.xalitoria.menu.model.Within
 import com.xalitoria.util.message.PLAIN
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -12,21 +11,17 @@ import mc.xalitoria.menu.paper.runtime.MenuClicks
 import net.kyori.adventure.text.Component
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
+import net.xalitoria.menu.Variable
+import net.xalitoria.menu.model.Within
 import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.text.Regex as KotlinRegex
 
 /** The conditions XaliMenu comes with. Text may hold placeholders: PlaceholderAPI's, and `{name}` for the menu's arguments. */
 object Conditions {
-    private val compiledRegexes = ConcurrentHashMap<String, kotlin.text.Regex>()
+    private val compiledRegexes = ConcurrentHashMap<String, KotlinRegex>()
     private const val MAX_REGEX_CACHE = 512
 
-    private fun compileRegex(pattern: String): kotlin.text.Regex {
-        compiledRegexes[pattern]?.let { return it }
-        val compiled = kotlin.text.Regex(pattern)
-        if (compiledRegexes.size >= MAX_REGEX_CACHE) compiledRegexes.clear()
-        compiledRegexes[pattern] = compiled
-        return compiled
-    }
     fun register(registry: TypeRegistry) {
         registry.condition<Permission>()
         registry.condition<Money>()
@@ -40,7 +35,7 @@ object Conditions {
         PlayerConditions.register(registry)
     }
 
-    private fun number(ctx: MenuContext, text: String): BigDecimal? = net.xalitoria.menu.Variable.parseNumber(ctx.parse(text))
+    private fun number(ctx: MenuContext, text: String): BigDecimal? = Variable.parseNumber(ctx.parse(text))
 
     private fun plain(component: Component?): String = component?.let(PLAIN::serialize).orEmpty()
 
@@ -76,7 +71,7 @@ object Conditions {
         override fun test(ctx: MenuContext): Boolean {
             val type = ItemFactory.material(ctx.parse(material)) ?: return false
             val wantedName = name?.let { plain(ctx.component(it)) }
-            val wantedLore = if (lore.isEmpty()) emptyList() else lore.map { plain(ctx.component(it)) }
+            val wantedLore: List<String> = if (lore.isEmpty()) [] else lore.map { plain(ctx.component(it)) }
             val needsMeta = wantedName != null || wantedLore.isNotEmpty()
             var count = 0
             for (stack in ctx.player.inventory.contents) {
@@ -87,14 +82,7 @@ object Conditions {
                     if (wantedLore.isNotEmpty()) {
                         val actualLore = meta?.lore()
                         if (actualLore == null || actualLore.size != wantedLore.size) continue
-                        var matches = true
-                        for (i in wantedLore.indices) {
-                            if (plain(actualLore[i]) != wantedLore[i]) {
-                                matches = false
-                                break
-                            }
-                        }
-                        if (!matches) continue
+                        if (wantedLore.indices.any { plain(actualLore[it]) != wantedLore[it] }) continue
                     }
                 }
                 count += stack.amount
@@ -146,7 +134,12 @@ object Conditions {
     @Serializable @SerialName("regex")
     data class Regex(val input: String, val pattern: String) : Condition {
         override fun test(ctx: MenuContext): Boolean = try {
-            compileRegex(ctx.parse(pattern)).matches(ctx.parse(input))
+            val resolved = ctx.parse(pattern)
+            val compiled = compiledRegexes[resolved] ?: KotlinRegex(resolved).also {
+                if (compiledRegexes.size >= MAX_REGEX_CACHE) compiledRegexes.clear()
+                compiledRegexes[resolved] = it
+            }
+            compiled.matches(ctx.parse(input))
         } catch (e: IllegalArgumentException) {
             debug("Bad regex '{0}': {1}", pattern, e.message)
             false

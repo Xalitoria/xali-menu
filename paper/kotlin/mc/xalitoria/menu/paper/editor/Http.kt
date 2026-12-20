@@ -4,6 +4,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.WebSocket
 import java.time.Duration
 
 /**
@@ -20,7 +21,7 @@ internal object Http {
         (if (follow) following else direct).send(request, handler)
 
     /** A WebSocket builder sharing the client's connection pool and connect timeout. */
-    fun newWebSocket(): java.net.http.WebSocket.Builder = direct.newWebSocketBuilder().connectTimeout(CONNECT)
+    fun newWebSocket(): WebSocket.Builder = direct.newWebSocketBuilder().connectTimeout(CONNECT)
 
     /**
      * The body of the answer at [address] when it is `200` and not longer than [maxBytes], else null. The body is read only as far as [maxBytes] and one byte more, so an
@@ -31,8 +32,7 @@ internal object Http {
         val response = send(request, HttpResponse.BodyHandlers.ofInputStream(), follow)
         response.body().use { stream ->
             if (response.statusCode() != 200) return null
-            val bytes = stream.readNBytes(maxBytes + 1)
-            return bytes.takeIf { it.size <= maxBytes }
+            return stream.readNBytes(maxBytes + 1).takeIf { it.size <= maxBytes }
         }
     }
 
@@ -62,8 +62,7 @@ internal object Http {
             }
             response.body().use { stream ->
                 if (status != 200) return null
-                val bytes = stream.readNBytes(maxBytes + 1)
-                return bytes.takeIf { it.size <= maxBytes }
+                return stream.readNBytes(maxBytes + 1).takeIf { it.size <= maxBytes }
             }
         }
         return null

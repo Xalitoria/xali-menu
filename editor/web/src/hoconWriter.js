@@ -46,6 +46,14 @@ function body(object, indent) {
   return out
 }
 
+function formatNumber(value) {
+  if (!Number.isFinite(value)) throw new RangeError(`Cannot serialize non-finite HOCON number: ${value}`)
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new RangeError(`Cannot serialize unsafe integer HOCON number: ${value}`)
+  }
+  return String(value)
+}
+
 function render(value, indent) {
   const flat = inline(value)
   if (flat !== null) return flat
@@ -54,7 +62,7 @@ function render(value, indent) {
     const lines = []
     let line = ''
     for (const item of value) {
-      const piece = String(item)
+      const piece = formatNumber(item)
       if (line !== '' && (indent + INDENT + line + ', ' + piece + ',').length > WIDTH) { lines.push(`${line},`); line = piece } else line = line === '' ? piece : `${line}, ${piece}`
     }
     lines.push(line)
@@ -81,6 +89,7 @@ function inline(value) {
     if (entries.includes(null)) return null
     text = entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`
     return text.length <= WIDTH ? text : null
-  } else text = String(value)
+  } else if (typeof value === 'number') text = formatNumber(value)
+  else text = String(value)
   return text
 }

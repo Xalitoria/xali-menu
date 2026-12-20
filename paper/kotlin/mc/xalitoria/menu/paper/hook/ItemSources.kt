@@ -1,7 +1,10 @@
 package mc.xalitoria.menu.paper.hook
 
+import com.nexomc.nexo.NexoPlugin
 import com.nexomc.nexo.api.NexoItems
 import dev.lone.itemsadder.api.CustomStack
+import dev.lone.itemsadder.api.FontImages.FontImageWrapper
+import dev.lone.itemsadder.api.ItemsAdder
 import me.arcaniax.hdb.api.HeadDatabaseAPI
 import net.xalitoria.menu.ItemSource
 import org.bukkit.inventory.ItemStack
@@ -27,25 +30,27 @@ class ItemsAdderAlias : ItemSource {
 
 /** What ItemsAdder can say about its resource pack and its pictures, which its API gives only on a running server. */
 object ItemsAdderHost {
+    private val COLOR_CODE = Regex("§.")
+
     /** The address ItemsAdder sends its pack from, or null while the pack is still being made or the API is not the one this was written for. */
     fun url(): String? = try {
-        dev.lone.itemsadder.api.ItemsAdder.getPackUrl(false)?.takeIf { it.isNotBlank() }
-    } catch (e: Throwable) {
+        ItemsAdder.getPackUrl(false)?.takeIf { it.isNotBlank() }
+    } catch (_: Throwable) {
         null
     }
 
     /** The item model ItemsAdder gives [id] (`namespace:id`), as a resource location, or null. */
     fun model(id: String): String? = try {
-        dev.lone.itemsadder.api.ItemsAdder.Advanced.getItemModelResourceLocation(id)?.takeIf { it.isNotBlank() }
-    } catch (e: Throwable) {
+        ItemsAdder.Advanced.getItemModelResourceLocation(id)?.takeIf { it.isNotBlank() }
+    } catch (_: Throwable) {
         null
     }
 
-    /** The character of the font image [id] (`namespace:id`), without the colour codes ItemsAdder wraps it in. */
+    /** The character of the font image [id] (`namespace:id`), without the color codes ItemsAdder wraps it in. */
     fun glyph(id: String): String? = try {
-        val image = dev.lone.itemsadder.api.FontImages.FontImageWrapper(id)
-        if (image.exists()) image.string.replace(Regex("§."), "").takeIf { it.isNotEmpty() } else null
-    } catch (e: Throwable) {
+        val image = FontImageWrapper(id)
+        if (image.exists()) image.string.replace(COLOR_CODE, "").takeIf { it.isNotEmpty() } else null
+    } catch (_: Throwable) {
         null
     }
 }
@@ -71,8 +76,8 @@ class HeadDatabaseSource : ItemSource {
 object NexoPackHost {
     /** The address, or null if Nexo has none yet or its API is not the one this was written for. */
     fun url(): String? = try {
-        com.nexomc.nexo.NexoPlugin.instance().packServer().packUrl().takeIf { it.isNotBlank() }
-    } catch (e: Throwable) {
+        NexoPlugin.instance().packServer().packUrl().takeIf { it.isNotBlank() }
+    } catch (_: Throwable) {
         null
     }
 }

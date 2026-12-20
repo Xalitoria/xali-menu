@@ -1,6 +1,6 @@
 package mc.xalitoria.menu.paper.runtime
 
-import com.xalitoria.util.bukkit.runConsoleCommand
+import com.xalitoria.util.paper.runConsoleCommand
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.action.Effects
@@ -166,12 +166,14 @@ fun runDeposit(actions: List<Action>, ctx: Context, failed: (Action, String?) ->
 
 private val CONSOLE_DYNAMIC = Regex("""\{([^{}]+)}|%([^%\s]+)%""")
 
-private fun validateConsoleValue(value: String, inQuotes: Boolean, ctx: MenuContext) {
-    if (inQuotes) {
-        if (value.any { it == '"' || it == '\\' || it.isISOControl() }) ctx.abort()
+private fun validateConsoleValue(value: String, inDouble: Boolean, inSingle: Boolean, inBracket: Boolean, ctx: MenuContext) {
+    if (inDouble || inSingle) {
+        if (value.any { it == '\\' || it.isISOControl() || (inDouble && it == '"') || (inSingle && it == '\'') }) ctx.abort()
     } else {
         if (value.isEmpty() || value.startsWith("@") || value.any {
-                it.isWhitespace() || it == '"' || it == '\'' || it == '\\' || it == ';' || it == '{' || it == '}' || it == '[' || it == ']' || it.isISOControl()
+                it.isWhitespace() || it == '"' || it == '\'' || it == '\\' || it == ';' ||
+                    it == '{' || it == '}' || it == '[' || it == ']' || it.isISOControl() ||
+                    (inBracket && (it == ',' || it == '=' || it == '!' || it == '#'))
             }
         ) {
             ctx.abort()
@@ -181,33 +183,55 @@ private fun validateConsoleValue(value: String, inQuotes: Boolean, ctx: MenuCont
 
 /**
  * Formats an administrator-authored console command [template] with [ctx] while preventing player-supplied `{name}`
- * and `%placeholder%` values from altering command structure (splitting tokens, breaking out of quotes, injecting
- * control characters, or introducing target selectors like `@a`). Aborts the action list if an unsafe value is encountered.
+ * and `%placeholder%` values from altering command structure (splitting tokens, breaking out of double or single SNBT quotes,
+ * injecting selector/component parameters inside `[...]`, injecting control characters, or introducing target selectors
+ * like `@a`). Aborts the action list if an unsafe value is encountered.
  */
 fun formatConsoleCommand(template: String, ctx: MenuContext): String {
-    val inQuotes = BooleanArray(template.length)
-    var quoted = false
+    val inDoubleQuotes = BooleanArray(template.length)
+    val inSingleQuotes = BooleanArray(template.length)
+    val inBrackets = BooleanArray(template.length)
+    var doubleQuoted = false
+    var singleQuoted = false
+    var nestedDouble = false
     var escaped = false
+    var bracketDepth = 0
     for (i in template.indices) {
         val ch = template[i]
-        inQuotes[i] = quoted
+        inDoubleQuotes[i] = doubleQuoted || nestedDouble
+        inSingleQuotes[i] = singleQuoted
+        inBrackets[i] = bracketDepth > 0
         if (escaped) {
             escaped = false
-        } else if (ch == '\\' && quoted) {
+        } else if (ch == '\\' && (doubleQuoted || singleQuoted)) {
             escaped = true
-        } else if (ch == '"') {
-            quoted = !quoted
+        } else if (singleQuoted) {
+            if (ch == '\'') {
+                singleQuoted = false
+                nestedDouble = false
+            } else if (ch == '"') {
+                nestedDouble = !nestedDouble
+            }
+        } else if (doubleQuoted) {
+            if (ch == '"') doubleQuoted = false
+        } else {
+            when (ch) {
+                '"' -> doubleQuoted = true
+                '\'' -> singleQuoted = true
+                '[' -> bracketDepth++
+                ']' -> if (bracketDepth > 0) bracketDepth--
+            }
         }
     }
 
     val out = StringBuilder(template.length)
     var cursor = 0
     for (match in CONSOLE_DYNAMIC.findAll(template)) {
-        if (match.range.first > cursor) {
-            out.append(template, cursor, match.range.first)
-        }
+        if (match.range.first > cursor) out.append(template, cursor, match.range.first)
         val raw = match.value
-        val quotedHere = inQuotes[match.range.first]
+        val inDouble = inDoubleQuotes[match.range.first]
+        val inSingle = inSingleQuotes[match.range.first]
+        val inBracket = inBrackets[match.range.first]
         if (raw.startsWith("{")) {
             var resolvedArg = false
             var argValue = ""
@@ -217,26 +241,20 @@ fun formatConsoleCommand(template: String, ctx: MenuContext): String {
                 value
             }
             if (!resolvedArg) {
-                if (expanded != raw) {
-                    validateConsoleValue(expanded, quotedHere, ctx)
-                }
+                if (expanded != raw) validateConsoleValue(expanded, inDouble, inSingle, inBracket, ctx)
                 out.append(expanded)
             } else {
-                validateConsoleValue(argValue, quotedHere, ctx)
+                validateConsoleValue(argValue, inDouble, inSingle, inBracket, ctx)
                 out.append(argValue)
             }
         } else {
             val expanded = ctx.parse(raw)
-            if (expanded != raw) {
-                validateConsoleValue(expanded, quotedHere, ctx)
-            }
+            if (expanded != raw) validateConsoleValue(expanded, inDouble, inSingle, inBracket, ctx)
             out.append(expanded)
         }
         cursor = match.range.last + 1
     }
-    if (cursor < template.length) {
-        out.append(template, cursor, template.length)
-    }
+    if (cursor < template.length) out.append(template, cursor, template.length)
     val command = out.toString()
     if (command.isBlank() || command.any { it.isISOControl() }) ctx.abort()
     return command

@@ -5,6 +5,8 @@ import net.xalitoria.menu.model.Activator
 import net.xalitoria.menu.model.BlockClick
 import net.xalitoria.menu.model.Click
 import net.xalitoria.menu.model.TextMatch
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 
 /** An activator of the menu called [menu]. */
 class Entry<A : Activator>(val menu: String, val activator: A)
@@ -18,7 +20,7 @@ class Added(val entry: Entry<Activator.Addon>, val filter: ActivatorFilter)
  * refused the keys) never fires, and is reported when the menu is checked.
  */
 class ActivatorIndex(menus: Map<String, List<Activator>>, filterOf: (Activator.Addon) -> ActivatorFilter? = { null }) {
-    private val all: List<Entry<Activator>> = menus.entries.sortedBy { it.key }.flatMap { entry -> entry.value.map { Entry(entry.key, it) } }
+    private val all: List<Entry<Activator>> = menus.entries.sortedBy { it.key }.flatMap { (key, value) -> value.map { Entry(key, it) } }
 
     val items: List<Entry<Activator.HeldItem>> = of()
     val joins: List<Entry<Activator.Join>> = of()
@@ -62,7 +64,7 @@ fun Activator.HeldItem.matches(material: String, name: String?, model: Int?, lef
     return this.sneaking.accepts(sneaking)
 }
 
-private val chatRegexCache = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Regex>>()
+private val chatRegexCache = ConcurrentHashMap<String, Optional<Regex>>()
 
 /** Whether what the player said matches; [message] is plain text. */
 fun Activator.Chat.matches(message: String): Boolean = when (match) {
@@ -73,7 +75,7 @@ fun Activator.Chat.matches(message: String): Boolean = when (match) {
     TextMatch.REGEX -> {
         if (chatRegexCache.size > 512) chatRegexCache.clear()
         val compiled = chatRegexCache.computeIfAbsent(text) { pattern ->
-            java.util.Optional.ofNullable(runCatching { Regex(pattern) }.getOrNull())
+            Optional.ofNullable(runCatching { Regex(pattern) }.getOrNull())
         }
         compiled.map { it.matches(message) }.orElse(false)
     }

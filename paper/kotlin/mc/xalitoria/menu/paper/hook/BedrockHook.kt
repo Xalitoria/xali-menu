@@ -18,7 +18,6 @@ import org.geysermc.cumulus.form.CustomForm
 import org.geysermc.cumulus.form.Form
 import org.geysermc.cumulus.form.ModalForm
 import org.geysermc.cumulus.form.SimpleForm
-import org.geysermc.cumulus.response.CustomFormResponse
 import org.geysermc.cumulus.util.FormImage
 import org.geysermc.floodgate.api.FloodgateApi
 import org.geysermc.geyser.api.GeyserApi
@@ -134,30 +133,26 @@ private object CumulusForms {
             }
         }
         builder.validResultHandler { response ->
-            val values = runCatching { readValues(interactive, response) }.getOrNull()
+            val values = runCatching {
+                response.includeLabels(false)
+                interactive.map { field ->
+                    when (field) {
+                        is CustomFieldSpec.Input -> response.asInput().orEmpty()
+                        is CustomFieldSpec.Toggle -> response.asToggle().toString()
+                        is CustomFieldSpec.Dropdown -> response.asDropdown().toString()
+                        is CustomFieldSpec.Slider -> response.asSlider().let { v ->
+                            val rounded = v.toLong()
+                            if (v == rounded.toFloat()) rounded.toString() else v.toString()
+                        }
+                        is CustomFieldSpec.StepSlider -> response.asStepSlider().toString()
+                        is CustomFieldSpec.Label -> ""
+                    }
+                }
+            }.getOrNull()
             if (values != null) onSubmit(values) else onClose()
         }
         builder.closedOrInvalidResultHandler(Runnable { onClose() })
         return builder.build()
-    }
-
-    private fun readValues(fields: List<CustomFieldSpec>, response: CustomFormResponse): List<String> {
-        response.includeLabels(false)
-        return fields.map { field ->
-            when (field) {
-                is CustomFieldSpec.Input -> response.asInput().orEmpty()
-                is CustomFieldSpec.Toggle -> response.asToggle().toString()
-                is CustomFieldSpec.Dropdown -> response.asDropdown().toString()
-                is CustomFieldSpec.Slider -> formatSlider(response.asSlider())
-                is CustomFieldSpec.StepSlider -> response.asStepSlider().toString()
-                is CustomFieldSpec.Label -> ""
-            }
-        }
-    }
-
-    private fun formatSlider(value: Float): String {
-        val rounded = value.toLong()
-        return if (value == rounded.toFloat()) rounded.toString() else value.toString()
     }
 }
 
@@ -187,7 +182,7 @@ internal class FloodgateBridge : BedrockBridge {
         send(player, CumulusForms.custom(form, onSubmit, onClose))
 
     override fun closeForm(player: Player) {
-        runCatching { api?.closeForm(player.uniqueId) }
+        try { api?.closeForm(player.uniqueId) } catch (_: Throwable) {}
     }
 
     private fun send(player: Player, form: Form): Boolean = runCatching { api?.sendForm(player.uniqueId, form) == true }.getOrDefault(false)
@@ -249,7 +244,7 @@ internal class GeyserBridge : BedrockBridge {
         send(player, CumulusForms.custom(form, onSubmit, onClose))
 
     override fun closeForm(player: Player) {
-        runCatching { api?.connectionByUuid(player.uniqueId)?.closeForm() }
+        try { api?.connectionByUuid(player.uniqueId)?.closeForm() } catch (_: Throwable) {}
     }
 
     private fun send(player: Player, form: Form): Boolean = runCatching { api?.sendForm(player.uniqueId, form) == true }.getOrDefault(false)

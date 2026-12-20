@@ -19,7 +19,7 @@ internal class PendingEdits(private val limit: Int = 50, private val perSourceLi
         val at: Long,
         val clientIp: String? = null,
         val reason: String = "shared link",
-        val privileged: List<String> = emptyList(),
+        val privileged: List<String> = [],
         val privilegedTotal: Int = privileged.size,
         val privilegedTruncated: Boolean = privilegedTotal > privileged.size,
         val sourceKey: String? = clientIp,
@@ -42,7 +42,7 @@ internal class PendingEdits(private val limit: Int = 50, private val perSourceLi
         now: Long = System.currentTimeMillis(),
         clientIp: String? = null,
         reason: String = "shared link",
-        privileged: List<String> = emptyList(),
+        privileged: List<String> = [],
         privilegedTotal: Int = privileged.size,
         privilegedTruncated: Boolean = privilegedTotal > privileged.size,
         sourceKey: String? = clientIp,
@@ -51,8 +51,7 @@ internal class PendingEdits(private val limit: Int = 50, private val perSourceLi
         edits.values.removeIf { it.from == from && it.name == name && it.sourceKey == effectiveSource }
         if (effectiveSource != null && perSourceLimit > 0) {
             val sameSource = edits.entries.filter { it.value.sourceKey == effectiveSource }.map { it.key }
-            val dropCount = sameSource.size - perSourceLimit + 1
-            for (i in 0 until dropCount.coerceAtLeast(0)) edits.remove(sameSource[i])
+            sameSource.take((sameSource.size - perSourceLimit + 1).coerceAtLeast(0)).forEach(edits::remove)
         }
         val edit = Edit(counter.incrementAndGet(), from, name, menu, problems, now, clientIp, reason, privileged, privilegedTotal, privilegedTruncated, effectiveSource)
         edits[edit.id] = edit

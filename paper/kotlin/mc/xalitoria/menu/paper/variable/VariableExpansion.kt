@@ -41,6 +41,7 @@ class VariableExpansion(private val plugin: XaliMenu) : PlaceholderExpansion() {
         if (params in PAGE_VALUES) {
             val online = player as? Player ?: return null
             return plugin.menus.view(online)?.pageValues?.get(params)
+                ?: plugin.dialogMenus.session(online)?.pageValues?.get(params)
                 ?: plugin.bedrockForms.session(online)?.pageValues?.get(params)
         }
         if (params.startsWith("client_")) {
@@ -70,24 +71,19 @@ class VariableExpansion(private val plugin: XaliMenu) : PlaceholderExpansion() {
         }
         return when (kind) {
             "var", "varp" -> variable?.value ?: default
-            else -> if (variable == null) default.ifEmpty { "0s" } else remaining(variable)
+            else -> if (variable == null) default.ifEmpty { "0s" }
+            else variable.expiry?.let { Duration.between(Instant.now(), it).seconds.coerceAtLeast(0).seconds.toString() } ?: "0s"
         }
     }
 
     private companion object {
         val PAGE_VALUES = setOf("page", "pages", "total", "page_next", "page_prev")
     }
-
-    private fun remaining(variable: Variable): String {
-        val expiry = variable.expiry ?: return "0s"
-        val left = Duration.between(Instant.now(), expiry).seconds.coerceAtLeast(0)
-        return left.seconds.toString()
-    }
 }
 
 private const val MAX_DYNAMIC_VARIABLES = 25
 
-private val MENU_STATIC_PLACEHOLDERS: List<String> = listOf(
+private val MENU_STATIC_PLACEHOLDERS: List<String> = [
     "%xmenu_page%",
     "%xmenu_pages%",
     "%xmenu_total%",
@@ -102,10 +98,10 @@ private val MENU_STATIC_PLACEHOLDERS: List<String> = listOf(
     "%xmenu_varp_<name>%",
     "%xmenu_vart_<name>%",
     "%xmenu_varpt_<name>%",
-)
+]
 
 /** Placeholder list reported to PlaceholderAPI for `/papi parse` tab-completion and `/papi info`. */
-internal fun menuExpansionPlaceholders(globalNames: Collection<String> = emptyList()): List<String> {
+internal fun menuExpansionPlaceholders(globalNames: Collection<String> = []): List<String> {
     if (globalNames.isEmpty()) return MENU_STATIC_PLACEHOLDERS
     val out = ArrayList<String>(MENU_STATIC_PLACEHOLDERS.size + minOf(globalNames.size, MAX_DYNAMIC_VARIABLES) * 2)
     out.addAll(MENU_STATIC_PLACEHOLDERS)

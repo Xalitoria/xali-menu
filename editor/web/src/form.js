@@ -1,15 +1,16 @@
 // Draws the form for any value of the menu format from the schema: text boxes, switches, lists, nested objects, and a choice
 // of type for actions, conditions and the like. The form changes the store and nothing else.
 
-import { h, doc } from './dom.js'
-import { createCombobox } from './combobox.js'
+import { h, doc, linkLabel } from './shared/dom.js'
+import { createCombobox } from './shared/combobox.js'
+import { isPlainObject, isSafeKey, parseSafeJson, parseSafeNumber, safeText, stringifySafeJson } from './shared/util.js'
 import { summary } from './schema.js'
 import { services } from './services.js'
-import { renderMcTextCanvas } from './textpreview.js'
+import { renderMcTextCanvas } from './shared/textpreview.js'
 import { reorderable } from './reorder.js'
-import { flagOf, parseDynamic, isDynamic } from './dynamic.js'
+import { flagOf, parseDynamic, isDynamic } from './shared/dynamic.js'
 import { editorFor } from './editors.js'
-import { closest } from './suggest.js'
+import { closest } from './shared/suggest.js'
 import { sentence } from './sentences.js'
 import { templateOf, tokens, keysOf } from './inline.js'
 
@@ -58,13 +59,14 @@ export class Form {
 
   /** The form for an object of the named type at [path]. */
   object(typeName, path, options = {}) {
-    const value = this.store.get(path) ?? {}
+    const rawValue = this.store.get(path)
+    const value = isPlainObject(rawValue) ? rawValue : {}
     const known = [...this.schema.fields(typeName), ...(this.hooks.extraFields?.(typeName) ?? [])]
     const hidden = new Set(options.hide ?? [])
     // `only` limits the form to some keys, for a form that is split over several places.
     const shown = (f) => !hidden.has(f.key) && (!options.only || options.only.includes(f.key))
-    const present = known.filter((f) => shown(f) && (f.required || f.key in value))
-    const absent = this.ordered(known.filter((f) => shown(f) && !f.required && !(f.key in value)), options.first)
+    const present = known.filter((f) => shown(f) && (f.required || Object.hasOwn(value, f.key)))
+    const absent = this.ordered(known.filter((f) => shown(f) && !f.required && !Object.hasOwn(value, f.key)), options.first)
     const extra = options.only ? [] : Object.keys(value).filter((k) => !known.some((f) => f.key === k) && !(k === 'type' && options.variant))
 
     const root = h('div', { class: 'object' })
@@ -76,7 +78,7 @@ export class Form {
       const inner = chain.levels.flatMap((level) => level.absent.map((f) => ({ label: [...level.labels, f.key].join(' › '), path: [...level.path, f.key], field: f })))
       if (inner.length) root.append(this.adder(inner))
     }
-    for (const key of extra) root.append(this.unknown(key, [...path, key], value[key], key.includes(':') ? null : closest(key, known.map((f) => f.key).filter((k) => !(k in value)))))
+    for (const key of extra) root.append(this.unknown(key, [...path, key], value[key], key.includes(':') ? null : closest(key, known.map((f) => f.key).filter((k) => !Object.hasOwn(value, k)))))
     if (absent.length) root.append(this.adder(absent.map((f) => ({ label: f.key, path: [...path, f.key], field: f })), options.group, options.groupOrder))
     return root
   }
@@ -93,11 +95,11 @@ export class Form {
     let at = { field, path, value }
     while (at.field.type.kind === 'object' && !editorFor(at.field)) {
       const known = this.schema.fields(at.field.type.type)
-      const object = at.value ?? {}
-      const present = known.filter((f) => f.required || f.key in object)
+      const object = isPlainObject(at.value) ? at.value : {}
+      const present = known.filter((f) => f.required || Object.hasOwn(object, f.key))
       const stray = Object.keys(object).some((k) => !known.some((f) => f.key === k))
       if (present.length !== 1 || stray || !isBlock(present[0].type)) break
-      levels.push({ labels: labels.slice(), path: at.path, absent: known.filter((f) => !f.required && !(f.key in object)) })
+      levels.push({ labels: labels.slice(), path: at.path, absent: known.filter((f) => !f.required && !Object.hasOwn(object, f.key)) })
       labels.push(present[0].key)
       at = { field: present[0], path: [...at.path, present[0].key], value: object[present[0].key] }
     }
@@ -120,9 +122,13 @@ export class Form {
     const deep = chain.levels.length > 0
     // `require › require` (a gate holds a list of the same name) is one name to read.
     const label = chain.labels.filter((l, i, all) => l !== all[i - 1]).join(' › ')
-    return h('div', { class: `field ${missing ? 'missing' : ''} ${block ? 'block' : ''} ${toggle ? 'toggle' : ''} ${deep ? 'chained' : ''}`, 'data-key': field.key },
+    const labelEl = linkLabel(
       h('label', { title: (deep ? end.doc : field.doc) ?? '' },
         label, end.required && h('span', { class: 'req', title: 'required' }, '*')),
+      control?.classList?.contains?.('text') ? control.firstElementChild : control,
+    )
+    return h('div', { class: `field ${missing ? 'missing' : ''} ${block ? 'block' : ''} ${toggle ? 'toggle' : ''} ${deep ? 'chained' : ''}`, 'data-key': field.key },
+      labelEl,
       h('div', { class: 'control' }, control),
       !field.required && h('button', { class: 'icon remove', title: deep ? `Remove ${label}` : 'Remove this property', 'aria-label': `Remove ${label}`, onclick: () => this.store.remove(path) }, '×'),
       (deep ? end.doc : field.doc) && h('div', { class: 'hint', title: (deep ? end.doc : field.doc) }, doc(firstSentence(deep ? end.doc : field.doc))),
@@ -185,8 +191,8 @@ export class Form {
       case 'boolean': return this.checkbox(path, value, field)
       case 'dynamic': return this.dynamic(type.of, path, value, field)
       case 'enum': return this.select(type, path, value, field)
-      case 'list': return this.list(type.of, path, value ?? [], field)
-      case 'map': return this.map(type.of, path, value ?? {}, field)
+      case 'list': return this.list(type.of, path, Array.isArray(value) ? value : [], field)
+      case 'map': return this.map(type.of, path, isPlainObject(value) ? value : {}, field)
       case 'object': return this.nested(type.type, path)
       case 'poly': return this.poly(type.base, path, value, field)
       case 'custom-property': return this.customProperty(path, value, type.settings)
@@ -199,9 +205,9 @@ export class Form {
     if (field.key === 'material' && this.hooks.material) return this.hooks.material(path, value, field)
     const key = field.key
     let preview = null
-    const input = h('input', { type: 'text', value: value ?? '', placeholder: field.placeholder ?? (field.default !== undefined ? String(field.default) : ''),
+    const input = h('input', { type: 'text', value: safeText(value), placeholder: field.placeholder ?? (field.default !== undefined ? safeText(field.default) : ''),
       oninput: () => {
-        if (field.compact && !field.required && input.value === '') this.store.remove(path)
+        if (field.compact && !field.required && input.value === '') this.store.remove(path, true)
         else this.store.set(path, input.value, true)
         if (preview) this.preview(preview, key, input.value)
       } })
@@ -213,10 +219,11 @@ export class Form {
 
   /** A text value that is one of a few [choices] (`[value, label]`); a value that is not among them stays as an extra choice so it is not lost. */
   choice(path, value, choices, numeric = false) {
-    const known = choices.some(([v]) => v === String(value))
+    const valText = value === undefined || value === null ? '' : safeText(value)
+    const known = choices.some(([v]) => v === valText)
     const select = h('select', { onchange: () => this.store.set(path, numeric ? Number(select.value) : select.value) },
-      value !== undefined && !known && h('option', { value, selected: true }, `${value} (not in the list)`),
-      choices.map(([v, label]) => h('option', { value: v, selected: v === String(value) }, label)))
+      value !== undefined && !known && h('option', { value: valText, selected: true }, `${valText} (not in the list)`),
+      choices.map(([v, label]) => h('option', { value: v, selected: v === valText }, label)))
     return select
   }
 
@@ -226,16 +233,16 @@ export class Form {
    */
   registry(path, value, choices, field = {}) {
     return createCombobox({
-      value: value ?? '',
-      placeholder: field.placeholder ?? (field.default !== undefined ? String(field.default) : 'choose or type…'),
+      value: safeText(value),
+      placeholder: field.placeholder ?? (field.default !== undefined ? safeText(field.default) : 'choose or type…'),
       compact: Boolean(field.compact),
       ariaLabel: field.key ?? '',
-      options: () => choices.map(([v, label]) => ({
+      options: () => (this.hooks.registry?.(field) ?? choices).map(([v, label]) => ({
         value: v,
         label: label && label !== v ? label : '',
       })),
       onInput: (text) => {
-        if (field.compact && !field.required && text === '') this.store.remove(path)
+        if (field.compact && !field.required && text === '') this.store.remove(path, true)
         else this.store.set(path, text, true)
       },
       onCommit: (text) => {
@@ -255,13 +262,39 @@ export class Form {
   }
 
   number(type, path, value, field) {
-    const input = h('input', { type: 'number', value: typeof value === 'number' ? value : '', step: type.kind === 'int' ? 1 : 'any', min: field.min, max: field.max,
-      placeholder: field.default !== undefined ? String(field.default) : '',
+    const input = h('input', { type: 'number', 'data-field-key': `num:${path.join('/')}`, value: typeof value === 'number' ? value : '', step: type.kind === 'int' ? 1 : 'any', min: field.min, max: field.max,
+      placeholder: field.default !== undefined ? safeText(field.default) : '',
       oninput: () => {
-        if (input.validity?.badInput) return
-        if (input.value === '') { if (!field.required) this.store.remove(path); return }
-        const n = Number(input.value)
-        if (Number.isFinite(n)) this.store.set(path, n, true)
+        if (input.validity?.badInput) {
+          input.classList.add('bad')
+          input.setAttribute?.('aria-invalid', 'true')
+          input._xaliDirty = true
+          return
+        }
+        if (input.value === '') {
+          if (field.required) {
+            input.classList.add('bad')
+            input.setAttribute?.('aria-invalid', 'true')
+            input._xaliDirty = true
+            return
+          }
+          input.classList.remove('bad')
+          input.removeAttribute?.('aria-invalid')
+          input._xaliDirty = false
+          this.store.remove(path, true)
+          return
+        }
+        const n = parseSafeNumber(input.value, type.kind === 'int')
+        if (n !== null) {
+          input.classList.remove('bad')
+          input.removeAttribute?.('aria-invalid')
+          input._xaliDirty = false
+          this.store.set(path, n, true)
+        } else {
+          input.classList.add('bad')
+          input.setAttribute?.('aria-invalid', 'true')
+          input._xaliDirty = true
+        }
       } })
     return input
   }
@@ -273,12 +306,12 @@ export class Form {
    */
   dynamic(kind, path, value, field) {
     const typed = (input) => () => {
-      if (input.value.trim() === '') { if (!field.required) this.store.remove(path); return }
+      if (input.value.trim() === '') { if (!field.required) this.store.remove(path, true); return }
       this.store.set(path, parseDynamic(input.value, kind), true)
     }
     if (kind !== 'boolean') {
-      const input = h('input', { type: 'text', class: isDynamic(value, kind) ? 'dynamic text-mode' : 'dynamic', value: value === undefined ? '' : String(value), spellcheck: false,
-        placeholder: field.default !== undefined ? String(field.default) : 'a number or a %placeholder%',
+      const input = h('input', { type: 'text', class: isDynamic(value, kind) ? 'dynamic text-mode' : 'dynamic', value: value === undefined ? '' : safeText(value), spellcheck: false,
+        placeholder: field.default !== undefined ? safeText(field.default) : 'a number or a %placeholder%',
         title: `A number${field.min !== undefined || field.max !== undefined ? ` from ${field.min ?? 'any'} to ${field.max ?? 'any'}` : ''}, or a placeholder that works out to one when the item is drawn` })
       input.oninput = () => { input.classList.toggle('text-mode', isDynamic(parseDynamic(input.value, kind), kind)); typed(input)() }
       return input
@@ -310,8 +343,8 @@ export class Form {
       if (select.value === '') { if (!field.required) this.store.remove(path); return }
       this.store.set(path, select.value)
     } },
-      allowClear && h('option', { value: '', selected: value === undefined }, field.default ? `${field.default} (default)` : 'any'),
-      value !== undefined && !values.includes(value) && h('option', { value, selected: true }, `${value} (invalid)`),
+      allowClear && h('option', { value: '', selected: value === undefined }, field.default ? `${safeText(field.default)} (default)` : 'any'),
+      value !== undefined && !values.includes(value) && h('option', { value: safeText(value), selected: true }, `${safeText(value)} (invalid)`),
       values.map((v) => h('option', { value: v, selected: v === value }, v)))
     return select
   }
@@ -325,11 +358,13 @@ export class Form {
   /** An object of an open base such as Action: pick the type, then fill in its keys. */
   poly(base, path, value, field) {
     const names = [...new Set([...this.schema.variants(base), ...(this.hooks.extraVariants?.(base) ?? [])])].sort()
-    const current = value?.type
-    const typeName = this.schema.variantType(base, current)
+    const rawType = value?.type
+    const current = typeof rawType === 'string' ? rawType : undefined
+    const currentText = rawType === undefined ? '' : safeText(rawType)
+    const typeName = current !== undefined ? this.schema.variantType(base, current) : null
     const select = h('select', { class: 'variant', onchange: () => this.store.set(path, this.schema.blankVariant(base, select.value)) },
-      current === undefined && h('option', { value: '' }, 'choose…'),
-      current !== undefined && !names.includes(current) && h('option', { value: current, selected: true }, `${current} (unknown)`),
+      rawType === undefined && h('option', { value: '' }, 'choose…'),
+      rawType !== undefined && (current === undefined || !names.includes(current)) && h('option', { value: currentText, selected: true }, `${currentText} (unknown)`),
       names.map((n) => h('option', { value: n, selected: n === current }, n)))
     const variantDoc = typeName ? this.schema.type(typeName).doc : null
     // What the type says as a sentence with boxes in it, when it has one: the keys in the sentence are edited there, the others in the form below it.
@@ -340,7 +375,7 @@ export class Form {
       select,
       says,
       variantDoc && h('div', { class: 'hint' }, doc(firstSentence(variantDoc))),
-      typeName ? this.object(typeName, path, { variant: true, hide: template ? keysOf(template) : [] }) : current !== undefined && this.json(path, value, ['type']),
+      typeName ? this.object(typeName, path, { variant: true, hide: template ? keysOf(template) : [] }) : rawType !== undefined && this.json(path, value, ['type']),
     )
   }
 
@@ -365,15 +400,32 @@ export class Form {
   }
 
   list(of, path, items, field) {
+    const entries = Array.isArray(items) ? items : []
     const rows = h('div', { class: 'list' })
     if (of.kind === 'int') {
-      const input = h('input', { type: 'text', value: items.join(', '), placeholder: 'numbers, separated by commas', title: field.min !== undefined || field.max !== undefined ? `Each from ${field.min ?? 'any'} to ${field.max ?? 'any'}` : '',
-        oninput: () => this.store.set(path, input.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => !Number.isNaN(n)), true) })
+      const input = h('input', { type: 'text', 'data-field-key': `intlist:${path.join('/')}`, value: entries.map((x) => safeText(x)).join(', '), placeholder: 'numbers, separated by commas', title: field.min !== undefined || field.max !== undefined ? `Each from ${field.min ?? 'any'} to ${field.max ?? 'any'}` : '',
+        oninput: () => {
+          const parts = input.value.split(/[\s,]+/).filter(Boolean)
+          const parsed = []
+          for (const part of parts) {
+            const n = parseSafeNumber(part, true)
+            if (n === null) {
+              input.classList.add('bad')
+              input.setAttribute?.('aria-invalid', 'true')
+              return
+            }
+            parsed.push(n)
+          }
+          input.classList.remove('bad')
+          input.removeAttribute?.('aria-invalid')
+          input._xaliDirty = false
+          this.store.set(path, parsed, true)
+        } })
       return input
     }
-    items.forEach((item, index) => rows.append(this.row(of, path, index, item, items.length, field)))
+    entries.forEach((item, index) => rows.append(this.row(of, path, index, item, entries.length, field)))
     reorderable(rows, (from, to) => this.store.move(path, from, to - from))
-    rows.append(h('button', { class: 'add', onclick: () => this.add(of, path, items) }, '+ Add'))
+    rows.append(h('button', { class: 'add', onclick: () => this.add(of, path, entries) }, '+ Add'))
     return rows
   }
 
@@ -410,11 +462,37 @@ export class Form {
   /** An object of free names to values (the items of a menu, or the enchantments of an item, whose names are chosen from the registry). */
   map(of, path, entries, field = {}) {
     const root = h('div', { class: 'map' })
+    const mapEntries = isPlainObject(entries) ? entries : {}
     const choices = this.hooks.registry?.(field) ?? null
-    for (const key of Object.keys(entries)) {
+    for (const key of Object.keys(mapEntries)) {
       const entryPath = [...path, key]
       const id = entryPath.join('/')
-      const rename = (to) => this.store.rename(path, key, to || key)
+      const isBadKey = (raw) => {
+        const clean = raw.trim()
+        return !clean || !isSafeKey(clean) || (clean !== key && Object.hasOwn(mapEntries, clean))
+      }
+      const rename = (to, inputEl = null) => {
+        const clean = to.trim()
+        const invalid = isBadKey(to)
+        if (invalid) {
+          if (inputEl) {
+            inputEl.classList?.add('bad')
+            inputEl.setAttribute?.('aria-invalid', 'true')
+            inputEl._xaliDirty = true
+          }
+          return false
+        }
+        if (inputEl) {
+          inputEl.classList?.remove('bad')
+          inputEl.removeAttribute?.('aria-invalid')
+          inputEl.value = clean
+          inputEl.defaultValue = clean
+          inputEl.setAttribute?.('data-initial-value', clean)
+          inputEl._xaliDirty = false
+        }
+        if (clean !== key) this.store.rename(path, key, clean)
+        return true
+      }
       // A name from a registry uses a searchable combobox (still allowing custom/plugin keys by hand).
       const name = choices
         ? createCombobox({
@@ -422,22 +500,70 @@ export class Form {
             compact: true,
             boxClass: 'key',
             ariaLabel: 'Name',
-            options: () => choices.filter(([v]) => v === key || !(v in entries)).map(([v, label]) => ({
+            options: () => (this.hooks.registry?.(field) ?? choices).filter(([v]) => isSafeKey(v) && (v === key || !Object.hasOwn(mapEntries, v))).map(([v, label]) => ({
               value: v,
               label: label && label !== v ? label : '',
             })),
-            onCommit: (to) => rename(to.trim()),
+            onInput: (val) => {
+              const bad = isBadKey(val)
+              name.input?.classList?.toggle('bad', bad)
+              if (bad) name.input?.setAttribute?.('aria-invalid', 'true')
+              else name.input?.removeAttribute?.('aria-invalid')
+            },
+            onCommit: (to) => rename(to, name.input),
           })
-        : h('input', { type: 'text', class: 'key', value: key, title: 'Name', onchange: () => rename(name.value.trim()) })
+        : h('input', {
+            type: 'text',
+            class: 'key',
+            value: key,
+            'data-field-key': `map-key:${id}`,
+            'data-dirty-track': 'true',
+            title: 'Name',
+            oninput: () => {
+              const bad = isBadKey(name.value)
+              name.classList.toggle('bad', bad)
+              if (bad) name.setAttribute('aria-invalid', 'true')
+              else name.removeAttribute('aria-invalid')
+            },
+            onchange: () => rename(name.value, name),
+            onkeydown: (e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault?.()
+                name.value = key
+                name.defaultValue = key
+                name.setAttribute('data-initial-value', key)
+                name._xaliDirty = false
+                name.classList.remove('bad')
+                name.removeAttribute('aria-invalid')
+                name.blur?.()
+              }
+            },
+          })
+      if (choices && name.input) {
+        name.input.setAttribute?.('data-field-key', `map-key:${id}`)
+        name.input.setAttribute?.('data-dirty-track', 'true')
+        name.input.addEventListener?.('keydown', (e) => {
+          if (e.key === 'Escape' && !e.defaultPrevented && name.input.getAttribute?.('aria-expanded') !== 'true') {
+            e.preventDefault?.()
+            name.input.value = key
+            name.input.defaultValue = key
+            name.input.setAttribute?.('data-initial-value', key)
+            name.input._xaliDirty = false
+            name.input.classList?.remove('bad')
+            name.input.removeAttribute?.('aria-invalid')
+            name.input.blur?.()
+          }
+        })
+      }
       root.append(h('details', { class: 'card entry', open: !this.shut.has(id), ontoggle: (e) => (e.target.open ? this.shut.delete(id) : this.shut.add(id)) },
-        h('summary', null, h('b', null, key), h('span', { class: 'sub' }, ` ${summary(entries[key])}`)),
+        h('summary', null, h('b', null, key), h('span', { class: 'sub' }, ` ${summary(mapEntries[key])}`)),
         h('div', { class: 'entry-name' }, name, h('button', { class: 'icon remove', title: `Remove ${key}`, 'aria-label': `Remove ${key}`, onclick: () => this.store.remove(entryPath) }, '×')),
-        this.control(of, entryPath, entries[key])))
+        this.control(of, entryPath, mapEntries[key])))
     }
     root.append(h('button', { class: 'add', onclick: () => {
       let n = 1
-      let name = choices?.map(([v]) => v).find((v) => !(v in entries))
-      while (!name) { if (!(`new${n}` in entries)) name = `new${n}`; n++ }
+      let name = choices?.map(([v]) => v).find((v) => isSafeKey(v) && !Object.hasOwn(mapEntries, v))
+      while (!name) { if (!Object.hasOwn(mapEntries, `new${n}`)) name = `new${n}`; n++ }
       this.store.set([...path, name], this.schema.blank(of))
     } }, '+ Add'))
     return root
@@ -474,47 +600,125 @@ export class Form {
       return this.list({ kind: 'string' }, path, [], { key })
     }
     if ((value && typeof value === 'object') || hint.startsWith('{') || hint.startsWith('[')) {
-      return this.json(path, value)
+      return this.json(path, value, [], { allowEmptyRemove: true })
     }
     const input = h('input', {
       type: 'text',
+      'data-field-key': `setting:${path.join('/')}`,
       value: value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value),
       placeholder: example,
       oninput: () => {
-        if (input.value === '') this.store.remove(path)
-        else this.store.set(path, parseSettingInput(input.value, value, example), true)
+        if (input.value === '') {
+          input.classList.remove('bad')
+          input.removeAttribute?.('aria-invalid')
+          input._xaliDirty = false
+          this.store.remove(path, true)
+          return
+        }
+        const res = tryParseSettingInput(input.value, value, example)
+        if (!res.ok) {
+          input.classList.add('bad')
+          input.setAttribute?.('aria-invalid', 'true')
+          return
+        }
+        input.classList.remove('bad')
+        input.removeAttribute?.('aria-invalid')
+        input._xaliDirty = false
+        this.store.set(path, res.value, true)
       },
     })
     return input
   }
 
   /** Any value as JSON text, for what the schema cannot describe. */
-  json(path, value, without = []) {
-    const shown = value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([k]) => !without.includes(k))) : value
-    const area = h('textarea', { class: 'json', rows: 3, value: JSON.stringify(shown, null, 2) ?? '',
+  json(path, value, without = [], { allowEmptyRemove = false } = {}) {
+    const shown = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([k]) => !without.includes(k))) : value
+    const initial = JSON.stringify(shown, null, 2) ?? ''
+    const area = h('textarea', {
+      class: 'json',
+      rows: 3,
+      value: initial,
+      'data-field-key': `json:${path.join('/')}`,
+      'data-dirty-track': 'true',
+      oninput: () => {
+        area.classList.remove('bad')
+        area.removeAttribute?.('aria-invalid')
+      },
       onchange: () => {
-        try {
-          const parsed = JSON.parse(area.value)
-          const preserved = without.filter((k) => value && Object.hasOwn(value, k) && value[k] !== undefined).map((k) => [k, value[k]])
-          this.store.set(path, without.length ? { ...Object.fromEntries(preserved), ...parsed } : parsed)
+        if (allowEmptyRemove && without.length === 0 && area.value.trim() === '') {
+          area.value = ''
           area.classList.remove('bad')
-        } catch { area.classList.add('bad') }
-      } })
+          area.removeAttribute?.('aria-invalid')
+          area.defaultValue = ''
+          area.setAttribute?.('data-initial-value', '')
+          area._xaliDirty = false
+          if (this.store.get(path) !== undefined) this.store.remove(path)
+          return
+        }
+        try {
+          const parsed = parseSafeJson(area.value)
+          let next
+          if (without.length) {
+            if (!isPlainObject(parsed)) throw new TypeError('Expected a JSON object.')
+            for (const k of without) {
+              if (Object.hasOwn(parsed, k)) throw new Error(`Cannot override protected key '${k}'.`)
+            }
+            const live = this.store.get(path)
+            next = {}
+            const define = (k, v) => Object.defineProperty(next, k, { value: v, enumerable: true, writable: true, configurable: true })
+            if (isPlainObject(live)) {
+              for (const k of without) {
+                if (Object.hasOwn(live, k) && live[k] !== undefined) define(k, live[k])
+              }
+            }
+            for (const [k, v] of Object.entries(parsed)) define(k, v)
+          } else {
+            next = parsed
+          }
+          stringifySafeJson(next)
+          area.classList.remove('bad')
+          area.removeAttribute?.('aria-invalid')
+          area.defaultValue = area.value
+          area.setAttribute?.('data-initial-value', area.value)
+          area._xaliDirty = false
+          this.store.set(path, next)
+        } catch {
+          area.classList.add('bad')
+          area.setAttribute?.('aria-invalid', 'true')
+          area._xaliDirty = true
+        }
+      },
+    })
     return area
   }
 }
 
-/** Parses a typed value edited in an extension settings field when [current] or [example] indicates a boolean, number, or JSON structure. */
-export function parseSettingInput(raw, current, example) {
-  const trimmed = String(raw).trim()
+const SETTING_NUM_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+
+/**
+ * Parses a typed value edited in an extension or catalog settings field when [current] or [example]
+ * indicates a boolean, number, or JSON structure. Returns `{ ok: true, value }` or `{ ok: false, error }`.
+ */
+export function tryParseSettingInput(raw, current, example) {
+  const trimmed = safeText(raw).trim()
   const hint = typeof example === 'string' ? example.trim() : ''
   const expectsJson = Array.isArray(current) || (current !== null && typeof current === 'object') || hint.startsWith('[') || hint.startsWith('{')
   if (expectsJson && (trimmed.startsWith('[') || trimmed.startsWith('{'))) {
-    try { return JSON.parse(trimmed) } catch { return raw }
+    try { return { ok: true, value: parseSafeJson(trimmed) } } catch (error) { return { ok: false, error } }
   }
   const expectsBool = typeof current === 'boolean' || hint === 'true' || hint === 'false'
-  if (expectsBool && (trimmed === 'true' || trimmed === 'false')) return trimmed === 'true'
-  const expectsNum = typeof current === 'number' || (hint !== '' && /^-?\d+(?:\.\d+)?$/.test(hint))
-  if (expectsNum && trimmed !== '' && /^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed)
-  return raw
+  if (expectsBool && (trimmed === 'true' || trimmed === 'false')) return { ok: true, value: trimmed === 'true' }
+  const expectsNum = typeof current === 'number' || (hint !== '' && SETTING_NUM_RE.test(hint))
+  if (expectsNum && trimmed !== '' && !trimmed.includes('%') && !trimmed.includes('{') && SETTING_NUM_RE.test(trimmed)) {
+    const parsed = parseSafeNumber(trimmed)
+    if (parsed === null) return { ok: false, error: new RangeError(`Unsupported number: ${trimmed}`) }
+    return { ok: true, value: parsed }
+  }
+  return { ok: true, value: raw }
+}
+
+/** Parses a typed value edited in an extension settings field, returning [raw] unchanged when invalid. */
+export function parseSettingInput(raw, current, example) {
+  const res = tryParseSettingInput(raw, current, example)
+  return res.ok ? res.value : raw
 }

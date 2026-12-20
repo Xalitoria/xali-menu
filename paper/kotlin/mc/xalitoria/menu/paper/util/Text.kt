@@ -12,9 +12,7 @@ private val BEDROCK = LegacyComponentSerializer.legacySection()
 
 /** Removes Unicode Private Use Area characters (`\uE000..\uF8FF`) used for Java resource-pack negative-space shifts and custom GUI glyphs. */
 fun stripPrivateUse(text: String): String = buildString(text.length) {
-    for (ch in text) {
-        if (ch !in '\uE000'..'\uF8FF') append(ch)
-    }
+    for (ch in text) if (ch !in '\uE000'..'\uF8FF') append(ch)
 }.trim()
 
 /** Serializes an already-built [Component] to legacy section-sign text with hex colors preserved. */

@@ -3,6 +3,7 @@ package mc.xalitoria.menu.paper.editor
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import mc.xalitoria.menu.paper.XaliMenu
+import mc.xalitoria.menu.paper.config.MainConfig
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
@@ -72,9 +73,9 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
             server = null
             watchdog = null
             workers = null
-            runCatching { http?.stop(0) }
-            runCatching { timer?.shutdownNow() }
-            runCatching { pool?.shutdownNow() }
+            try { http?.stop(0) } catch (_: Throwable) {}
+            try { timer?.shutdownNow() } catch (_: Throwable) {}
+            try { pool?.shutdownNow() } catch (_: Throwable) {}
             e.message ?: e::class.simpleName.orEmpty()
         }
     }
@@ -96,9 +97,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
     private fun handle(exchange: HttpExchange) {
         try {
             val editorCfg = plugin.config.data.editor
-            if (!allowedHost(exchange.requestHeaders.getFirst("Host"), editorCfg)) {
-                return reply(exchange, 403, error("Host header is not allowed"))
-            }
+            if (!allowedHost(exchange.requestHeaders.getFirst("Host"), editorCfg)) return reply(exchange, 403, error("Host header is not allowed"))
             val origin = exchange.requestHeaders.getFirst("Origin")
             exchange.responseHeaders.add("Access-Control-Expose-Headers", "Content-Range")
             if (origin != null && !allowed(origin)) return reply(exchange, 403, error("This site may not use the editor endpoint"))
@@ -120,8 +119,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
             val session = sessions.session(token) ?: return reply(exchange, 401, error("The link has expired"))
             val declaredLength = exchange.requestHeaders.getFirst("Content-Length")?.trim()?.toLongOrNull()
             if (declaredLength != null && declaredLength > EditorApi.MAX_BODY) return reply(exchange, 413, error("The request is too big"))
-            val bodyRead = readBodyWithTimeout(exchange, EditorApi.MAX_BODY, BODY_READ_TIMEOUT_MS, watchdog)
-            val bytes = when (bodyRead) {
+            val bytes = when (val bodyRead = readBodyWithTimeout(exchange, EditorApi.MAX_BODY, BODY_READ_TIMEOUT_MS, watchdog)) {
                 is BodyRead.Ok -> bodyRead.bytes
                 BodyRead.TooLarge -> return reply(exchange, 413, error("The request is too big"))
                 BodyRead.TimedOut -> return
@@ -151,7 +149,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
             send(exchange, api.handle(EditorApi.Call(exchange.requestMethod, path, exchange.requestURI.rawQuery, bytes, exchange.requestHeaders.getFirst("Range")), caller))
         } catch (e: Exception) {
             plugin.logger.warning("The editor endpoint failed on ${exchange.requestURI}: $e")
-            runCatching { reply(exchange, 500, error("The server could not answer")) }
+            try { reply(exchange, 500, error("The server could not answer")) } catch (_: Throwable) {}
         } finally {
             exchange.close()
         }
@@ -160,7 +158,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
     private fun send(exchange: HttpExchange, reply: EditorApi.Reply) {
         exchange.responseHeaders.add("Content-Type", reply.type)
         reply.cache?.let { exchange.responseHeaders.add("Cache-Control", it) }
-        for (header in reply.headers) exchange.responseHeaders.add(header.key, header.value)
+        for ((key, value) in reply.headers) exchange.responseHeaders.add(key, value)
         if (reply.file != null) {
             exchange.sendResponseHeaders(reply.status, reply.file.fileSize())
             Files.copy(reply.file, exchange.responseBody)
@@ -191,11 +189,10 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
     }
 
     /** Rejects DNS rebinding against loopback listeners when `Host` does not match loopback or the configured public URL. */
-    private fun allowedHost(hostHeader: String?, editorCfg: mc.xalitoria.menu.paper.config.MainConfig.Editor): Boolean {
+    private fun allowedHost(hostHeader: String?, editorCfg: MainConfig.Editor): Boolean {
         val localBind = editorCfg.host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(editorCfg.host)
         if (!localBind || editorCfg.trustProxy) return true
-        val raw = hostHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-        val hostOnly = if (raw.startsWith("[")) raw.substringBefore("]").removePrefix("[") else raw.substringBefore(":")
+        val hostOnly = parseHostHeader(hostHeader) ?: return false
         if (hostOnly.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(hostOnly)) return true
         val pubHost = runCatching { URI(editorCfg.publicUrl.trim()).host }.getOrNull()
         return pubHost != null && hostOnly.equals(pubHost, ignoreCase = true)
@@ -236,6 +233,37 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
         internal const val BODY_READ_TIMEOUT_MS = 10_000L
 
         /**
+         * Extracts the host part from an HTTP `Host` header (`host`, `host:port`, `[ipv6]`, `[ipv6]:port`), rejecting
+         * trailing text after `]`, missing closing brackets, non-numeric/out-of-range ports, and whitespace/userinfo.
+         */
+        internal fun parseHostHeader(hostHeader: String?): String? {
+            val raw = hostHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (raw.any { it.isWhitespace() || it.isISOControl() || it == '/' || it == '@' || it == '#' || it == '?' }) return null
+            if (raw.startsWith("[")) {
+                val close = raw.indexOf(']')
+                if (close <= 1) return null
+                val host = raw.substring(1, close)
+                val after = raw.substring(close + 1)
+                if (after.isNotEmpty()) {
+                    if (!after.startsWith(":") || !validPort(after.substring(1))) return null
+                }
+                return host.takeIf { EditorGuard.parseIp(it) != null }
+            }
+            if (']' in raw) return null
+            val colon = raw.indexOf(':')
+            if (colon < 0) return raw
+            if (colon == 0 || raw.indexOf(':', colon + 1) >= 0) return null
+            if (!validPort(raw.substring(colon + 1))) return null
+            return raw.substring(0, colon)
+        }
+
+        private fun validPort(port: String): Boolean {
+            if (port.isEmpty() || port.length > 5 || !port.all { it in '0'..'9' }) return false
+            val value = port.toIntOrNull() ?: return false
+            return value in 1..65535
+        }
+
+        /**
          * Reads the request body up to [maxBytes], closing [exchange] if reading takes longer than [timeoutMs] so
          * slow-body clients cannot tie up editor worker threads.
          */
@@ -247,7 +275,7 @@ internal class EditorServer(private val plugin: XaliMenu, val sessions: EditorSe
         ): BodyRead {
             val timedOut = AtomicBoolean(false)
             val task = timer?.schedule({
-                if (timedOut.compareAndSet(false, true)) runCatching { exchange.close() }
+                if (timedOut.compareAndSet(false, true)) try { exchange.close() } catch (_: Throwable) {}
             }, timeoutMs, TimeUnit.MILLISECONDS)
             return try {
                 val bytes = exchange.requestBody.readNBytes(maxBytes + 1)

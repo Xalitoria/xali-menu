@@ -4,6 +4,7 @@ import mc.xalitoria.menu.paper.action.Flow
 import mc.xalitoria.menu.paper.action.Inventory
 import mc.xalitoria.menu.paper.action.Social
 import mc.xalitoria.menu.paper.catalog.Catalogs
+import mc.xalitoria.menu.paper.config.MessageConfig
 import mc.xalitoria.menu.paper.runtime.Clients
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.Host
@@ -12,6 +13,11 @@ import mc.xalitoria.menu.paper.runtime.runActions
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.Catalog
 import net.xalitoria.menu.MenuContext
+import net.xalitoria.menu.model.Clicks
+import net.xalitoria.menu.model.DynamicInt
+import net.xalitoria.menu.model.Handler
+import net.xalitoria.menu.model.Item
+import net.xalitoria.menu.model.Menu
 import org.bukkit.entity.Player
 import java.lang.reflect.Proxy
 import kotlin.test.Test
@@ -52,13 +58,13 @@ class MoreActions {
     // Flow.
 
     @Test
-    fun allRunsItsActionsAndAStopInItDoesNotEndTheOuterList() {
+    fun `all runs its actions and a stop in it does not end the outer list`() {
         ctx.run([Flow.All([step("a"), Actions.Stop, step("hidden")]), step("b")])
         assertEquals(["a", "b"], log)
     }
 
     @Test
-    fun randomPicksTheNumberAskedForWithoutRepeats() {
+    fun `random picks the number asked for without repeats`() {
         val pool = (1..5).map { step("s$it") }
         ctx.run([Flow.Pick(pool, count = 3)])
         assertEquals(3, log.size)
@@ -71,13 +77,13 @@ class MoreActions {
     }
 
     @Test
-    fun runForRunsOnceForEveryElementWithItsValues() {
+    fun `run for runs once for every element with its values`() {
         ctx.run([Flow.RunFor(Catalogs.Values(list = ["x", "y", "z"]), [seen])])
         assertEquals(["1=x", "2=y", "3=z"], log)
     }
 
     @Test
-    fun runForStopsAtItsLimitAndEachRunStandsAlone() {
+    fun `run for stops at its limit and each run stands alone`() {
         ctx.run([Flow.RunFor(Catalogs.Range("1", "10"), [Actions.Stop, seen], limit = 2), step("after")])
         assertEquals(["after"], log, "a stop ends one element's run, not the whole")
         log.clear()
@@ -87,9 +93,9 @@ class MoreActions {
     }
 
     @Test
-    fun runForSeesCatalogsOfAddons() {
+    fun `run for sees catalogs of addons`() {
         val catalog = object : Catalog {
-            override fun elements(ctx: MenuContext) = listOf(mapOf("value" to "home"))
+            override fun elements(ctx: MenuContext) = [mapOf("value" to "home")]
         }
         ctx.run([Flow.RunFor(catalog, [seen])])
         assertEquals(["1=home"], log)
@@ -98,7 +104,7 @@ class MoreActions {
     // Inventory.
 
     @Test
-    fun takingSpreadsOverStacksInOrder() {
+    fun `taking spreads over stacks in order`() {
         assertEquals([5, 3, 0], Inventory.removals([5, 10, 7], 8))
         assertEquals([5, 10, 7], Inventory.removals([5, 10, 7], 22))
         assertEquals([0, 0], Inventory.removals([5, 5], 0))
@@ -107,14 +113,14 @@ class MoreActions {
     }
 
     @Test
-    fun takeItemNeedsAnAmount() {
+    fun `take item needs an amount`() {
         assertFailsWith<IllegalArgumentException> { Inventory.TakeItem(amount = 0) }
     }
 
     // Effects.
 
     @Test
-    fun aChangeIsHeldInRange() {
+    fun `a change is held in range`() {
         assertEquals(20.0, Effects.Change.SET.apply(5.0, 99.0, 20.0))
         assertEquals(8.0, Effects.Change.ADD.apply(5.0, 3.0, 20.0))
         assertEquals(20.0, Effects.Change.ADD.apply(18.0, 5.0, 20.0))
@@ -123,7 +129,7 @@ class MoreActions {
     }
 
     @Test
-    fun coordinatesAreAbsoluteOrRelative() {
+    fun `coordinates are absolute or relative`() {
         assertEquals(12.5, Effects.coordinate("12.5", 100.0))
         assertEquals(100.0, Effects.coordinate("~", 100.0))
         assertEquals(105.0, Effects.coordinate("~5", 100.0))
@@ -136,7 +142,7 @@ class MoreActions {
     }
 
     @Test
-    fun effectsCheckTheirSettings() {
+    fun `effects check their settings`() {
         assertFailsWith<IllegalArgumentException> { Effects.Potion("speed", amplifier = 256) }
         assertFailsWith<IllegalArgumentException> { Effects.ShowTitle() }
         assertFailsWith<IllegalArgumentException> { Effects.ShowTitle("x", stay = -1) }
@@ -150,7 +156,7 @@ class MoreActions {
     private fun prompt(match: String? = null) = Prompt(ctx, [step("then")], [step("cancelled")], "cancel", match?.let(::Regex), null)
 
     @Test
-    fun aReplyIsAcceptedCancelledOrTurnedDown() {
+    fun `a reply is accepted cancelled or turned down`() {
         assertEquals(Prompt.Verdict.ACCEPT, prompt().verdict("hello there"))
         assertEquals(Prompt.Verdict.CANCEL, prompt().verdict("  Cancel "))
         assertEquals(Prompt.Verdict.ACCEPT, prompt("[0-9]+").verdict(" 42 "))
@@ -159,21 +165,20 @@ class MoreActions {
     }
 
     @Test
-    fun aReplyLongerThanTheLimitIsTurnedDown() {
+    fun `a reply longer than the limit is turned down`() {
         val short = Prompt(ctx, [step("then")], [step("cancelled")], "cancel", null, null, maxLength = 5)
         assertEquals(Prompt.Verdict.ACCEPT, short.verdict(" abcde "), "the limit counts what is left after trimming")
         assertEquals(Prompt.Verdict.TOO_LONG, short.verdict("abcdef"))
         assertEquals(true, Prompt.Verdict.TOO_LONG.retry)
         assertEquals(false, Prompt.Verdict.CANCEL.retry)
         assertEquals("&cThat is longer than 5 characters.", short.complaint(Prompt.Verdict.TOO_LONG), "said even when no invalid text is set")
-        val translated = mc.xalitoria.menu.paper.config.MessageConfig.Input(tooLong = "Zu lang: {limit}")
-        assertEquals("Zu lang: 5", short.complaint(Prompt.Verdict.TOO_LONG, translated), "the text comes from the language file")
+        assertEquals("Zu lang: 5", short.complaint(Prompt.Verdict.TOO_LONG, MessageConfig.Input(tooLong = "Zu lang: {limit}")), "the text comes from the language file")
         assertEquals(null, short.complaint(Prompt.Verdict.INVALID))
         assertEquals(Prompt.Verdict.CANCEL, short.verdict("cancel"), "cancelling doesn't have to fit")
     }
 
     @Test
-    fun inputChecksItsSettings() {
+    fun `input checks its settings`() {
         assertFailsWith<IllegalArgumentException> { Social.Input("?", []) }
         assertFailsWith<IllegalArgumentException> { Social.Input("?", [Actions.Stop], cancel = " ") }
         assertFailsWith<Exception> { Social.Input("?", [Actions.Stop], match = "(") }
@@ -183,7 +188,7 @@ class MoreActions {
     }
 
     @Test
-    fun aClientNeedsAtLeastMinecraft1216ForADialog() {
+    fun `a client needs at least Minecraft 1_21_6 for a dialog`() {
         val player = ctx.player
         val was = Clients.versionOf
         try {
@@ -201,7 +206,7 @@ class MoreActions {
     }
 
     @Test
-    fun aValueIsOneArgumentOfACommand() {
+    fun `a value is one argument of a command`() {
         assertEquals("gold", Social.quote("gold"))
         assertEquals("\"two words\"", Social.quote("two words"))
         assertEquals("\"\"", Social.quote(""))
@@ -212,9 +217,8 @@ class MoreActions {
     // The menu file.
 
     @Test
-    fun theNewActionsAreRead() {
-        val menu = Registry.format.decode(
-            """
+    fun `the new actions are read`() {
+        val actions = Registry.format.decode("""
             title = "T"
             items.a {
               material = stone
@@ -244,12 +248,10 @@ class MoreActions {
                 { type = skin-reset }
               ]
             }
-            """.trimIndent()
-        )
-        val actions = menu.items.getValue("a").click.any!!.actions
+        """.trimIndent()).items.getValue("a").click.any!!.actions
         assertEquals(22, actions.size)
         assertEquals(Inventory.Overflow.ABORT, (actions[0] as Inventory.GiveItem).overflow)
-        assertEquals(net.xalitoria.menu.model.DynamicInt(2), (actions[0] as Inventory.GiveItem).item.amount)
+        assertEquals(DynamicInt(2), (actions[0] as Inventory.GiveItem).item.amount)
         assertEquals(10.seconds, (actions[3] as Effects.Potion).duration)
         assertEquals(Effects.Change.ADD, (actions[6] as Effects.Health).change)
         assertEquals(5, (actions[9] as Effects.ShowTitle).fadeIn)
@@ -264,9 +266,9 @@ class MoreActions {
     }
 
     @Test
-    fun theNewActionsAreWrittenAndReadBack() {
-        val actions = listOf(
-            Inventory.GiveItem(net.xalitoria.menu.model.Item("diamond", amount = net.xalitoria.menu.model.DynamicInt(3))),
+    fun `the new actions are written and read back`() {
+        val actions: List<Action> = [
+            Inventory.GiveItem(Item("diamond", amount = DynamicInt(3))),
             Effects.Potion("speed", 20.seconds, 2, remove = false),
             Effects.Teleport(y = "70"),
             Effects.Health("5", Effects.Change.TAKE),
@@ -274,10 +276,10 @@ class MoreActions {
             Social.Input("?", [Actions.Close], onCancel = [Actions.Refresh], match = "x+", mode = Social.Input.Mode.CHAT, initial = "x"),
             Effects.Skin("{arg}"),
             Effects.SkinReset,
-        )
-        val menu = net.xalitoria.menu.model.Menu(
+        ]
+        val menu = Menu(
             title = "t",
-            items = mapOf("a" to net.xalitoria.menu.model.Item("stone", slot = 0, click = net.xalitoria.menu.model.Clicks(any = net.xalitoria.menu.model.Handler(actions)))),
+            items = mapOf("a" to Item("stone", slot = 0, click = Clicks(any = Handler(actions)))),
         )
         assertEquals(menu, Registry.format.decode(Registry.format.encode(menu, [])))
     }

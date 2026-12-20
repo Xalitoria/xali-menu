@@ -1,8 +1,8 @@
 package mc.xalitoria.menu.paper.runtime
 
-import com.xalitoria.util.bukkit.placeholder.placeholderable
 import com.xalitoria.util.message.toComponent
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.paper.placeholder.placeholderable
+import com.xalitoria.util.strings.verbatim
 import mc.xalitoria.menu.paper.hook.ItemsAdderTags
 import mc.xalitoria.menu.paper.hook.NexoTags
 import me.clip.placeholderapi.PlaceholderAPI
@@ -24,6 +24,7 @@ object Placeholders {
 
 private const val PERCENT_SHIELD = '\u0000'
 private val ARGUMENT = Regex("\\{([^{}]+)}")
+private val ALL_DYNAMIC = Regex("""%[^%\s]+%|\{([^{}]+)}""")
 
 /** Whether [text] contains a util player placeholder (`{player_...}`). */
 internal fun hasPlayerPlaceholder(text: String): Boolean = "{player_" in text
@@ -31,36 +32,86 @@ internal fun hasPlayerPlaceholder(text: String): Boolean = "{player_" in text
 /** Whether [text] has a placeholder in it, of PlaceholderAPI (`%name%`) or an argument (`{name}`): what it comes to is known when it is used. */
 fun hasPlaceholder(text: String): Boolean = '%' in text || ARGUMENT.containsMatchIn(text)
 
+/**
+ * Lock-free-read, bounded two-generation cache: when [current] reaches [limit], it becomes [previous] and a fresh
+ * generation starts, preventing clear-all cache cliffs while promoting warm hits back into [current].
+ */
+internal class TwoGenCache<K : Any, V : Any>(private val limit: Int) {
+    init {
+        require(limit > 0) { "cache limit must be positive, got $limit" }
+    }
+
+    @Volatile
+    private var current = ConcurrentHashMap<K, V>()
+
+    @Volatile
+    private var previous = ConcurrentHashMap<K, V>()
+
+    private val rotateLock = Any()
+
+    operator fun get(key: K): V? {
+        val cur = current
+        cur[key]?.let { return it }
+        val hit = previous[key] ?: return null
+        if (cur.size < limit) cur.putIfAbsent(key, hit)
+        return hit
+    }
+
+    fun put(key: K, value: V) {
+        var cur = current
+        if (cur.size >= limit) cur = rotate()
+        cur.putIfAbsent(key, value)
+    }
+
+    fun clear() {
+        synchronized(rotateLock) {
+            current = ConcurrentHashMap()
+            previous = ConcurrentHashMap()
+        }
+    }
+
+    private fun rotate(): ConcurrentHashMap<K, V> = synchronized(rotateLock) {
+        val cur = current
+        if (cur.size < limit) return cur
+        val fresh = ConcurrentHashMap<K, V>()
+        previous = cur
+        current = fresh
+        fresh
+    }
+}
+
 /** Rendered text that has no placeholder in it, which is every title and lore line that never changes. */
 private const val MAX_STATIC_TEXT = 4096
-private val STATIC = ConcurrentHashMap<String, Component>()
+private const val MAX_RENDERED_TEXT = 4096
+private const val MAX_CACHED_TEXT_LENGTH = 512
+private val STATIC = TwoGenCache<String, Component>(MAX_STATIC_TEXT)
+private val RENDERED = TwoGenCache<String, Component>(MAX_RENDERED_TEXT)
+private val VERBATIM = UnaryOperator<String> { it.verbatim() }
 
-/** Clears the cached static [Component] map (called on reload or resource pack update). */
-fun clearTextCache() = STATIC.clear()
-
-private fun cacheStatic(text: String, build: () -> Component): Component {
-    STATIC[text]?.let { return it }
-    val built = build()
-    if (STATIC.size >= MAX_STATIC_TEXT) STATIC.clear()
-    STATIC[text] = built
-    return built
+/** Clears the cached static and rendered [Component] maps (called on reload or resource pack update). */
+fun clearTextCache() {
+    STATIC.clear()
+    RENDERED.clear()
 }
 
 /** Whether [text] contains any `{key}` whose `key` is in [values] (ignoring `{#...}` CMI color/gradient tags). */
 internal fun hasMatchingArg(text: String, values: Map<String, String>): Boolean {
     if (values.isEmpty()) return false
     var open = text.indexOf('{')
+    var close = -1
     while (open >= 0) {
         val next = open + 1
         if (next >= text.length) return false
+        if (close < next) {
+            close = text.indexOf('}', next)
+            if (close < 0) return false
+        }
         val nextOpen = text.indexOf('{', next)
-        val close = text.indexOf('}', next)
-        if (close < 0) return false
         if (nextOpen in 0 until close) {
             open = nextOpen
             continue
         }
-        if (text[next] != '#' && text.substring(next, close) in values) return true
+        if (close > next && text[next] != '#' && text.substring(next, close) in values) return true
         open = nextOpen
     }
     return false
@@ -102,9 +153,7 @@ class Context(
         val hadPercent = '%' in text
         val hasPlayer = hasPlayerPlaceholder(text)
         // Fast path: only util `{player_...}` placeholders and no menu args or PAPI `%`.
-        if (!hadPercent && values.isEmpty()) {
-            return if (hasPlayer) Placeholders.playerResolver(player, text) else text
-        }
+        if (!hadPercent && values.isEmpty()) return if (hasPlayer) Placeholders.playerResolver(player, text) else text
         // One pass over `{...}`, so an argument cannot trigger another argument or `{player_...}`, and vice versa.
         var shielded = false
         val canShield = hadPercent && PERCENT_SHIELD !in text
@@ -138,24 +187,80 @@ class Context(
         return if (shielded) afterPapi.replace(PERCENT_SHIELD, '%') else afterPapi
     }
 
-    /** The result of a text that cannot change (no placeholder, no argument) is kept. */
+    /**
+     * Like [parse], but applies [escape] to **every** expanded value — `{name}`, `{player_...}`, and `%placeholder%` —
+     * used where placeholders sit inside structured formats like JSON components.
+     */
+    internal fun parseEscapingAll(text: String, escape: (String) -> String): String {
+        if ('{' !in text && '%' !in text) return text
+        return ALL_DYNAMIC.replace(text) { match ->
+            val raw = match.value
+            if (raw.startsWith("%")) {
+                var shielded = false
+                val canShield = PERCENT_SHIELD !in raw
+                val withArgs = if ('{' !in raw || (values.isEmpty() && !hasPlayerPlaceholder(raw))) {
+                    raw
+                } else {
+                    ARGUMENT.replace(raw) { argMatch ->
+                        val key = argMatch.groupValues[1]
+                        val argVal = values[key]
+                        val resolved = when {
+                            argVal != null -> clean(argVal)
+                            key.startsWith("player_") -> Placeholders.playerResolver(player, argMatch.value)
+                            else -> argMatch.value
+                        }
+                        if (resolved != argMatch.value && '%' in resolved) {
+                            if (canShield) {
+                                shielded = true
+                                resolved.filter { it != PERCENT_SHIELD }.replace('%', PERCENT_SHIELD)
+                            } else {
+                                resolved.filter { it != '%' }
+                            }
+                        } else {
+                            resolved
+                        }
+                    }
+                }
+                val afterPapi = if ('%' in withArgs) Placeholders.resolver(player, withArgs) else withArgs
+                val final = if (shielded) afterPapi.replace(PERCENT_SHIELD, '%') else afterPapi
+                if (final == raw) raw else escape(final)
+            } else {
+                val key = match.groupValues[1]
+                val argVal = values[key]
+                when {
+                    argVal != null -> escape(clean(argVal))
+                    key.startsWith("player_") -> {
+                        val expanded = Placeholders.playerResolver(player, raw)
+                        if (expanded == raw) raw else escape(expanded)
+                    }
+                    else -> raw
+                }
+            }
+        }
+    }
+
+    /** The result of a text that cannot change (no placeholder, no argument) is kept, and repeated expanded text reuses its component. */
     override fun component(text: String): Component {
         val dynamic = '%' in text || hasPlayerPlaceholder(text) || hasMatchingArg(text, values)
         if (!dynamic) {
-            return cacheStatic(text) {
-                var expanded = text
-                if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
-                if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
-                expanded.toComponent()
-            }
+            STATIC[text]?.let { return it }
+            var expanded = text
+            if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
+            if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
+            val built = expanded.toComponent()
+            if (text.length <= MAX_CACHED_TEXT_LENGTH) STATIC.put(text, built)
+            return built
         }
         var expanded = text
         if (NexoTags.has(expanded)) expanded = NexoTags.expand(expanded)
         if (ItemsAdderTags.has(expanded)) expanded = ItemsAdderTags.expand(expanded)
-        val parsed = if ('%' in expanded || hasPlayerPlaceholder(expanded) || hasMatchingArg(expanded, values)) {
-            parse(expanded, UnaryOperator<String> { it.verbatim() })
-        } else {
-            expanded
+        val stillDynamic = expanded === text || '%' in expanded || hasPlayerPlaceholder(expanded) || hasMatchingArg(expanded, values)
+        val parsed = if (stillDynamic) parse(expanded, VERBATIM) else expanded
+        if (parsed.length <= MAX_CACHED_TEXT_LENGTH) {
+            RENDERED[parsed]?.let { return it }
+            val built = parsed.toComponent()
+            RENDERED.put(parsed, built)
+            return built
         }
         return parsed.toComponent()
     }

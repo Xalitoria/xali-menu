@@ -22,7 +22,7 @@ object Yes : Condition {
 }
 
 object Rows : Catalog {
-    override fun elements(ctx: MenuContext): List<Map<String, String>> = emptyList()
+    override fun elements(ctx: MenuContext): List<Map<String, String>> = []
 }
 
 object Source : ItemSource {
@@ -47,7 +47,7 @@ class PlainExtension : MenuExtension() {
         context.registerCatalog("rows", mapOf("name" to "x"), mapOf("world" to "w")) { Rows }
         context.registerItemSource(Source)
         context.registerItemProperty("badge", mapOf("label" to "vip")) { Badge(it.string("label", "vip")) }
-        context.registerCompleter("things") { listOf("alpha", "beta") }
+        context.registerCompleter("things") { ["alpha", "beta"] }
         context.registerListener(Hear())
         Seen.activator = context.registerActivator("emote") { ActivatorFilter { true } }
         Seen.log += "plain registered with data in ${context.dataFolder.name}"

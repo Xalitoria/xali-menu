@@ -1,6 +1,5 @@
 package mc.xalitoria.menu.paper.action
 
-import net.xalitoria.menu.model.Within
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.menu.paper.XaliMenu
@@ -10,12 +9,16 @@ import mc.xalitoria.menu.paper.condition.PlayerConditions
 import mc.xalitoria.menu.paper.runtime.Clients
 import mc.xalitoria.menu.paper.runtime.Context
 import mc.xalitoria.menu.paper.runtime.Prompt
+import mc.xalitoria.menu.paper.runtime.Prompt.Channel
 import mc.xalitoria.menu.paper.runtime.hasPlaceholder
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.DurationAsString
+import net.xalitoria.menu.model.Within
+import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import net.xalitoria.menu.Scope as VariableScope
 
 private const val MAX_LENGTH = 1024
 
@@ -65,21 +68,21 @@ object Social {
             require(cancel.isNotBlank()) { "cancel can't be empty" }
             require(maxLength in 1..MAX_LENGTH) { "maxLength must be from 1 to $MAX_LENGTH" }
             require(hasPlaceholder(initial) || initial.length <= maxLength) { "initial is longer than maxLength" }
-            match?.let { Regex(it) }
+            match?.let { Regex(it).run {} }
         }
 
         override fun run(ctx: MenuContext) {
             val plugin = XaliMenu.INSTANCE
             val canForm = Clients.isBedrock(ctx.player) && plugin.bedrockForms.available
             val channel = when (mode) {
-                Mode.CHAT -> Prompt.Channel.CHAT
-                Mode.ANVIL -> Prompt.Channel.ANVIL
-                Mode.DIALOG -> if (Clients.dialogs(ctx.player)) Prompt.Channel.DIALOG else Prompt.Channel.ANVIL
-                Mode.FORM -> if (canForm) Prompt.Channel.FORM else if (Clients.dialogs(ctx.player)) Prompt.Channel.DIALOG else Prompt.Channel.ANVIL
+                Mode.CHAT -> Channel.CHAT
+                Mode.ANVIL -> Channel.ANVIL
+                Mode.DIALOG -> if (Clients.dialogs(ctx.player)) Channel.DIALOG else Channel.ANVIL
+                Mode.FORM -> if (canForm) Channel.FORM else if (Clients.dialogs(ctx.player)) Channel.DIALOG else Channel.ANVIL
                 Mode.AUTO -> when {
-                    canForm && plugin.config.data.bedrock.inputForms -> Prompt.Channel.FORM
-                    Clients.dialogs(ctx.player) -> Prompt.Channel.DIALOG
-                    else -> Prompt.Channel.ANVIL
+                    canForm && plugin.config.data.bedrock.inputForms -> Channel.FORM
+                    Clients.dialogs(ctx.player) -> Channel.DIALOG
+                    else -> Channel.ANVIL
                 }
             }
             val sourceMenu = ctx.menu?.let { plugin.menus.menu(it)?.menu }
@@ -92,13 +95,13 @@ object Social {
             var activePrompt = asked
             // The menu closes on the player's next tick, which would close a window opened before it.
             when (channel) {
-                Prompt.Channel.CHAT -> ctx.player.sendMessage(ctx.component(prompt))
-                Prompt.Channel.DIALOG -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.dialogs.show(asked) }
-                Prompt.Channel.ANVIL -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.anvils.show(asked) }
-                Prompt.Channel.FORM -> ctx.runLater(3) {
+                Channel.CHAT -> ctx.player.sendMessage(ctx.component(prompt))
+                Channel.DIALOG -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.dialogs.show(asked) }
+                Channel.ANVIL -> ctx.runLater(1) { if (plugin.inputs.waiting(asked)) plugin.anvils.show(asked) }
+                Channel.FORM -> ctx.runLater(3) {
                     if (ctx.player.isOnline && plugin.inputs.waiting(asked) && !plugin.bedrockForms.showInput(asked)) {
                         // Fall back to chat if the Bedrock form could not be sent.
-                        val fallback = Prompt(ctx, then, onCancel, cancel, match?.let(::Regex), invalid, Prompt.Channel.CHAT, title.ifEmpty { prompt }, initial, submit, maxLength, sourceMenu)
+                        val fallback = Prompt(ctx, then, onCancel, cancel, match?.let(::Regex), invalid, Channel.CHAT, title.ifEmpty { prompt }, initial, submit, maxLength, sourceMenu)
                         activePrompt = fallback
                         plugin.inputs.ask(fallback)
                         ctx.player.sendMessage(ctx.component(prompt))
@@ -163,9 +166,9 @@ object Social {
         override fun run(ctx: MenuContext) {
             val variables = XaliMenu.INSTANCE.variables
             val name = PlayerConditions.variable(ctx.parse(key))
-            val owner = if (scope == PlayerConditions.VariableExists.Scope.GLOBAL) net.xalitoria.menu.Scope.Global
-            else net.xalitoria.menu.Scope.Player(ctx.player.uniqueId)
-            val until = duration?.let { java.time.Instant.now().plusMillis(it.inWholeMilliseconds) }
+            val owner = if (scope == PlayerConditions.VariableExists.Scope.GLOBAL) VariableScope.Global
+            else VariableScope.Player(ctx.player.uniqueId)
+            val until = duration?.let { Instant.now().plusMillis(it.inWholeMilliseconds) }
             if (!variables.isAvailable(name) || !variables.set(owner, name, "1", until, replace)) {
                 debug("Could not start the cooldown {0} for {1}", name, ctx.player.name)
                 ctx.abort()

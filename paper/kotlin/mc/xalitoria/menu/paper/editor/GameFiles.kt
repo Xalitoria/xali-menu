@@ -4,6 +4,7 @@ import mc.xalitoria.menu.paper.XaliMenu
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -24,7 +25,14 @@ internal class GameFiles(private val plugin: XaliMenu, private val version: Stri
         if (!allowed(name)) return null
         synchronized(lock) {
             return try {
-                val hash = hashes[name] ?: hashOf(name)?.also { hashes[name] = it } ?: return null
+                val hash = hashes[name] ?: run {
+                    // The hash of [name] in the asset index of this version, which Mojang's version manifest leads to.
+                    val manifest = Wire.read<VersionManifest>(get(URI(MANIFEST))?.decodeToString() ?: return null) ?: return null
+                    val entry = manifest.versions.firstOrNull { it.id == version } ?: return null
+                    val description = Wire.read<VersionDescription>(get(URI(entry.url))?.decodeToString() ?: return null) ?: return null
+                    val index = description.assetIndex?.let { get(URI(it.url)) } ?: return null
+                    hashIn(index.decodeToString(), name)
+                }?.also { hashes[name] = it } ?: return null
                 val kept = folder.resolve(hash)
                 if (Files.exists(kept)) return kept
                 val bytes = get(objectAddress(hash)) ?: return null
@@ -32,22 +40,13 @@ internal class GameFiles(private val plugin: XaliMenu, private val version: Stri
                 Files.createDirectories(folder)
                 val part = folder.resolve("$hash.part")
                 Files.write(part, bytes)
-                Files.move(part, kept, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                Files.move(part, kept, StandardCopyOption.REPLACE_EXISTING)
                 kept
             } catch (e: Exception) {
                 plugin.logger.warning("The game file $name could not be fetched: ${e.message}")
                 null
             }
         }
-    }
-
-    /** The hash of [name] in the asset index of this version, which Mojang's version manifest leads to. */
-    private fun hashOf(name: String): String? {
-        val manifest = Wire.read<VersionManifest>(get(URI(MANIFEST))?.decodeToString() ?: return null) ?: return null
-        val entry = manifest.versions.firstOrNull { it.id == version } ?: return null
-        val description = Wire.read<VersionDescription>(get(URI(entry.url))?.decodeToString() ?: return null) ?: return null
-        val index = description.assetIndex?.let { get(URI(it.url)) } ?: return null
-        return hashIn(index.decodeToString(), name)
     }
 
     private fun get(address: URI): ByteArray? =
@@ -58,6 +57,7 @@ internal class GameFiles(private val plugin: XaliMenu, private val version: Stri
         private val HOSTS = setOf("piston-meta.mojang.com", "launchermeta.mojang.com", "resources.download.minecraft.net")
         private const val MAX_FILE = 16 * 1024 * 1024
         private val NAME = Regex("font/[a-z0-9_.-]+\\.zip")
+        private val SHA1_HEX = Regex("[0-9a-f]{40}")
 
         /** Whether [address] is a standard HTTPS URL on one of Mojang's asset hosts (no custom port, no userinfo). */
         fun allowedAddress(address: URI): Boolean =
@@ -72,7 +72,7 @@ internal class GameFiles(private val plugin: XaliMenu, private val version: Stri
         /** The hash of `minecraft/<name>` in the text of an asset index, or null. */
         fun hashIn(index: String, name: String): String? {
             val hash = Wire.read<AssetIndex>(index)?.objects?.get("minecraft/$name")?.hash ?: return null
-            return hash.takeIf { Regex("[0-9a-f]{40}").matches(it) }
+            return hash.takeIf { SHA1_HEX.matches(it) }
         }
 
         fun sha1(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }

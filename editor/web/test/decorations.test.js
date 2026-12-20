@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { barColor, barWidth } from '../src/decorations.js'
-import { shadowOf } from '../src/text.js'
+import { barColor, barWidth } from '../src/shared/decorations.js'
+import { shadowOf } from '../src/shared/text.js'
 
 test('the bar of a worn item shrinks with the wear and is empty when it is gone', () => {
   assert.equal(barWidth(0, 100), 13)

@@ -2,30 +2,31 @@
 // and compatibility notes for the web editor. Mirrors `DialogPlanner.kt` and `DialogFallbacks.kt`.
 
 import { presentationFor, simpleFormButtons, stripPrivateUse, humanMaterial } from './bedrock.js'
+import { isPlainObject, safeText } from './shared/util.js'
 
 /** Whether [menu] is configured as a dialog menu (via `dialog` block or `type = dialog`). */
 export function isDialogMenu(menu) {
-  if (!menu || typeof menu !== 'object') return false
-  return Boolean(menu.dialog && typeof menu.dialog === 'object') || String(menu.type ?? '').trim().toLowerCase() === 'dialog'
+  if (!isPlainObject(menu)) return false
+  return isPlainObject(menu.dialog) || safeText(menu.type).trim().toLowerCase() === 'dialog'
 }
 
 /** Effective dialog config for [menu], synthesizing a default object when `type = dialog` omits `dialog`. */
 export function effectiveDialog(menu) {
   if (!isDialogMenu(menu)) return null
-  if (menu.dialog && typeof menu.dialog === 'object') return menu.dialog
+  if (isPlainObject(menu.dialog)) return menu.dialog
   const hasItemsOrPages = hasMenuItemsOrPages(menu)
   return { kind: hasItemsOrPages ? 'MULTI_ACTION' : 'NOTICE' }
 }
 
 export function hasMenuItemsOrPages(menu) {
-  return Object.keys(menu?.items ?? {}).length > 0 || Boolean(menu?.pages)
+  return (isPlainObject(menu?.items) && Object.keys(menu.items).length > 0) || Boolean(menu?.pages)
 }
 
 /** Resolves `AUTO` to the concrete dialog kind (`NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, `SERVER_LINKS`). */
 export function effectiveDialogKind(menu) {
   const cfg = effectiveDialog(menu)
   if (!cfg) return null
-  const kind = String(cfg.kind ?? 'AUTO').toUpperCase()
+  const kind = safeText(cfg.kind, 'AUTO').toUpperCase()
   if (kind !== 'AUTO') return kind
   if (cfg.confirm || cfg.cancel) return 'CONFIRMATION'
   if (Array.isArray(cfg.dialogs) && cfg.dialogs.length) return 'DIALOG_LIST'
@@ -42,7 +43,7 @@ export function singleTextInput(menu) {
   const inputs = Array.isArray(cfg.inputs) ? cfg.inputs : []
   if (inputs.length !== 1) return null
   const only = inputs[0]
-  if (!only || String(only.type ?? '').toLowerCase() !== 'text') return null
+  if (!isPlainObject(only) || safeText(only.type).toLowerCase() !== 'text') return null
   const kind = effectiveDialogKind(menu)
   const buttons = Array.isArray(cfg.buttons) ? cfg.buttons : []
   if (kind === 'CONFIRMATION' || kind === 'NOTICE') return only
@@ -70,7 +71,7 @@ export function stagePresentationFor(menu, device, defaultBedrockMode = 'invento
   const dialogKind = effectiveDialogKind(menu)
 
   if (device?.edition === 'BEDROCK') {
-    if (menu.bedrock && typeof menu.bedrock === 'object') {
+    if (isPlainObject(menu.bedrock)) {
       return presentationFor(menu, device, defaultBedrockMode)
     }
     if (cfg['bedrock-mapping'] !== false) {
@@ -88,7 +89,7 @@ export function stagePresentationFor(menu, device, defaultBedrockMode = 'invento
 
 function planLegacyFallback(menu, cfg, dialogKind) {
   const hasItems = hasMenuItemsOrPages(menu)
-  const mode = String(cfg.fallback ?? 'AUTO').toUpperCase()
+  const mode = safeText(cfg.fallback, 'AUTO').toUpperCase()
   const redirect = typeof cfg['fallback-menu'] === 'string' && cfg['fallback-menu'].trim() ? cfg['fallback-menu'].trim() : null
 
   const autoFallback = (redir) => {
@@ -120,14 +121,15 @@ function planLegacyFallback(menu, cfg, dialogKind) {
 export function dialogToBedrockForm(menu, shownMenu = menu, paging = { page: 1, pages: 1 }) {
   const cfg = effectiveDialog(menu) ?? {}
   const dialogKind = effectiveDialogKind(menu)
-  const title = stripPrivateUse(cfg.title || shownMenu?.title || menu?.title || '')
+  const title = stripPrivateUse(safeText(cfg.title) || safeText(shownMenu?.title) || safeText(menu?.title))
   const bodyLines = (Array.isArray(cfg.body) ? cfg.body : []).map((el) => {
-    if (!el || typeof el !== 'object') return ''
-    const t = String(el.type ?? '').toLowerCase()
-    if (t === 'text') return String(el.text ?? '')
+    if (!isPlainObject(el)) return ''
+    const t = safeText(el.type).toLowerCase()
+    if (t === 'text') return safeText(el.text)
     if (t === 'item') {
-      const name = el.item?.name?.trim() || humanMaterial(el.item?.material)
-      return el.description ? `${name}\n${el.description}` : name
+      const name = (typeof el.item?.name === 'string' && el.item.name.trim()) || humanMaterial(el.item?.material)
+      const desc = safeText(el.description)
+      return desc ? `${name}\n${desc}` : name
     }
     return ''
   }).filter(Boolean)
@@ -138,10 +140,17 @@ export function dialogToBedrockForm(menu, shownMenu = menu, paging = { page: 1, 
     const fields = [
       ...bodyLines.map((text) => ({ type: 'label', text })),
       ...inputs.map((inp) => {
-        const type = String(inp?.type ?? '').toLowerCase()
+        if (!isPlainObject(inp)) return { type: 'label', text: '' }
+        const type = safeText(inp.type).toLowerCase()
         if (type === 'text') return { type: 'input', id: inp.id, text: inp.label ?? '', placeholder: inp.placeholder ?? '', default: inp.initial ?? '' }
         if (type === 'boolean') return { type: 'toggle', id: inp.id, text: inp.label ?? '', default: Boolean(inp.initial) }
-        if (type === 'number-range') return { type: 'slider', id: inp.id, text: inp.label ?? '', min: inp.start ?? 0, max: inp.end ?? 100, step: inp.step ?? 1, default: inp.initial ?? ((inp.start ?? 0) + (inp.end ?? 100)) / 2 }
+        if (type === 'number-range') {
+          const min = typeof inp.start === 'number' && Number.isFinite(inp.start) ? inp.start : 0
+          const max = typeof inp.end === 'number' && Number.isFinite(inp.end) ? inp.end : 100
+          const step = typeof inp.step === 'number' && Number.isFinite(inp.step) ? inp.step : 1
+          const initial = typeof inp.initial === 'number' && Number.isFinite(inp.initial) ? inp.initial : (min + max) / 2
+          return { type: 'slider', id: inp.id, text: inp.label ?? '', min, max, step, default: initial }
+        }
         if (type === 'single-option') {
           const opts = Array.isArray(inp.options) ? inp.options : []
           const defIdx = Math.max(0, opts.findIndex((o) => Boolean(o?.initial)))
@@ -170,25 +179,26 @@ export function dialogToBedrockForm(menu, shownMenu = menu, paging = { page: 1, 
   // SimpleForm mapping (NOTICE, MULTI_ACTION, DIALOG_LIST, SERVER_LINKS)
   const buttons = []
   if (dialogKind === 'NOTICE') {
-    const b = cfg.action ?? { label: 'Done' }
-    buttons.push({ id: null, label: b.label ?? 'Done', sub: b.tooltip ?? '', item: b.material ? { material: b.material } : null, image: b.image ?? null, choices: [] })
+    const b = isPlainObject(cfg.action) ? cfg.action : { label: 'Done' }
+    buttons.push({ id: null, label: safeText(b.label, 'Done'), sub: safeText(b.tooltip), item: typeof b.material === 'string' && b.material ? { material: b.material } : null, image: b.image ?? null, choices: [] })
   } else if (dialogKind === 'DIALOG_LIST') {
     for (const child of (Array.isArray(cfg.dialogs) ? cfg.dialogs : [])) {
-      buttons.push({ id: null, label: String(child), sub: 'Opens dialog menu', item: { material: 'book' }, image: null, choices: [] })
+      buttons.push({ id: null, label: safeText(child), sub: 'Opens dialog menu', item: { material: 'book' }, image: null, choices: [] })
     }
-    if (cfg.exit) buttons.push({ id: null, label: cfg.exit.label ?? 'Back', sub: cfg.exit.tooltip ?? '', item: cfg.exit.material ? { material: cfg.exit.material } : null, image: cfg.exit.image ?? null, choices: [] })
+    if (isPlainObject(cfg.exit)) buttons.push({ id: null, label: safeText(cfg.exit.label, 'Back'), sub: safeText(cfg.exit.tooltip), item: typeof cfg.exit.material === 'string' && cfg.exit.material ? { material: cfg.exit.material } : null, image: cfg.exit.image ?? null, choices: [] })
   } else if (dialogKind === 'SERVER_LINKS') {
     buttons.push({ id: null, label: 'Server Links', sub: 'Populated from server-links at runtime', item: { material: 'paper' }, image: null, choices: [] })
-    if (cfg.exit) buttons.push({ id: null, label: cfg.exit.label ?? 'Close', sub: cfg.exit.tooltip ?? '', item: null, image: cfg.exit.image ?? null, choices: [] })
+    if (isPlainObject(cfg.exit)) buttons.push({ id: null, label: safeText(cfg.exit.label, 'Close'), sub: safeText(cfg.exit.tooltip), item: null, image: cfg.exit.image ?? null, choices: [] })
   } else if (Array.isArray(cfg.buttons) && cfg.buttons.length) {
     for (const b of cfg.buttons) {
-      buttons.push({ id: null, label: b.label ?? '', sub: b.tooltip ?? '', item: b.material ? { material: b.material } : null, image: b.image ?? null, choices: [] })
+      if (!isPlainObject(b)) continue
+      buttons.push({ id: null, label: safeText(b.label), sub: safeText(b.tooltip), item: typeof b.material === 'string' && b.material ? { material: b.material } : null, image: b.image ?? null, choices: [] })
     }
-    if (cfg.exit) buttons.push({ id: null, label: cfg.exit.label ?? 'Close', sub: cfg.exit.tooltip ?? '', item: cfg.exit.material ? { material: cfg.exit.material } : null, image: cfg.exit.image ?? null, choices: [] })
+    if (isPlainObject(cfg.exit)) buttons.push({ id: null, label: safeText(cfg.exit.label, 'Close'), sub: safeText(cfg.exit.tooltip), item: typeof cfg.exit.material === 'string' && cfg.exit.material ? { material: cfg.exit.material } : null, image: cfg.exit.image ?? null, choices: [] })
   } else if (hasMenuItemsOrPages(menu)) {
     const auto = simpleFormButtons({ ...menu, bedrock: { 'skip-fillers': cfg['skip-fillers'], 'prev-button': cfg['prev-button'], 'next-button': cfg['next-button'] } }, shownMenu, paging)
     buttons.push(...auto.buttons)
-    if (cfg.exit) buttons.push({ id: null, label: cfg.exit.label ?? 'Close', sub: cfg.exit.tooltip ?? '', item: null, image: cfg.exit.image ?? null, choices: [] })
+    if (isPlainObject(cfg.exit)) buttons.push({ id: null, label: safeText(cfg.exit.label, 'Close'), sub: safeText(cfg.exit.tooltip), item: null, image: cfg.exit.image ?? null, choices: [] })
   }
 
   return { kind: 'simple', title, content, buttons }
@@ -211,10 +221,10 @@ export function dialogCompatibilityNotes(menu, device) {
     if (cfg['can-close-with-escape'] !== false && cancelHasActions) {
       notes.push({ level: 'warn', message: 'Pressing Escape closes Java dialogs client-side without notifying the server; cancel/exit actions only run when clicking the button (or set can-close-with-escape = false).' })
     }
-    if (inputs.some((f) => String(f?.type ?? '').toLowerCase() === 'text' && f?.placeholder)) {
+    if (inputs.some((f) => safeText(f?.type).toLowerCase() === 'text' && f?.placeholder)) {
       notes.push({ level: 'info', message: 'Java dialogs do not display placeholder hints inside text inputs; placeholder text is shown on auto-mapped Bedrock CustomForms.' })
     }
-    const longOptions = inputs.filter((f) => String(f?.type ?? '').toLowerCase() === 'single-option' && Array.isArray(f.options) && f.options.length > 8)
+    const longOptions = inputs.filter((f) => safeText(f?.type).toLowerCase() === 'single-option' && Array.isArray(f.options) && f.options.length > 8)
     if (longOptions.length > 0) {
       notes.push({ level: 'info', message: `${longOptions.length} single-option input(s) have more than 8 choices; Java renders single-option as a click-to-cycle button.` })
     }
@@ -226,20 +236,20 @@ export function dialogCompatibilityNotes(menu, device) {
   if (device?.legacy) {
     const pres = planLegacyFallback(menu, cfg, kind)
     if (pres.kind === 'anvil-fallback') {
-      notes.push({ level: 'info', message: `Java < 1.21.6 clients will get an Anvil rename prompt for '${pres.field.id}'.` })
+      notes.push({ level: 'info', message: `Java < 1.21.6 clients will get an Anvil rename prompt for '${safeText(pres.field?.id, 'input')}'.` })
     } else if (pres.kind === 'chat-fallback') {
-      notes.push({ level: 'info', message: `Java < 1.21.6 clients will answer '${pres.field.id}' in chat.` })
+      notes.push({ level: 'info', message: `Java < 1.21.6 clients will answer '${safeText(pres.field?.id, 'input')}' in chat.` })
     } else if (pres.kind === 'chest-fallback') {
       notes.push({ level: 'info', message: 'Java < 1.21.6 clients will get an auto-generated interactive chest GUI matching this dialog.' })
     } else if (pres.kind === 'inventory') {
       notes.push({ level: 'info', message: 'Java < 1.21.6 clients will open this menu\'s own items inventory.' })
     } else if (pres.kind === 'redirect') {
-      notes.push({ level: 'info', message: `Java < 1.21.6 clients will be redirected to '${pres.menu}'.` })
+      notes.push({ level: 'info', message: `Java < 1.21.6 clients will be redirected to '${safeText(pres.menu)}'.` })
     }
   }
 
   if (device?.edition === 'BEDROCK') {
-    if (menu.bedrock && typeof menu.bedrock === 'object') {
+    if (isPlainObject(menu.bedrock)) {
       notes.push({ level: 'info', message: 'Explicit bedrock settings are present and override automatic dialog-to-Bedrock form mapping.' })
     } else if (cfg['bedrock-mapping'] === false) {
       notes.push({ level: 'warn', message: 'dialog.bedrock-mapping is false; Bedrock players will receive the legacy Java fallback instead of a native Bedrock form.' })

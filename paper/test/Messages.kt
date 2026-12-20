@@ -2,9 +2,9 @@ import com.charleskorn.kaml.Yaml
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.MINI
 import com.xalitoria.util.message.PLAIN
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import com.xalitoria.util.message.toComponent
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.strings.verbatim
 import mc.xalitoria.menu.paper.config.MainConfig
 import mc.xalitoria.menu.paper.config.MessageConfig
 import net.kyori.adventure.text.Component
@@ -21,14 +21,14 @@ class Messages {
     private fun Component.flatten(): List<Component> = listOf(this) + children().flatMap { it.flatten() }
 
     @Test
-    fun cmiGradientsInTheDefaults() {
+    fun `CMI gradients in the defaults`() {
         val component = MessageConfig().commands.help(filler, "xalimenu").lineSequence().first().toComponent()
         assertEquals("XALIMENU > HELP", PLAIN.serialize(component))
         assertTrue(component.flatten().mapNotNull { it.color() }.distinct().size > 3)
     }
 
     @Test
-    fun filesAreWrittenWithTheirDefaults() {
+    fun `files are written with their defaults`() {
         val dir = Files.createTempDirectory("xalimenu")
         try {
             val config = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
@@ -49,13 +49,13 @@ class Messages {
     }
 
     @Test
-    fun noDefaultMessageIsFilledByPosition() {
+    fun `no default message is filled by position`() {
         val text = Yaml.default.encodeToString(MessageConfig.serializer(), MessageConfig())
         assertFalse(Regex("""\{\d+""").containsMatchIn(text), text)
     }
 
     @Test
-    fun valuesAreFilledByNameAndCountsPickTheirWords() {
+    fun `values are filled by name and counts pick their words`() {
         val commands = MessageConfig().commands
         assertEquals("Loaded 1 menu.", commands.menu.loaded(filler, 1))
         assertEquals("Loaded 1,200 menus.", commands.menu.loaded(filler, 1200))
@@ -64,8 +64,7 @@ class Messages {
     }
 
     @Test
-    fun verbatimTextIsNotFormatted() {
-        val text = "&cHi <red>there</red> {#a0a>}x{#fff<} &#ff0000y"
-        assertEquals("Hi <red>there</red> x y", PLAIN.serialize(MINI.deserialize(text.verbatim())))
+    fun `verbatim text is not formatted`() {
+        assertEquals("Hi <red>there</red> x y", PLAIN.serialize(MINI.deserialize("&cHi <red>there</red> {#a0a>}x{#fff<} &#ff0000y".verbatim())))
     }
 }

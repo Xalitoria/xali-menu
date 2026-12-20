@@ -1,20 +1,27 @@
 package mc.xalitoria.menu.paper.runtime
 
 import com.typesafe.config.ConfigFactory
-import com.xalitoria.util.message.*
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.config.ConfigLoadException
+import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.warn
+import com.xalitoria.util.strings.verbatim
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.action.Actions
-import mc.xalitoria.menu.paper.action.Flow
+import mc.xalitoria.menu.paper.action.Flow as FlowAction
 import mc.xalitoria.menu.paper.action.Social
 import mc.xalitoria.menu.paper.bedrock.BedrockPlanner
 import mc.xalitoria.menu.paper.bedrock.Presentation
 import mc.xalitoria.menu.paper.format.MenuFormat
 import mc.xalitoria.menu.paper.util.batched
+import mc.xalitoria.menu.paper.variable.Key
+import mc.xalitoria.menu.paper.variable.VariableStore
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActivatorFilter
 import net.xalitoria.menu.Settings
@@ -25,18 +32,25 @@ import net.xalitoria.menu.model.DialogBodyElement
 import net.xalitoria.menu.model.DialogButton
 import net.xalitoria.menu.model.DialogInputField
 import net.xalitoria.menu.model.DialogMenu
+import net.xalitoria.menu.model.DialogStaticAction
 import net.xalitoria.menu.model.Gate
 import net.xalitoria.menu.model.Item
 import net.xalitoria.menu.model.Menu
+import net.xalitoria.menu.model.TextMatch
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryType
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.Duration
+import java.util.logging.Level
 import kotlin.time.Duration.Companion.milliseconds
 
 /** A menu that has been read from its file, with its items sorted into the slots they claim. */
@@ -57,7 +71,7 @@ class LoadedMenu(val name: String, val menu: Menu, val usesVariables: Boolean = 
     val animationFrames: List<Map<Int, List<Pair<String, Item>>>> = menu.animation?.frames?.map { slotted(it.items) }.orEmpty()
 
     /** Items whose rendered stack may depend on page values (`{page}`, `{total}`, PAPI placeholders, or custom item properties). */
-    val pageDependentItems: Set<Item> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>()).apply {
+    val pageDependentItems: Set<Item> = Collections.newSetFromMap(IdentityHashMap<Item, Boolean>()).apply {
         menu.pages?.let { pages ->
             fun record(item: Item) {
                 if (itemDependsOnPage(item)) add(item)
@@ -107,20 +121,20 @@ class LoadedMenu(val name: String, val menu: Menu, val usesVariables: Boolean = 
 
 /** [items] sorted into the slots they claim: per slot, lowest priority number first, equal ones by name (a file has no order). */
 fun slotted(items: Map<String, Item>): Map<Int, List<Pair<String, Item>>> = items.entries
-    .flatMap { entry -> entry.value.claimed().map { it to (entry.key to entry.value) } }
+    .flatMap { (key, value) -> value.claimed().map { it to (key to value) } }
     .groupBy({ it.first }, { it.second })
     .mapValues { entry -> entry.value.sortedWith(compareBy({ it.second.priority }, { it.first })) }
 
 /** The items [menu] draws in the player's own inventory, sorted into the slots of that inventory by their `inventory-slots`, like [slotted] does for the menu's. */
 fun slottedInventory(menu: Menu): Map<Int, List<Pair<String, Item>>> = menu.items.entries
-    .flatMap { entry -> entry.value.inventorySlots.distinct().map { it to (entry.key to entry.value) } }
+    .flatMap { (key, value) -> value.inventorySlots.distinct().map { it to (key to value) } }
     .groupBy({ it.first }, { it.second })
     .mapValues { entry -> entry.value.sortedWith(compareBy({ it.second.priority }, { it.first })) }
 
 /** Whether the file of a menu names a variable placeholder (`%xmenu_var_coins%`), so that the menu has something to show when one changes. */
-internal fun showsVariables(file: java.nio.file.Path): Boolean = try {
-    showsVariables(java.nio.file.Files.readString(file))
-} catch (e: java.io.IOException) {
+internal fun showsVariables(file: Path): Boolean = try {
+    showsVariables(Files.readString(file))
+} catch (_: IOException) {
     false
 }
 
@@ -217,14 +231,14 @@ class MenuManager(private val plugin: XaliMenu) {
      * the next `refresh` (or never, for a menu with none). The changes are gathered for a moment, so a burst is one redraw; a personal
      * variable redraws that player's menu only. Each redraw runs on the player's own thread.
      */
-    internal fun watchVariables(changes: kotlinx.coroutines.flow.Flow<mc.xalitoria.menu.paper.variable.Key>, scope: kotlinx.coroutines.CoroutineScope): kotlinx.coroutines.Job =
+    internal fun watchVariables(changes: Flow<Key>, scope: CoroutineScope): Job =
         scope.launch {
             changes.batched(VARIABLE_WINDOW).collect { keys ->
-                val global = keys.any { it.owner == mc.xalitoria.menu.paper.variable.VariableStore.GLOBAL }
+                val global = keys.any { it.owner == VariableStore.GLOBAL }
                 val owners = keys.mapTo(HashSet()) { it.owner }
-                for (entry in views) {
-                    if (loaded[entry.value.name]?.usesVariables != true) continue
-                    if (global || entry.key.toString() in owners) entry.value.variablesChanged()
+                for ((key, value) in views) {
+                    if (loaded[value.name]?.usesVariables != true) continue
+                    if (global || key.toString() in owners) value.variablesChanged()
                 }
             }
         }
@@ -234,15 +248,11 @@ class MenuManager(private val plugin: XaliMenu) {
         val allLabels = LinkedHashMap<String, String>()
         val reg = LinkedHashMap<String, String>()
         val intercept = LinkedHashMap<String, String>()
-        for (entry in found) {
-            for (cmd in entry.value.commands) {
-                allLabels[cmd.lowercase()] = entry.key
-            }
-        }
-        for (entry in allLabels) {
-            val info = found[entry.value]
-            if (info != null && info.register && ' ' !in entry.key) reg[entry.key] = entry.value
-            else intercept[entry.key] = entry.value
+        for ((key, value) in found) for (cmd in value.commands) allLabels[cmd.lowercase()] = key
+        for ((key, value) in allLabels) {
+            val info = found[value]
+            if (info != null && info.register && ' ' !in key) reg[key] = value
+            else intercept[key] = value
         }
         labelsMap = allLabels
         registeredMap = reg
@@ -260,7 +270,7 @@ class MenuManager(private val plugin: XaliMenu) {
         for (source in all) {
             var text: String? = null
             try {
-                text = java.nio.file.Files.readString(source.file)
+                text = Files.readString(source.file)
                 val config = ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE)
                 found[source.id] = Labels(
                     if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
@@ -279,7 +289,7 @@ class MenuManager(private val plugin: XaliMenu) {
         val formatted = MenuFormat.formatError("Menu '$name'", error, text)
         val details = formatted.details
         if (plugin.config.data.debug) {
-            plugin.logger.log(java.util.logging.Level.SEVERE, details, (error as? com.xalitoria.util.config.ConfigLoadException)?.cause ?: error)
+            plugin.logger.log(Level.SEVERE, details, (error as? ConfigLoadException)?.cause ?: error)
         } else {
             plugin.logger.severe(details)
         }
@@ -298,7 +308,7 @@ class MenuManager(private val plugin: XaliMenu) {
         for (source in all) {
             val name = source.id
             val text = try {
-                java.nio.file.Files.readString(source.file)
+                Files.readString(source.file)
             } catch (e: Exception) {
                 failed[name] = logMenuError(name, e, null)
                 continue
@@ -310,13 +320,13 @@ class MenuManager(private val plugin: XaliMenu) {
             } catch (e: Exception) {
                 failed[name] = logMenuError(name, e, text)
                 // Preserve command label discovery if the HOCON itself was syntactically readable.
-                runCatching {
+                try {
                     val config = ConfigFactory.parseString(text, MenuFormat.SAFE_PARSE)
                     labels[name] = Labels(
                         if (config.hasPath("commands")) config.getStringList("commands") else emptyList(),
                         !config.hasPath("register") || config.getBoolean("register"),
                     )
-                }
+                } catch (_: Throwable) {}
             }
         }
         rebuildLabelMaps(labels)
@@ -326,7 +336,7 @@ class MenuManager(private val plugin: XaliMenu) {
         loaded = found
         activators = ActivatorIndex(found.mapValues { it.value.menu.openWith }, ::filterOf)
         isLoaded = true
-        found.values.forEach(::check)
+        for (entry in found.values) problemsOf(entry).forEach { plugin.logger warn ("Menu '${entry.name}': $it").verbatim() }
         plugin.extensions.notifyMenusReloaded()
         found.size
     }
@@ -353,7 +363,7 @@ class MenuManager(private val plugin: XaliMenu) {
         val key = source.id
         var text: String? = null
         val entry = try {
-            text = java.nio.file.Files.readString(source.file)
+            text = Files.readString(source.file)
             val read = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames).decodeChecked(text)
             LoadedMenu(key, read.menu, showsVariables(text), read.warnings.map { it.toString() })
         } catch (e: Exception) {
@@ -374,9 +384,6 @@ class MenuManager(private val plugin: XaliMenu) {
         Reread.Done(problemsOf(entry).also { found -> found.forEach { plugin.logger warn ("Menu '$key': $it").verbatim() } })
     }
 
-    /** Notes in the console what is wrong with [entry], which would otherwise only show when a player opens it. */
-    private fun check(entry: LoadedMenu) = problemsOf(entry).forEach { plugin.logger warn ("Menu '${entry.name}': $it").verbatim() }
-
     /** What is wrong with [entry] that does not depend on who opens it. */
     fun problemsOf(entry: LoadedMenu): List<String> {
         val problems = entry.warnings.toMutableList()
@@ -392,20 +399,14 @@ class MenuManager(private val plugin: XaliMenu) {
                 problems += "inventory type '${definition.type}' has vanilla slot/recipe logic; prefer chest, hopper, dispenser, dropper, shulker_box or barrel"
             }
         }
-        if (definition.type == "chest" && (definition.size !in 9..54 || definition.size % 9 != 0)) {
-            problems += "size ${definition.size} isn't 9, 18, ... 54"
-        }
+        if (definition.type == "chest" && (definition.size !in 9..54 || definition.size % 9 != 0)) problems += "size ${definition.size} isn't 9, 18, ... 54"
         definition.matrix?.let { matrix ->
-            if (matrix.cells.size * 9 > definition.size && definition.type == "chest") {
-                problems += "matrix.cells has ${matrix.cells.size} rows, more than the menu"
-            }
+            if (matrix.cells.size * 9 > definition.size && definition.type == "chest") problems += "matrix.cells has ${matrix.cells.size} rows, more than the menu"
         }
         for ((key, value) in definition.placed()) {
             if (value.claimed().isEmpty() && value.inventorySlots.isEmpty()) problems += "item '$key' has no slot, so it is never shown"
             value.inventorySlots.filter { it !in Menu.INVENTORY_SLOTS }.forEach { problems += "item '$key' has inventory slot $it, outside the inventory (0 to 35)" }
-            if (definition.type == "chest") {
-                value.claimed().filter { it !in 0 until definition.size }.forEach { problems += "item '$key' is in slot $it, outside the menu" }
-            }
+            if (definition.type == "chest") value.claimed().filter { it !in 0 until definition.size }.forEach { problems += "item '$key' is in slot $it, outside the menu" }
             plugin.items.validate(value).forEach { problems += "item '$key': $it" }
             acceptProblems(definition, value).forEach { problems += "item '$key' $it" }
         }
@@ -460,9 +461,7 @@ class MenuManager(private val plugin: XaliMenu) {
             if (cfg.confirm == null) add("bedrock.mode is MODAL, which needs a confirm button")
             if (cfg.cancel == null) add("bedrock.mode is MODAL, which needs a cancel button")
         }
-        if (cfg.mode == BedrockMenu.Mode.CUSTOM && cfg.fields.isEmpty()) {
-            add("bedrock.mode is CUSTOM, which has no fields")
-        }
+        if (cfg.mode == BedrockMenu.Mode.CUSTOM && cfg.fields.isEmpty()) add("bedrock.mode is CUSTOM, which has no fields")
         val seenIds = HashSet<String>()
         for (field in cfg.fields) {
             val id = when (field) {
@@ -491,9 +490,7 @@ class MenuManager(private val plugin: XaliMenu) {
             if (target.equals(entry.name, ignoreCase = true)) add("dialog.fallback-menu points to '${entry.name}' itself")
             else if (menu(target) == null) add("dialog.fallback-menu points to '$target', which doesn't exist")
         }
-        if (cfg.fallback == DialogMenu.FallbackMode.MENU && cfg.fallbackMenu.isNullOrBlank()) {
-            add("dialog.fallback is MENU, which needs fallback-menu")
-        }
+        if (cfg.fallback == DialogMenu.FallbackMode.MENU && cfg.fallbackMenu.isNullOrBlank()) add("dialog.fallback is MENU, which needs fallback-menu")
         val effectiveKind = cfg.effectiveKind(definition.items.isNotEmpty() || definition.pages != null)
         if (effectiveKind == DialogMenu.Kind.DIALOG_LIST) {
             if (cfg.dialogs.isEmpty()) add("dialog.kind is DIALOG_LIST, which needs at least one menu in dialogs")
@@ -510,15 +507,11 @@ class MenuManager(private val plugin: XaliMenu) {
             if (!seenIds.add(field.id)) add("dialog.inputs has duplicate id '${field.id}'")
             if (field is DialogInputField.SingleOption) {
                 val seenOpts = HashSet<String>()
-                for (opt in field.options) {
-                    if (!seenOpts.add(opt.id)) add("dialog.inputs '${field.id}' has duplicate option id '${opt.id}'")
-                }
+                for (opt in field.options) if (!seenOpts.add(opt.id)) add("dialog.inputs '${field.id}' has duplicate option id '${opt.id}'")
             }
         }
         cfg.body.forEachIndexed { index, element ->
-            if (element is DialogBodyElement.Item) {
-                plugin.items.validate(element.item).forEach { add("dialog.body[${index}].item: $it") }
-            }
+            if (element is DialogBodyElement.Item) plugin.items.validate(element.item).forEach { add("dialog.body[$index].item: $it") }
         }
         fun checkButton(label: String, button: DialogButton?) {
             if (button == null) return
@@ -526,7 +519,7 @@ class MenuManager(private val plugin: XaliMenu) {
                 if (ItemFactory.material(mat) == null) add("$label: material '$mat' isn't an item")
             }
             val click = button.click
-            if (click != null && click.action == net.xalitoria.menu.model.DialogStaticAction.ActionKind.SHOW_DIALOG &&
+            if (click != null && click.action == DialogStaticAction.ActionKind.SHOW_DIALOG &&
                 !hasPlaceholder(click.value) && menu(click.value) == null
             ) {
                 add("$label: click.value opens '${click.value}', which doesn't exist")
@@ -546,9 +539,9 @@ class MenuManager(private val plugin: XaliMenu) {
             when (action) {
                 is Actions.Delay -> visit(action.action)
                 is Actions.Chance -> visit(action.action)
-                is Flow.All -> action.actions.forEach(::visit)
-                is Flow.Pick -> action.actions.forEach(::visit)
-                is Flow.RunFor -> action.actions.forEach(::visit)
+                is FlowAction.All -> action.actions.forEach(::visit)
+                is FlowAction.Pick -> action.actions.forEach(::visit)
+                is FlowAction.RunFor -> action.actions.forEach(::visit)
                 is Social.Input -> {
                     action.then.forEach(::visit)
                     action.onCancel.forEach(::visit)
@@ -643,7 +636,7 @@ class MenuManager(private val plugin: XaliMenu) {
     /** What the plugin that added the activator [activator] makes of its keys, null if there is no such plugin or it refuses them. */
     private fun filterOf(activator: Activator.Addon): ActivatorFilter? = try {
         plugin.registry.activator(activator.name)?.create(Settings(ConfigFactory.parseString(activator.values, MenuFormat.JSON_PARSE).root().unwrapped()))
-    } catch (e: RuntimeException) {
+    } catch (_: RuntimeException) {
         null
     }
 
@@ -661,14 +654,15 @@ class MenuManager(private val plugin: XaliMenu) {
             }
             is Activator.Entity -> {
                 if (activator.types.isEmpty() && activator.name == null) add("an entity activator without types or name fires for every entity")
-                activator.types.filter { entityType(it) == null }.forEach { add("'$it' isn't an entity type") }
+                val registry = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENTITY_TYPE)
+                activator.types.filter { NamespacedKey.fromString(key(it))?.let(registry::get) == null }.forEach { add("'$it' isn't an entity type") }
             }
             is Activator.Npc -> if (!Bukkit.getPluginManager().isPluginEnabled("FancyNpcs")) add("an npc activator needs FancyNpcs, which isn't installed")
             is Activator.RegionEnter, is Activator.RegionLeave ->
                 if (!Bukkit.getPluginManager().isPluginEnabled("WorldGuard")) add("a region activator needs WorldGuard, which isn't installed")
             is Activator.Chat -> {
                 if (activator.text.isEmpty()) add("a chat activator with empty text")
-                else if (activator.match == net.xalitoria.menu.model.TextMatch.REGEX) {
+                else if (activator.match == TextMatch.REGEX) {
                     runCatching { Regex(activator.text) }.onFailure { add("chat activator regex '${activator.text}' is invalid: ${it.message}") }
                 }
             }
@@ -685,29 +679,23 @@ class MenuManager(private val plugin: XaliMenu) {
         }
     }
 
-    private fun entityType(spec: String) = NamespacedKey.fromString(key(spec))?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.ENTITY_TYPE).get(it) }
-
     /**
      * Opens [name] for [player] on the next tick of the player's region. [args] are the words after the command; a menu
      * that names arguments needs at least that many.
      */
-    fun open(player: Player, name: String, args: List<String> = emptyList()) {
-        val target = menu(name)
-        if (target == null) {
-            player fail plugin.messageConfig.data.commands.menu.unknown(plugin.filler, name)
-            return
-        }
+    fun open(player: Player, name: String, args: List<String> = []) {
+        val target = menu(name) ?: return player fail plugin.messageConfig.data.commands.menu.unknown(plugin.filler, name)
         player.scheduler.run(plugin, { open(player, target, args) }, null)
     }
 
     private fun open(player: Player, target: LoadedMenu, args: List<String>, depth: Int = 0) {
         if (!player.isOnline || player.isDead) return
         val menu = target.menu
-        val named = MenuArgs.bind(menu.args, args)
-        if (named == null) {
-            player fail plugin.messageConfig.data.commands.menu.usage(plugin.filler, menu.commands.firstOrNull() ?: target.name, menu.argsUsage ?: MenuArgs.usage(menu.args))
-            return
-        }
+        val named = MenuArgs.bind(menu.args, args) ?: return player fail plugin.messageConfig.data.commands.menu.usage(
+            plugin.filler,
+            menu.commands.firstOrNull() ?: target.name,
+            menu.argsUsage ?: MenuArgs.usage(menu.args),
+        )
         val ctx = Context(player, target.name, named, plugin.actions)
 
         if (!menu.open.passes(ctx, run = true)) return
@@ -858,7 +846,7 @@ class MenuManager(private val plugin: XaliMenu) {
             }
             return
         }
-        menu.refresh?.let { view.startRefresh(ticks(it)) }
+        menu.refresh?.let { view.startRefresh((it.inWholeMilliseconds / 50).coerceAtLeast(1)) }
         view.startAnimation()
         debug("{0} opened {1} (protocol={2})", player.name, target.name, Clients.versionOf(player) ?: "native")
         plugin.actions.run(menu.onOpen, view.ctx)
@@ -889,11 +877,10 @@ class MenuManager(private val plugin: XaliMenu) {
         plugin.dialogMenus.close(player)
         plugin.dialogFallbacks.close(player)
         plugin.bedrockForms.close(player)
+        plugin.inputs.cancel(player)
         player.scheduler.run(plugin, {
             if (!player.isOnline || !player.isConnected) return@run
-            if (active == null || player.openInventory.topInventory === active.inventory) {
-                player.closeInventory()
-            }
+            if (active == null || player.openInventory.topInventory === active.inventory) player.closeInventory()
         }, null)
     }
 
@@ -941,17 +928,14 @@ class MenuManager(private val plugin: XaliMenu) {
             view.closing = true
             view.stopTasks()
             // Clear display stacks before closing so even if off-region closeInventory throws on Folia shutdown, nothing remains in the window.
-            runCatching { view.inventory.clear() }
-            runCatching { view.player.closeInventory() }
-            runCatching { plugin.screens.end(view.player, resync = false) }
+            try { view.inventory.clear() } catch (_: Throwable) {}
+            try { view.player.closeInventory() } catch (_: Throwable) {}
+            try { plugin.screens.end(view.player, resync = false) } catch (_: Throwable) {}
         }
         plugin.dialogMenus.closeAll()
         plugin.dialogFallbacks.closeAll()
         plugin.bedrockForms.closeAll()
     }
-
-    private fun ticks(duration: Duration): Long = (duration.inWholeMilliseconds / 50).coerceAtLeast(1)
-
 
     /**
      * The labels players can type to open menus, with the menu each opens. A label of one word is registered as a command

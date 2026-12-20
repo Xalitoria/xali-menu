@@ -208,3 +208,11 @@ test('reports unsafe container types, deposit ordering hazards, variable bounds 
   })
   assert.ok(acceptWithOverlay.some((m) => m.includes("can't work in a menu that draws in the player's inventory")), acceptWithOverlay.join('; '))
 })
+
+test('rejects prototype-pollution keys in objects and maps decoded from JSON', () => {
+  const fromJson = JSON.parse('{"title":"T","size":9,"constructor":{},"items":{"constructor":{"material":"stone","slot":0},"__proto__":{"material":"dirt","slot":1}}}')
+  const found = messages(fromJson)
+  assert.ok(found.includes("constructor: unsafe key 'constructor'"), found.join('; '))
+  assert.ok(found.includes("items.constructor: unsafe key 'constructor'"), found.join('; '))
+  assert.ok(found.includes("items.__proto__: unsafe key '__proto__'"), found.join('; '))
+})

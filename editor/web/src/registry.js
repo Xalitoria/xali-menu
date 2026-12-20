@@ -92,20 +92,43 @@ export function fromLang(lang) {
   }
 }
 
-/** Fills the registries from [lang] (the fixed ones are always there). */
-export function loadRegistries(lang = {}) {
+let lastLang = {}
+let liveServerRegistries = {}
+
+function rebuildRegistries() {
   registries.clear()
-  for (const [name, list] of Object.entries({ ...FIXED, ...fromLang(lang) })) if (list.length) registries.set(name, list)
+  for (const [name, list] of Object.entries({ ...FIXED, ...fromLang(lastLang) })) {
+    if (list.length) registries.set(name, list)
+  }
+  for (const [name, ids] of Object.entries(liveServerRegistries)) {
+    if (!Array.isArray(ids) || ids.length === 0) continue
+    const labels = new Map(registries.get(name) ?? [])
+    const entries = ids
+      .filter((id) => typeof id === 'string')
+      .map((id) => [id, labels.get(id) ?? (name === 'sound' || name === 'world' ? id : words(id))])
+    if (entries.length) registries.set(name, sorted(entries))
+  }
+}
+
+/** Fills the base registries from [lang] (the fixed ones are always there) and re-applies any active server overlays. */
+export function loadRegistries(lang = {}) {
+  lastLang = lang && typeof lang === 'object' ? lang : {}
+  rebuildRegistries()
 }
 
 /** Merges live registry key lists returned by `/v1/registries` from a connected server, keeping human labels from the language file where known. */
 export function mergeServerRegistries(serverRegistries = {}) {
-  for (const [name, ids] of Object.entries(serverRegistries ?? {})) {
-    if (!Array.isArray(ids) || ids.length === 0) continue
-    const labels = new Map(registries.get(name) ?? [])
-    const entries = ids.map((id) => [id, labels.get(id) ?? (name === 'sound' || name === 'world' ? id : words(id))])
-    registries.set(name, sorted(entries))
+  if (serverRegistries && typeof serverRegistries === 'object') {
+    liveServerRegistries = { ...liveServerRegistries, ...serverRegistries }
   }
+  rebuildRegistries()
+}
+
+/** Drops live server registry overlays (e.g. when switching servers) while preserving vanilla/fixed entries. */
+export function clearServerRegistries() {
+  if (Object.keys(liveServerRegistries).length === 0) return
+  liveServerRegistries = {}
+  rebuildRegistries()
 }
 
 /** Which registry the key [key] of the type [owner] takes its values from. The keys are those of the schema. */
@@ -134,3 +157,6 @@ export function registryChoices(field) {
   const name = registryOf(field)
   return name ? registries.get(name) ?? null : null
 }
+
+// Populate fixed registries synchronously so comboboxes are available before async en_us.json settles.
+rebuildRegistries()

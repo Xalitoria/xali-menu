@@ -4,13 +4,17 @@
 // The functions work on the menu as plain data. Those that change it do so in place and return the menu, or null for no change, so they can be
 // given to `Store.change`.
 
+import { isPlainObject, ownPlain } from './shared/util.js'
+
 /** The two parts of the window the editor draws: the menu's slots and the slots of the player's inventory. */
 export const AREAS = ['items', 'inventory']
 
 /** The slots [item] claims in [area] by what it says itself (not by the menu matrix), in the order it says them. */
 export function claimsOf(item, area) {
-  if (!item) return []
-  const list = area === 'items' ? [item.slot, ...(item.slots ?? [])] : (item['inventory-slots'] ?? [])
+  if (!isPlainObject(item)) return []
+  const list = area === 'items'
+    ? [item.slot, ...(Array.isArray(item.slots) ? item.slots : [])]
+    : (Array.isArray(item['inventory-slots']) ? item['inventory-slots'] : [])
   return list.filter((n, i) => typeof n === 'number' && list.indexOf(n) === i)
 }
 
@@ -28,8 +32,8 @@ export function setClaims(item, area, slots) {
 
 /** Draws the item [id] in [slot] of [area] too. Null when it is there already or there is no such item or slot. */
 export function addClaim(menu, id, area, slot) {
-  const item = menu.items?.[id]
-  if (!item || !Number.isInteger(slot) || slot < 0) return null
+  const item = isPlainObject(menu.items) && Object.hasOwn(menu.items, id) ? menu.items[id] : null
+  if (!isPlainObject(item) || !Number.isInteger(slot) || slot < 0) return null
   const claimed = claimsOf(item, area)
   if (claimed.includes(slot)) return null
   setClaims(item, area, [...claimed, slot])
@@ -38,7 +42,7 @@ export function addClaim(menu, id, area, slot) {
 
 /** Stops the item [id] being drawn in [slot] of [area]. Null when it was not (a slot the menu matrix gives it is not its own to remove). */
 export function removeClaim(menu, id, area, slot) {
-  const item = menu.items?.[id]
+  const item = isPlainObject(menu.items) && Object.hasOwn(menu.items, id) ? menu.items[id] : null
   const claimed = claimsOf(item, area)
   if (!claimed.includes(slot)) return null
   setClaims(item, area, claimed.filter((n) => n !== slot))
@@ -51,8 +55,8 @@ export function removeClaim(menu, id, area, slot) {
  */
 export function moveClaim(menu, id, from, to, copy = false) {
   if (from.area === to.area && from.slot === to.slot) return null
-  const item = menu.items?.[id]
-  if (!item) return null
+  const item = isPlainObject(menu.items) && Object.hasOwn(menu.items, id) ? menu.items[id] : null
+  if (!isPlainObject(item)) return null
   const leaves = !copy && claimsOf(item, from.area).includes(from.slot)
   // To a slot it is in already, the item only leaves the one it came from.
   if (claimsOf(item, to.area).includes(to.slot)) return leaves ? removeClaim(menu, id, from.area, from.slot) : null
@@ -64,22 +68,27 @@ export function moveClaim(menu, id, from, to, copy = false) {
 /** Every place the item [id] is drawn: its own slots of each area, and the cells of the menu matrix that stand for it (the menu only). */
 export function placesOf(menu, id) {
   const matrix = []
-  const map = menu.matrix?.map ?? {}
-  ;(menu.matrix?.cells ?? []).forEach((row, r) => [...String(row)].forEach((c, column) => { if (map[c] === id) matrix.push(r * 9 + column) }))
-  const item = menu.items?.[id]
+  const map = isPlainObject(menu.matrix?.map) ? menu.matrix.map : {}
+  const cells = Array.isArray(menu.matrix?.cells) ? menu.matrix.cells : []
+  cells.forEach((row, r) => (typeof row === 'string' ? [...row] : []).forEach((c, column) => { if (map[c] === id) matrix.push(r * 9 + column) }))
+  const item = isPlainObject(menu.items) && Object.hasOwn(menu.items, id) ? menu.items[id] : null
   return { items: claimsOf(item, 'items'), inventory: claimsOf(item, 'inventory'), matrix }
 }
 
 /** For each slot of the player's inventory, the ids of the items drawn there, the one drawn first at the front. */
 export function inventoryEntries(menu) {
   const slots = new Map()
-  for (const [name, item] of Object.entries(menu.items ?? {})) {
+  const items = isPlainObject(menu.items) ? menu.items : {}
+  for (const [name, item] of Object.entries(items)) {
     for (const slot of claimsOf(item, 'inventory')) {
       if (!slots.has(slot)) slots.set(slot, [])
       slots.get(slot).push(name)
     }
   }
-  const priority = (name) => menu.items[name].priority ?? 0
+  const priority = (name) => {
+    const item = ownPlain(items, name)
+    return item && typeof item.priority === 'number' ? item.priority : 0
+  }
   for (const names of slots.values()) names.sort((a, b) => priority(a) - priority(b))
   return slots
 }

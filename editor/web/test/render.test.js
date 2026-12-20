@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Model, loadModel, bakeElements, bakeLayers, defaultUv, texturePath, nearestDirection } from '../src/bake.js'
-import { renderItem, sideLight } from '../src/raster.js'
+import { Model, loadModel, bakeElements, bakeLayers, defaultUv, texturePath, nearestDirection } from '../src/shared/bake.js'
+import { renderItem, sideLight } from '../src/shared/raster.js'
 
 const files = {
   'models:block/cube_all': { parent: 'block/cube', textures: { particle: '#all', down: '#all', up: '#all', north: '#all', east: '#all', south: '#all', west: '#all' } },
@@ -114,7 +114,7 @@ test('side light is the game numbers for a face turned by 30 and 225 degrees', (
   assert.ok(Math.abs(sideLight(turn([1, 0, 0])) - 0.64) < 0.01)
 })
 
-import { addGlint } from '../src/raster.js'
+import { addGlint } from '../src/shared/raster.js'
 
 test('the glint brightens the pixels of the item and leaves empty ones alone', () => {
   const data = new Uint8ClampedArray(4 * 4 * 4)
@@ -126,7 +126,7 @@ test('the glint brightens the pixels of the item and leaves empty ones alone', (
   assert.equal(data[4], 0, 'an empty pixel stays empty')
 })
 
-import { downsample } from '../src/raster.js'
+import { downsample } from '../src/shared/raster.js'
 
 test('shrinking averages each square by alpha, so an edge is partly covered and the colors stay', () => {
   const data = new Uint8ClampedArray(2 * 2 * 4)
@@ -136,7 +136,7 @@ test('shrinking averages each square by alpha, so an edge is partly covered and 
   assert.equal(downsample({ width: 2, height: 2, data }, 1).data, data)
 })
 
-import { transformQuads, quaternionMatrix } from '../src/bake.js'
+import { transformQuads, quaternionMatrix } from '../src/shared/bake.js'
 
 test('a transformation of an item definition moves the quads, as the foot of a bed is moved a block', () => {
   const quad = { positions: [[0, 0, 0], [16, 0, 0], [16, 16, 0], [0, 16, 0]], uvs: [], normal: [0, 0, -1], direction: 'north', texture: 'a:b', tintIndex: -1 }
@@ -150,7 +150,7 @@ test('a transformation of an item definition moves the quads, as the foot of a b
   assert.ok(Math.abs(turn[2][0] + 1) < 1e-9)
 })
 
-import { bannerLayers, DYES } from '../src/special.js'
+import { bannerLayers, DYES } from '../src/shared/special.js'
 
 test('a banner is a cloth on a pole and a bar, with a layer of the cloth for each pattern in its own dye', () => {
   const { layers, textures } = bannerLayers('white', [{ color: 'red', pattern: 'minecraft:stripe_top' }, { color: 'blue', pattern: 'creeper' }])
@@ -162,7 +162,7 @@ test('a banner is a cloth on a pole and a bar, with a layer of the cloth for eac
   assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 40 * (2 / 3)) < 1e-9, 'the cloth is two thirds of 40 pixels tall')
 })
 
-import { shieldLayers } from '../src/special.js'
+import { shieldLayers } from '../src/shared/special.js'
 
 test('a shield is a plate and a handle in the dye of its base, with the plate again for each pattern', () => {
   const { layers, textures } = shieldLayers('blue', [{ color: 'red', pattern: 'minecraft:cross' }])

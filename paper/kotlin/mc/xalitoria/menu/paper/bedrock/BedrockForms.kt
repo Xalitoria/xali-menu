@@ -1,5 +1,6 @@
 package mc.xalitoria.menu.paper.bedrock
 
+import com.xalitoria.util.message.PLAIN
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.runtime.Context
@@ -29,6 +30,8 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,7 +76,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
     fun closeAll() {
         for (id in sessions.keys.toList()) {
             sessions.remove(id)
-            plugin.server.getPlayer(id)?.let { runCatching { bridge?.closeForm(it) } }
+            plugin.server.getPlayer(id)?.let { try { bridge?.closeForm(it) } catch (_: Throwable) {} }
         }
     }
 
@@ -180,7 +183,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             val paged = menu.pages
             var hasPrev = false
             var hasNext = false
-            val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>())
+            val seen = Collections.newSetFromMap(IdentityHashMap<Item, Boolean>())
             val pagedSlots = session.target.pagedSlots.toSet()
 
             if (paged != null) {
@@ -213,8 +216,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             }
 
             // Include non-paged menu items (skipping slots owned by paged elements and deduplicating multi-slot items).
-            val orderedSlots = session.target.bySlot.keys.sorted()
-            for (slot in orderedSlots) {
+            for (slot in session.target.bySlot.keys.sorted()) {
                 if (slot in pagedSlots) continue
                 val candidates = session.target.bySlot[slot] ?: continue
                 val item = candidates.firstOrNull { it.second.view.passes(pageCtx, run = false) }?.second ?: continue
@@ -235,12 +237,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 entries += entryForItem(item, pageCtx, cfg, iconTemplate, stripPua, candidates)
             }
 
-            if (hasPrev) {
-                entries += Entry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(cfg.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
-            }
-            if (hasNext) {
-                entries += Entry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(cfg.nextButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), 1)
-            }
+            if (hasPrev) entries += Entry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(cfg.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
+            if (hasNext) entries += Entry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(cfg.nextButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), 1)
         }
 
         val title = pageCtx.bedrockText(cfg.title?.takeIf { it.isNotBlank() } ?: menu.title, stripPua)
@@ -268,12 +266,21 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                         is Entry.TurnPage -> turn(player, relative = true, value = entry.delta)
                         is Entry.Explicit -> {
                             sessions.remove(player.uniqueId, session)
+                            if (!canSubmitCustom(menu, entry.ctx)) {
+                                menu.open?.let { plugin.actions.run(it.deny, entry.ctx) }
+                                return@run
+                            }
                             // A form can be answered long after it was sent: what showed the button must still hold.
                             if (entry.button.view.stillHolds(entry.ctx) && entry.button.require.passes(entry.ctx, run = true)) {
                                 plugin.actions.run(entry.button.actions, entry.ctx)
                             }
                         }
                         is Entry.MenuItem -> {
+                            if (!canSubmitCustom(menu, entry.ctx)) {
+                                sessions.remove(player.uniqueId, session)
+                                menu.open?.let { plugin.actions.run(it.deny, entry.ctx) }
+                                return@run
+                            }
                             val stillShown = if (entry.candidates != null) stillPicksItem(entry.candidates, entry.item, entry.ctx)
                             else entry.item === menu.pages?.empty || entry.item.view.stillHolds(entry.ctx)
                             if (!stillShown) {
@@ -305,7 +312,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         plugin.actions.run(cfg.onClose, pageCtx)
                         plugin.actions.run(menu.onClose, pageCtx)
                     }
@@ -359,6 +366,10 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 player.scheduler.run(plugin, {
                     if (!sessions.remove(player.uniqueId, session)) return@run
                     if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
+                    if (!canSubmitCustom(menu, ctx)) {
+                        menu.open?.let { plugin.actions.run(it.deny, ctx) }
+                        return@run
+                    }
                     val choice = if (first) confirm else cancel
                     if (choice != null && choice.require.passes(ctx, run = true)) {
                         plugin.actions.run(choice.actions, ctx)
@@ -368,7 +379,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendModal
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         plugin.actions.run(cfg.onClose, ctx)
                         plugin.actions.run(menu.onClose, ctx)
                     }
@@ -433,14 +444,13 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                         menu.open?.let { plugin.actions.run(it.deny, ctx) }
                         return@run
                     }
-                    val scope = bindCustomValues(bindings, rawValues, ctx)
-                    plugin.actions.run(cfg.onSubmit, ctx.with(scope))
+                    plugin.actions.run(cfg.onSubmit, ctx.with(bindCustomValues(bindings, rawValues, ctx::parse)))
                 }, null)
             },
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendCustom
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         plugin.actions.run(cfg.onClose, ctx)
                         plugin.actions.run(menu.onClose, ctx)
                     }
@@ -525,8 +535,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             DialogMenu.Kind.SERVER_LINKS -> {
                 for (link in Bukkit.getServer().serverLinks.links) {
                     val label = link.type?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercaseChar() }
-                        ?: link.displayName()?.let { com.xalitoria.util.message.PLAIN.serialize(it) }
-                        ?: link.url.toString()
+                        ?: PLAIN.serialize(link.displayName()).ifBlank { link.url.toString() }
                     entries += MappedEntry.OpenUrl(
                         SimpleButtonSpec("$label\n§r§7${link.url}", BedrockIcons.resolve("paper", null, iconTemplate)),
                         link.url.toString(),
@@ -545,7 +554,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                     val paged = menu.pages
                     var hasPrev = false
                     var hasNext = false
-                    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>())
+                    val seen = Collections.newSetFromMap(IdentityHashMap<Item, Boolean>())
                     val pagedSlots = session.target.pagedSlots.toSet()
 
                     if (paged != null) {
@@ -585,12 +594,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                         val built = entryForItem(item, pageCtx, autoCfg, iconTemplate, stripPua, candidates)
                         entries += MappedEntry.MenuItem(built.spec, built.item, built.ctx, built.candidates)
                     }
-                    if (hasPrev) {
-                        entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
-                    }
-                    if (hasNext) {
-                        entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.nextButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), 1)
-                    }
+                    if (hasPrev) entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.prevButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), -1)
+                    if (hasNext) entries += MappedEntry.TurnPage(SimpleButtonSpec(pageCtx.bedrockText(dialog.nextButton, stripPua), BedrockIcons.resolve("arrow", null, iconTemplate)), 1)
                 }
                 dialog.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let { addDialogButton(it, pageCtx, isClose = true) }
             }
@@ -621,14 +626,26 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                         is MappedEntry.TurnPage -> turn(player, relative = true, value = entry.delta)
                         is MappedEntry.OpenMenu -> {
                             sessions.remove(player.uniqueId, session)
+                            if (!canSubmitCustom(menu, pageCtx)) {
+                                menu.open?.let { plugin.actions.run(it.deny, pageCtx) }
+                                return@run
+                            }
                             plugin.menus.open(player, entry.menuName)
                         }
                         is MappedEntry.OpenUrl -> {
                             sessions.remove(player.uniqueId, session)
+                            if (!canSubmitCustom(menu, pageCtx)) {
+                                menu.open?.let { plugin.actions.run(it.deny, pageCtx) }
+                                return@run
+                            }
                             player.sendMessage(Component.text(entry.url, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(entry.url)))
                         }
                         is MappedEntry.Button -> {
                             sessions.remove(player.uniqueId, session)
+                            if (!menu.open.passes(entry.ctx, run = false)) {
+                                menu.open?.let { plugin.actions.run(it.deny, entry.ctx) }
+                                return@run
+                            }
                             if (entry.button.view.stillHolds(entry.ctx) && entry.button.require.passes(entry.ctx, run = true)) {
                                 entry.button.click?.let { DialogMenus.runStaticAction(plugin, entry.ctx, it) }
                                 plugin.actions.run(entry.button.actions, entry.ctx)
@@ -636,6 +653,11 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                             if (entry.isClose) plugin.actions.run(menu.onClose, pageCtx)
                         }
                         is MappedEntry.MenuItem -> {
+                            if (!canSubmitCustom(menu, entry.ctx)) {
+                                sessions.remove(player.uniqueId, session)
+                                menu.open?.let { plugin.actions.run(it.deny, entry.ctx) }
+                                return@run
+                            }
                             val stillShown = if (entry.candidates != null) stillPicksItem(entry.candidates, entry.item, entry.ctx)
                             else entry.item === menu.pages?.empty || entry.item.view.stillHolds(entry.ctx)
                             if (!stillShown) {
@@ -666,7 +688,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendSimple
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         plugin.actions.run(menu.onClose, pageCtx)
                     }
                 }, null)
@@ -699,6 +721,10 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 player.scheduler.run(plugin, {
                     if (!sessions.remove(player.uniqueId, session)) return@run
                     if (!player.isOnline || player.isDead || !canClick(player) || plugin.menus.menu(session.name)?.menu != menu) return@run
+                    if (!menu.open.passes(ctx, run = false)) {
+                        menu.open?.let { plugin.actions.run(it.deny, ctx) }
+                        return@run
+                    }
                     val chosen = if (first) confirm else cancel
                     if (chosen != null && chosen.view.stillHolds(ctx) && chosen.require.passes(ctx, run = true)) {
                         chosen.click?.let { DialogMenus.runStaticAction(plugin, ctx, it) }
@@ -710,7 +736,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendModal
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         plugin.actions.run(menu.onClose, ctx)
                     }
                 }, null)
@@ -729,12 +755,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         val specs = mutableListOf<CustomFieldSpec>()
         val bindings = mutableListOf<DialogInputField>()
 
-        if (!error.isNullOrBlank()) {
-            specs += CustomFieldSpec.Label("§c${ctx.bedrockText(error, stripPua)}")
-        }
-        for (line in dialogBodyLines(dialog, ctx, stripPua)) {
-            specs += CustomFieldSpec.Label(line)
-        }
+        if (!error.isNullOrBlank()) specs += CustomFieldSpec.Label("§c${ctx.bedrockText(error, stripPua)}")
+        for (line in dialogBodyLines(dialog, ctx, stripPua)) specs += CustomFieldSpec.Label(line)
         for (field in dialog.inputs) {
             if (!field.view.passes(ctx, run = false)) continue
             when (field) {
@@ -761,12 +783,8 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 }
                 is DialogInputField.SingleOption -> {
                     val options = field.options.map { ctx.bedrockText(it.display ?: it.id, stripPua) }
-                    val selectedId = session.draftValues[field.id]
-                    val idx = if (selectedId != null) {
-                        field.options.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: DialogValues.initialOptionIndex(field)
-                    } else {
-                        DialogValues.initialOptionIndex(field)
-                    }
+                    val idx = session.draftValues[field.id]?.let { id -> field.options.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+                        ?: DialogValues.initialOptionIndex(field)
                     specs += CustomFieldSpec.Dropdown(ctx.bedrockText(field.label, stripPua), options, idx.coerceIn(0, options.lastIndex))
                     bindings += field
                 }
@@ -774,13 +792,11 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
         }
 
         // If a MULTI_ACTION dialog with inputs has multiple visible buttons, append a button picker dropdown.
-        val multiButtons = if (kind == DialogMenu.Kind.MULTI_ACTION) {
+        val multiButtons: List<DialogButton> = if (kind == DialogMenu.Kind.MULTI_ACTION) {
             dialog.buttons.filter { it.view.passes(ctx, run = false) }
-        } else emptyList()
+        } else []
         val hasActionPicker = multiButtons.size > 1
-        if (hasActionPicker) {
-            specs += CustomFieldSpec.Dropdown("Action", multiButtons.map { ctx.bedrockText(it.label, stripPua) }, 0)
-        }
+        if (hasActionPicker) specs += CustomFieldSpec.Dropdown("Action", multiButtons.map { ctx.bedrockText(it.label, stripPua) }, 0)
 
         val title = dialogTitle(dialog, menu, ctx, stripPua)
         val answered = AtomicBoolean(false)
@@ -837,7 +853,7 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             onClose = {
                 if (!answered.compareAndSet(false, true)) return@sendCustom
                 player.scheduler.run(plugin, {
-                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead) {
+                    if (sessions.remove(player.uniqueId, session) && player.isOnline && player.isConnected && !player.isDead && plugin.menus.menu(session.name)?.menu == menu) {
                         val cancelBtn = DialogPlanner.cancelButton(dialog, hasItemsOrPages)
                         if (cancelBtn != null && cancelBtn.view.stillHolds(ctx) && cancelBtn.require.passes(ctx, run = true)) {
                             cancelBtn.click?.let { DialogMenus.runStaticAction(plugin, ctx, it) }
@@ -942,7 +958,16 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
                 when (field) {
                     is BedrockField.Input -> out[field.id] = raw
                     is BedrockField.Toggle -> out[field.id] = (raw.trim().lowercase().toBooleanStrictOrNull() ?: field.default).toString()
-                    is BedrockField.Slider -> out[field.id] = normalizeSlider(field, raw)
+                    is BedrockField.Slider -> {
+                        val min = BigDecimal(field.min.toString())
+                        val max = BigDecimal(field.max.toString())
+                        val step = BigDecimal(field.step.toString())
+                        val fallback = BigDecimal((field.default ?: field.min).coerceIn(field.min, field.max).toString())
+                        val clamped = (DialogValues.parseBoundedNumber(raw) ?: fallback).coerceIn(min, max)
+                        val steps = clamped.subtract(min).divide(step, 0, RoundingMode.HALF_UP)
+                        val normalized = min.add(steps.multiply(step)).coerceIn(min, max).stripTrailingZeros()
+                        out[field.id] = (if (normalized.scale() < 0) normalized.setScale(0) else normalized).toPlainString()
+                    }
                     is BedrockField.Dropdown -> {
                         val chosen = raw.toIntOrNull()?.coerceIn(0, field.options.lastIndex) ?: 0
                         out[field.id] = parse(field.options[chosen])
@@ -958,21 +983,5 @@ class BedrockForms(private val plugin: XaliMenu, val bridge: BedrockBridge?) {
             }
             return out
         }
-
-        private fun normalizeSlider(field: BedrockField.Slider, raw: String): String {
-            val min = BigDecimal(field.min.toString())
-            val max = BigDecimal(field.max.toString())
-            val step = BigDecimal(field.step.toString())
-            val fallback = BigDecimal((field.default ?: field.min).coerceIn(field.min, field.max).toString())
-            val parsed = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.let { runCatching { BigDecimal(raw.trim()) }.getOrNull() } ?: fallback
-            val clamped = parsed.coerceIn(min, max)
-            val steps = clamped.subtract(min).divide(step, 0, RoundingMode.HALF_UP)
-            val snapped = min.add(steps.multiply(step)).coerceIn(min, max)
-            val normalized = snapped.stripTrailingZeros()
-            return (if (normalized.scale() < 0) normalized.setScale(0) else normalized).toPlainString()
-        }
-
-        private fun bindCustomValues(fields: List<BedrockField>, rawValues: List<String>, ctx: Context): Map<String, String> =
-            bindCustomValues(fields, rawValues, ctx::parse)
     }
 }

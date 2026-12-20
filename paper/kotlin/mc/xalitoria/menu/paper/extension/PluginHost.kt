@@ -35,23 +35,19 @@ class PluginHost(private val menu: XaliMenu) : Extensions.Host {
 
     /** A menu that was open when its extension went may still click an action of it, so its classes are kept for a while. */
     override fun release(loader: AutoCloseable) {
-        if (menu.isEnabled && !menu.server.isStopping) {
-            pendingClose.add(loader)
-            menu.server.asyncScheduler.runDelayed(menu, {
-                if (pendingClose.remove(loader)) runCatching { loader.close() }
-            }, RELEASE_SECONDS, TimeUnit.SECONDS)
-        } else {
+        if (!menu.isEnabled || menu.server.isStopping) {
             pendingClose.remove(loader)
-            runCatching { loader.close() }
+            try { loader.close() } catch (_: Throwable) {}
+            return
         }
+        pendingClose.add(loader)
+        menu.server.asyncScheduler.runDelayed(menu, {
+            if (pendingClose.remove(loader)) try { loader.close() } catch (_: Throwable) {}
+        }, RELEASE_SECONDS, TimeUnit.SECONDS)
     }
 
     override fun closePending() {
-        val iter = pendingClose.iterator()
-        while (iter.hasNext()) {
-            val loader = iter.next()
-            if (pendingClose.remove(loader)) runCatching { loader.close() }
-        }
+        for (loader in pendingClose) if (pendingClose.remove(loader)) try { loader.close() } catch (_: Throwable) {}
     }
 
     private companion object {

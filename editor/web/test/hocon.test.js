@@ -75,3 +75,45 @@ test('refuses prototype-polluting keys', () => {
   assert.throws(() => parse('a { "__proto__" { polluted = true } }'), (e) => e instanceof HoconError && /unsafe key/.test(e.message))
   assert.equal(({}).polluted, undefined)
 })
+
+test('rejects non-finite and unsafe integer numbers in HOCON parse and write', () => {
+  for (const bad of ['x = 1e309', 'x = -1e309', 'x = 1e999']) {
+    assert.throws(() => parse(bad), (e) => e instanceof HoconError && /non-finite/.test(e.message) && e.line === 1 && e.column === 5)
+  }
+  for (const bad of ['x = 9007199254740993', 'x = -9007199254740993', 'x = 9007199254740993.0', 'x = 1e18']) {
+    assert.throws(() => parse(bad), (e) => e instanceof HoconError && /safe/.test(e.message) && e.line === 1 && e.column === 5)
+  }
+  assert.deepEqual(parse('ok = 9007199254740991\ns = "9007199254740993"'), { ok: 9007199254740991, s: '9007199254740993' })
+  for (const bad of [Infinity, -Infinity, Number.NaN, 9007199254740992, 1e18]) {
+    assert.throws(() => write({ x: bad }), RangeError)
+    assert.throws(() => write({ slots: [...Array.from({ length: 30 }, (_, i) => i + 10), bad] }), RangeError)
+  }
+})
+
+test('rejects missing values and assignment syntax inside unquoted HOCON values', () => {
+  assert.throws(() => parse('title = ,\nsize = 27'), (e) => e instanceof HoconError && /expected a value/.test(e.message))
+  assert.throws(() => parse('title =\nsize = 27'), (e) => e instanceof HoconError && /unexpected '='/.test(e.message))
+  assert.throws(() => parse('title =\nsize: 27'), (e) => e instanceof HoconError && /unexpected ':'/.test(e.message))
+  assert.throws(() => parse('title =\nitems {}'), (e) => e instanceof HoconError && /unexpected '\{'/.test(e.message))
+  assert.throws(() => parse('title = a = b'), (e) => e instanceof HoconError && /unexpected '='/.test(e.message))
+  assert.throws(() => parse('title ='), (e) => e instanceof HoconError && /expected a value/.test(e.message))
+  assert.throws(() => parse('a =\nb:42'), (e) => e instanceof HoconError && /unexpected ':'/.test(e.message))
+  assert.throws(() => parse('a =\nb:true'), (e) => e instanceof HoconError && /unexpected ':'/.test(e.message))
+  assert.throws(() => parse('title =\nsize:27'), (e) => e instanceof HoconError && /unexpected ':'/.test(e.message))
+  assert.throws(() => parse('x = [{}{}]'), (e) => e instanceof HoconError && /expected ',' or newline/.test(e.message))
+  assert.throws(() => parse('x = ["a""b"]'), (e) => e instanceof HoconError && /expected ',' or newline/.test(e.message))
+  assert.throws(() => parse('{a:{}b:1}'), (e) => e instanceof HoconError && /expected ',' or newline/.test(e.message))
+  assert.throws(() => parse('x = [,1,,2]'), HoconError)
+  assert.throws(() => parse('x = [,]'), HoconError)
+  assert.throws(() => parse('x = [1,,]'), (e) => e instanceof HoconError && /unexpected ','/.test(e.message))
+  assert.throws(() => parse('{,a:1}'), HoconError)
+  assert.throws(() => parse('{a:1,,b:2}'), (e) => e instanceof HoconError && /unexpected ','/.test(e.message))
+  assert.deepEqual(parse('title =\n  "hello"\nmat = minecraft:stone\nlist = [{}, {},]\nobj = {a: 1,}\nc = "minecraft:diamond"'), { title: 'hello', mat: 'minecraft:stone', list: [{}, {}], obj: { a: 1 }, c: 'minecraft:diamond' })
+})
+
+test('rejects scientific underflow to zero while preserving genuine zero literals', () => {
+  for (const bad of ['x = 1e-400', 'x = 1e-999', 'x = -5e-325', 'x = 0.001e-325']) {
+    assert.throws(() => parse(bad), (e) => e instanceof HoconError && /underflows/.test(e.message) && e.line === 1 && e.column === 5)
+  }
+  assert.deepEqual(parse('a = 0\nb = -0\nc = 0.0\nd = 0e999\ne = 0.0e-999'), { a: 0, b: 0, c: 0, d: 0, e: 0 })
+})

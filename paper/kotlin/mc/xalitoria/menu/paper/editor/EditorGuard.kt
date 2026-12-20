@@ -79,9 +79,6 @@ internal object EditorGuard {
         return left == right
     }
 
-    private fun isInternalProxyHop(addr: InetAddress): Boolean =
-        addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
-
     /**
      * Determines the caller's IP for a direct HTTP request. Forwarding headers (`CF-Connecting-IP`, `X-Forwarded-For`) are
      * honored only when [trustProxy] is enabled AND the direct socket [remoteIp] is loopback.
@@ -106,7 +103,7 @@ internal object EditorGuard {
                     val addr = parseIp(parts[i]) ?: continue
                     val host = addr.hostAddress
                     if (fallbackRightmost == null) fallbackRightmost = host
-                    if (!isInternalProxyHop(addr)) return host
+                    if (!addr.isLoopbackAddress && !addr.isSiteLocalAddress && !addr.isLinkLocalAddress) return host
                 }
                 if (fallbackRightmost != null) return fallbackRightmost
             }
@@ -119,18 +116,10 @@ internal object EditorGuard {
         val client = parseIp(clientIp) ?: return "IP mismatch ($clientIp)"
         val refs = referenceIps.mapNotNull(::parseIp)
         if (refs.isEmpty()) return "IP mismatch ($clientIp)"
-        if (!client.isLoopbackAddress && refs.all { it.isLoopbackAddress }) {
-            return "IP mismatch ($clientIp — in-game IP is local/loopback)"
-        }
+        if (!client.isLoopbackAddress && refs.all { it.isLoopbackAddress }) return "IP mismatch ($clientIp — in-game IP is local/loopback)"
         val clientIsV6 = client.address.size == 16
-        val refsAllV4 = refs.all { it.address.size == 4 }
-        val refsAllV6 = refs.all { it.address.size == 16 }
-        if (clientIsV6 && refsAllV4) {
-            return "IP mismatch ($clientIp — browser used IPv6 while in-game is IPv4)"
-        }
-        if (!clientIsV6 && refsAllV6) {
-            return "IP mismatch ($clientIp — browser used IPv4 while in-game is IPv6)"
-        }
+        if (clientIsV6 && refs.all { it.address.size == 4 }) return "IP mismatch ($clientIp — browser used IPv6 while in-game is IPv4)"
+        if (!clientIsV6 && refs.all { it.address.size == 16 }) return "IP mismatch ($clientIp — browser used IPv4 while in-game is IPv6)"
         return "IP mismatch ($clientIp)"
     }
 
@@ -153,7 +142,7 @@ internal object EditorGuard {
         ownerStillAllowed: Boolean,
         clientIp: String?,
         onlineAdminIps: Collection<String>,
-        onlineNonAdminIps: Collection<String> = emptyList(),
+        onlineNonAdminIps: Collection<String> = [],
         ipSharedWithOtherPlayer: Boolean = false,
         relayTrustIpDisabled: Boolean = false,
     ): SaveDecision {
@@ -173,7 +162,7 @@ internal object EditorGuard {
                 clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
                 sharedWithNonAdmin || ipSharedWithOtherPlayer -> SaveDecision.Hold("shared IP ($clientIp)", "shared-ip")
                 ipsMatch(ownerIp, clientIp) -> SaveDecision.Allow
-                else -> SaveDecision.Hold(mismatchReason(clientIp, listOf(ownerIp)), "ip-mismatch")
+                else -> SaveDecision.Hold(mismatchReason(clientIp, [ownerIp]), "ip-mismatch")
             }
             VerifyIp.ADMIN -> when {
                 clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
@@ -258,10 +247,16 @@ internal object EditorGuard {
     }
 
     private fun summarizeAction(obj: ConfigObject, inAction: Boolean): String? {
-        val type = stringOf(obj, "type")?.trim()?.lowercase() ?: return null
-        if (type !in PRIVILEGED_ACTIONS) {
-            return if (inAction && ':' in type) "addon: ${cleanValue(type)}" else null
+        val type = stringOf(obj, "type")?.trim()?.lowercase()
+        if (type == null) {
+            val staticAction = stringOf(obj, "action")?.trim()?.uppercase()
+            return if (staticAction == "RUN_COMMAND") "dialog-click: RUN_COMMAND ${cleanValue(stringOf(obj, "value") ?: "")}" else null
         }
+        if (type == "json") {
+            val json = stringOf(obj, "json").orEmpty()
+            return if (json.contains("run_command", ignoreCase = true) || json.contains("clickEvent", ignoreCase = true)) "json: ${cleanValue(json)}" else null
+        }
+        if (type !in PRIVILEGED_ACTIONS) return if (inAction && ':' in type) "addon: ${cleanValue(type)}" else null
         return when (type) {
             "console" -> "console: ${cleanValue(stringOf(obj, "command") ?: "")}"
             "player" -> "player: ${cleanValue(stringOf(obj, "command") ?: "")}"

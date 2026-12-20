@@ -49,9 +49,13 @@ class VariableStore internal constructor(
     memory: Shard,
     local: Shard,
     network: Shard?,
-    private val storages: List<Storage> = emptyList(),
+    private val storages: List<Storage> = [],
 ) : Variables {
-    private val shards = mapOf(StoreKind.MEMORY to memory, StoreKind.LOCAL to local, StoreKind.NETWORK to (network ?: local))
+    private val shards = mapOf(
+        StoreKind.MEMORY  to memory,
+        StoreKind.LOCAL   to local,
+        StoreKind.NETWORK to (network ?: local),
+    )
 
     /** The stores that exist, once each. */
     private val distinct = listOfNotNull(memory, local, network)

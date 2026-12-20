@@ -39,14 +39,21 @@ import kotlin.test.assertTrue
 /** Regression tests for runtime, editor security, DeluxeMenus importer, format, and API bugs found during audit. */
 class AuditRegressions {
     @Test
-    fun dynamicIntAndSettingsRejectNonFiniteAndTruncatedNumbers() {
+    fun `dynamic int and settings reject non-finite and truncated numbers`() {
         assertNull(DynamicInt("%v%").resolve { "NaN" })
         assertNull(DynamicInt("%v%").resolve { "Infinity" })
         assertNull(DynamicInt("%v%").resolve { "-Infinity" })
         assertNull(DynamicInt("%v%").resolve { "1e20" })
         assertEquals(42, DynamicInt("%v%").resolve { "42.7" })
 
-        val settings = Settings(mapOf("flt" to 3.9, "wholeDouble" to 4.0, "huge" to 1e30, "nanStr" to "NaN", "infStr" to "Infinity", "ok" to 7))
+        val settings = Settings(mapOf(
+            "flt"         to 3.9,
+            "wholeDouble" to 4.0,
+            "huge"        to 1e30,
+            "ok"          to 7,
+            "nanStr"      to "NaN",
+            "infStr"      to "Infinity",
+        ))
         assertNull(settings.long("flt"), "non-integral float must not silently truncate")
         assertEquals(4L, settings.long("wholeDouble"))
         assertNull(settings.long("huge"), "out-of-range double must not clamp to Long.MAX_VALUE")
@@ -57,7 +64,7 @@ class AuditRegressions {
     }
 
     @Test
-    fun editorGuardRejectsInvalidIpLiteralsAndSpoofedLeftmostXff() {
+    fun `editor guard rejects invalid IP literals and spoofed leftmost XFF`() {
         assertNull(EditorGuard.parseIp("999.999.999.999"))
         assertNull(EditorGuard.parseIp("dead:beef"))
         assertNull(EditorGuard.parseIp("not.an.ip"))
@@ -67,13 +74,13 @@ class AuditRegressions {
     }
 
     @Test
-    fun pendingEditsEnforcesPerSourceLimitWhenClientIpIsNull() {
+    fun `pending edits enforces per-source limit when client IP is null`() {
         val pending = PendingEdits(limit = 50, perSourceLimit = 2)
         val menuObj = ConfigFactory.parseString("title = x").root()
-        pending.add("alice", "m1", menuObj, emptyList(), clientIp = null, sourceKey = "relay:shareA")
-        pending.add("bob", "m2", menuObj, emptyList(), clientIp = null, sourceKey = "relay:shareA")
-        pending.add("charlie", "m3", menuObj, emptyList(), clientIp = null, sourceKey = "relay:shareA")
-        pending.add("admin", "other", menuObj, emptyList(), clientIp = null, sourceKey = "relay:shareB")
+        pending.add("alice", "m1", menuObj, [], clientIp = null, sourceKey = "relay:shareA")
+        pending.add("bob", "m2", menuObj, [], clientIp = null, sourceKey = "relay:shareA")
+        pending.add("charlie", "m3", menuObj, [], clientIp = null, sourceKey = "relay:shareA")
+        pending.add("admin", "other", menuObj, [], clientIp = null, sourceKey = "relay:shareB")
 
         val list = pending.list()
         assertEquals(3, list.size)
@@ -81,7 +88,7 @@ class AuditRegressions {
     }
 
     @Test
-    fun pagingHandlesMixedNumericStringSortAndEmptySlots() {
+    fun `paging handles mixed numeric string sort and empty slots`() {
         // >= 40 mixed items exercises TimSort merge invariants (would throw IllegalArgumentException if non-transitive).
         val mixed = (1..20).flatMap { i ->
             listOf(
@@ -90,25 +97,22 @@ class AuditRegressions {
                 mapOf("v" to i.toString()),
             )
         }
-        val asc = sortElements(mixed, "v", descending = false)
-        assertEquals(mixed.size, asc.size)
-        val desc = sortElements(mixed, "v", descending = true)
-        assertEquals(mixed.size, desc.size)
+        assertEquals(mixed.size, sortElements(mixed, "v", descending = false).size)
+        assertEquals(mixed.size, sortElements(mixed, "v", descending = true).size)
 
         assertEquals(1, PageState(10, 0, 0).pages)
-        val layout = layoutPage(listOf(mapOf("v" to "1")), emptyList(), null, false, 0, null)
+        val layout = layoutPage([mapOf("v" to "1")], [], null, false, 0, null)
         assertTrue(layout.placed.isEmpty())
         assertFalse(layout.empty)
     }
 
     @Test
-    fun deluxeMenusImporterFixesUpdateIntervalExpLevelsNamespacedKeysOptionalAndPathTraversal() {
+    fun `DeluxeMenus importer fixes update interval exp levels namespaced keys optional and path traversal`() {
         val tmp = Files.createTempDirectory("xm-dm-audit")
         try {
             tmp.resolve("secret.yml").writeText("menu_title: Secret\n")
             val gui = tmp.resolve("gui_menus").createDirectories()
-            gui.resolve("shop.yml").writeText(
-                """
+            gui.resolve("shop.yml").writeText("""
                 menu_title: '&aShop'
                 size: 27
                 update_interval: 0
@@ -140,17 +144,14 @@ class AuditRegressions {
                     slots:
                       - '8-0'
                       - '0-9999999'
-                """.trimIndent(),
-            )
-            tmp.resolve("config.yml").writeText(
-                """
+            """.trimIndent())
+            tmp.resolve("config.yml").writeText("""
                 gui_menus:
                   shop:
                     file: shop.yml
                   escape:
                     file: ../secret.yml
-                """.trimIndent(),
-            )
+            """.trimIndent())
 
             val report = DeluxeMenusImporter(Registry.format).read(tmp)
             assertEquals(1, report.menus.size)
@@ -170,14 +171,14 @@ class AuditRegressions {
             assertEquals(Effects.Levels("2", take = false), actions[1])
             assertEquals(Actions.Message("hi"), actions[2])
 
-            assertEquals("hidden", ImportedMenu("...hidden", "config.yml", Menu("t"), emptyList()).fileName)
+            assertEquals("hidden", ImportedMenu("...hidden", "config.yml", Menu("t"), []).fileName)
         } finally {
             tmp.toFile().deleteRecursively()
         }
     }
 
     @Test
-    fun menuFormatPacksExternalsInContextWithSubstitutionsAndAddonActivatorGates() {
+    fun `menu format packs externals in context with substitutions and addon activator gates`() {
         val reg = TypeRegistry().also {
             Actions.register(it)
             Conditions.register(it)
@@ -186,14 +187,13 @@ class AuditRegressions {
         val owner = Any()
         reg.addAction(owner, "demo:same", ActionType { settings ->
             val msg = settings.string("msg", "")
-            Action { _ -> msg.length }
+            Action { _ -> msg.length.run {} }
         })
         reg.addCondition(owner, "demo:cond", ConditionType { _ -> Condition { true } })
         reg.addActivator(owner, "demo:same", ActivatorType { _ -> ActivatorFilter { true } })
 
         val format = MenuFormat(reg.module, reg.externalNames, reg.activatorNames, reg.propertyNames)
-        val decoded = format.decode(
-            """
+        val decoded = format.decode("""
             ns = "demo"
             title = "Test"
             open-with = [{
@@ -209,8 +209,7 @@ class AuditRegressions {
               slot = 0
               click.any.actions = [{ type = ${'$'}{ns}":same", msg = "hello" }]
             }
-            """.trimIndent(),
-        )
+        """.trimIndent())
         val act = decoded.openWith.single() as Activator.Addon
         assertEquals("demo:same", act.name)
         assertEquals(["one"], act.args, "single-element args shorthand normalized on addon activator")

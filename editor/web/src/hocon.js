@@ -5,15 +5,19 @@
 // and `#` and `//` comments. Objects with the same key are merged, as HOCON does.
 // Not supported: substitutions (`${x}`), `include`, and value concatenation across lines. These raise an error.
 
-export class HoconError extends Error {
+import { ParseError, underflowsToZero, UNSAFE_KEYS } from './shared/util.js'
+
+export class HoconError extends ParseError {
   constructor(message, line, column) {
-    super(`line ${line}, column ${column}: ${message}`)
-    this.line = line
-    this.column = column
+    super(message, line, column)
+    this.name = 'HoconError'
   }
 }
 
+const INT_LITERAL = /^-?\d+$/
 const NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER)
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER)
 
 /** @param {string} text @returns {any} */
 export function parse(text) {
@@ -34,24 +38,30 @@ class Reader {
 
   peek(offset = 0) { return this.text[this.at + offset] }
 
-  /** Skips spaces and comments; also line breaks and commas when [separators] is true. */
-  skip(separators) {
+  /** Skips horizontal spaces and comments; allows at most one comma when [commas] is true, returning `{ comma, newline }`. */
+  skip(commas, newlines = commas) {
+    let comma = false
+    let newline = false
     for (;;) {
       const c = this.peek()
       if (c === ' ' || c === '\t' || c === '\r') this.at++
-      else if (separators && (c === '\n' || c === ',')) this.at++
-      else if (c === '#' || (c === '/' && this.peek(1) === '/')) {
+      else if (newlines && c === '\n') { this.at++; newline = true }
+      else if (commas && c === ',') {
+        if (comma) this.fail("unexpected ','")
+        this.at++
+        comma = true
+      } else if (c === '#' || (c === '/' && this.peek(1) === '/')) {
         while (this.at < this.text.length && this.peek() !== '\n') this.at++
-      } else return
+      } else return { comma, newline }
     }
   }
 
   root() {
-    this.skip(true)
+    this.skip(false, true)
     let result
     if (this.peek() === '{') {
       result = this.object()
-      this.skip(true)
+      this.skip(false, true)
     } else {
       result = this.members(null)
     }
@@ -62,11 +72,13 @@ class Reader {
   /** The members of an object up to [close] (null for the end of the text). */
   members(close) {
     const result = {}
+    let needSep = false
     for (;;) {
-      this.skip(true)
+      const skipped = this.skip(needSep, true)
       const c = this.peek()
       if (c === undefined) { if (close) this.fail("missing '}'"); return result }
       if (c === close) return result
+      if (needSep && !skipped.comma && !skipped.newline) this.fail(`expected ',' or newline before '${c}'`)
       const path = this.path()
       this.skip(false)
       let append = false
@@ -74,9 +86,10 @@ class Reader {
       if (sep === '+' && this.peek(1) === '=') { append = true; this.at += 2 }
       else if (sep === '=' || sep === ':') this.at++
       else if (sep !== '{') this.fail(`expected '=' or '{' after '${path.join('.')}'`)
-      this.skip(true)
-      const value = this.value()
+      const afterSep = this.skip(false, true)
+      const value = this.value(afterSep.newline)
       assign(result, path, value, append, (m) => this.fail(m))
+      needSep = true
     }
   }
 
@@ -97,7 +110,7 @@ class Reader {
     return parts
   }
 
-  value() {
+  value(afterNewline = false) {
     const c = this.peek()
     if (c === '{') return this.object()
     if (c === '[') return this.list()
@@ -107,19 +120,49 @@ class Reader {
     }
     if (c === '$') this.fail('substitutions (${...}) are not supported')
     if (c === undefined || c === '\n' || c === ',' || c === '}' || c === ']') this.fail('expected a value')
+    const start = this.at
     let end = this.at
     while (end < this.text.length) {
       const d = this.text[end]
       if (d === '\n' || d === ',' || d === '}' || d === ']' || d === '#' || (d === '/' && this.text[end + 1] === '/')) break
       if (d === '$') { this.at = end; this.fail('substitutions (${...}) are not supported') }
+      if (d === '=' || d === '{' || d === '[' || d === '"' || (d === ':' && (afterNewline || end + 1 === this.text.length || /\s/.test(this.text[end + 1])))) {
+        this.at = end
+        this.fail(afterNewline && d === ':'
+          ? "unexpected ':' in unquoted value after newline; quote it as a string or write it on the same line"
+          : `unexpected '${d}' in unquoted value; quote it as a string`)
+      }
       end++
     }
-    const word = this.text.slice(this.at, end).trim()
+    const word = this.text.slice(start, end).trim()
     this.at = end
     if (word === 'true') return true
     if (word === 'false') return false
     if (word === 'null') return null
-    if (NUMBER.test(word)) return Number(word)
+    if (NUMBER.test(word)) {
+      if (INT_LITERAL.test(word)) {
+        const big = BigInt(word)
+        if (big > MAX_SAFE_BIG || big < MIN_SAFE_BIG) {
+          this.at = start
+          this.fail(`integer '${word}' exceeds safe precision (±2^53 - 1); quote it as a string`)
+        }
+        return Number(big)
+      }
+      const n = Number(word)
+      if (!Number.isFinite(n)) {
+        this.at = start
+        this.fail(`non-finite number '${word}'`)
+      }
+      if (underflowsToZero(word, n)) {
+        this.at = start
+        this.fail(`number '${word}' underflows to zero; quote it as a string`)
+      }
+      if (Number.isInteger(n) && !Number.isSafeInteger(n)) {
+        this.at = start
+        this.fail(`number '${word}' exceeds safe integer precision (±2^53 - 1); quote it as a string`)
+      }
+      return n
+    }
     return word
   }
 
@@ -133,12 +176,15 @@ class Reader {
   list() {
     this.at++ // [
     const items = []
+    let needSep = false
     for (;;) {
-      this.skip(true)
+      const skipped = this.skip(needSep, true)
       const c = this.peek()
       if (c === undefined) this.fail("missing ']'")
       if (c === ']') { this.at++; return items }
+      if (needSep && !skipped.comma && !skipped.newline) this.fail(`expected ',' or newline before '${c}'`)
       items.push(this.value())
+      needSep = true
     }
   }
 
@@ -185,7 +231,7 @@ class Reader {
 }
 
 function isUnsafeKey(key) {
-  return key === '__proto__' || key === 'constructor' || key === 'prototype'
+  return UNSAFE_KEYS.has(key)
 }
 
 /** Sets [path] in [target] to [value], merging objects that meet, and appending to a list for `+=`. */
@@ -214,7 +260,7 @@ function isObject(value) { return typeof value === 'object' && value !== null &&
 
 function merge(into, from) {
   for (const key of Object.keys(from)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+    if (UNSAFE_KEYS.has(key)) continue
     if (Object.hasOwn(into, key) && isObject(into[key]) && isObject(from[key])) merge(into[key], from[key])
     else into[key] = from[key]
   }

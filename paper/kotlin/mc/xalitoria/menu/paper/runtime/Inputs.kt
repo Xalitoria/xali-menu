@@ -1,8 +1,7 @@
 package mc.xalitoria.menu.paper.runtime
 
-import com.xalitoria.util.message.SafeFiller
-import java.util.Locale
 import com.xalitoria.util.message.PLAIN
+import com.xalitoria.util.strings.SafeFiller
 import io.papermc.paper.event.player.AsyncChatEvent
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.config.MessageConfig
@@ -13,6 +12,7 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerQuitEvent
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -36,6 +36,8 @@ class Prompt(
     val onAccept: ((Context, String) -> Unit)? = null,
     /** Optional custom callback run instead of [cancelled] when the prompt is cancelled or expires. */
     val onDismiss: ((Context) -> Unit)? = null,
+    /** Whether [initial] should run through `ctx.parse` before filling an anvil/form field (false when re-editing a user draft). */
+    val parseInitial: Boolean = true,
 ) {
     /** What a reply means to this prompt. */
     enum class Verdict {
@@ -84,8 +86,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         // From the event of a window closing, what the actions open can't be opened yet.
         val runCancel = {
             if (player.isOnline && player.isConnected && !player.isDead && isCurrent(prompt)) {
-                val custom = prompt.onDismiss
-                if (custom != null) custom(prompt.ctx) else prompt.ctx.run(prompt.cancelled)
+                prompt.onDismiss?.invoke(prompt.ctx) ?: prompt.ctx.run(prompt.cancelled)
             }
         }
         if (deferred) player.scheduler.run(plugin, { runCancel() }, null) else runCancel()
@@ -94,7 +95,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
 
     /** Drops any active prompt for [player] (for example on death) without running its actions. */
     fun cancel(player: Player) {
-        waiting.remove(player.uniqueId)?.let { runCatching { dismiss(it) } }
+        waiting.remove(player.uniqueId)?.let { try { dismiss(it) } catch (_: Throwable) {} }
     }
 
     /** Ends every prompt and takes away what they put on the players' screens, for when the plugin goes away. */
@@ -137,12 +138,10 @@ class Inputs(private val plugin: XaliMenu) : Listener {
             if (prompt.channel == Prompt.Channel.ANVIL) plugin.anvils.close(player)
             if (!player.isOnline || !player.isConnected || player.isDead || !isCurrent(prompt)) return@run
             if (verdict == Prompt.Verdict.CANCEL) {
-                val custom = prompt.onDismiss
-                if (custom != null) custom(prompt.ctx) else prompt.ctx.run(prompt.cancelled)
+                prompt.onDismiss?.invoke(prompt.ctx) ?: prompt.ctx.run(prompt.cancelled)
             } else {
                 val trimmed = reply.trim()
-                val custom = prompt.onAccept
-                if (custom != null) custom(prompt.ctx, trimmed) else prompt.ctx.with(mapOf("input" to trimmed)).run(prompt.then)
+                prompt.onAccept?.invoke(prompt.ctx, trimmed) ?: prompt.ctx.with(mapOf("input" to trimmed)).run(prompt.then)
             }
         }, null)
         return verdict
@@ -168,8 +167,7 @@ class Inputs(private val plugin: XaliMenu) : Listener {
         val player = event.player
         val prompt = waiting[player.uniqueId]?.takeIf { it.channel == Prompt.Channel.CHAT } ?: return
         event.isCancelled = true
-        val reply = PLAIN.serialize(event.originalMessage())
-        val verdict = submit(prompt, reply)
+        val verdict = submit(prompt, PLAIN.serialize(event.originalMessage()))
         if (verdict.retry) reject(prompt, verdict)
     }
 

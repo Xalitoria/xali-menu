@@ -1,11 +1,11 @@
 # Menu file reference
 
-Every key of a menu file, XaliMenu 0.15.0. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
+Every key of a menu file, XaliMenu 0.15.1. This page is written by `node editor/tools/reference.mjs` from `editor/web/schema.json`,
 which comes from the plugin's classes and their comments, so it lists what the plugin reads. Do not edit it by hand: change the comment on
 the key, then run `./gradlew :menu:editor:schema` and the command above.
 
 A file is HOCON, `menus/<name>.conf`, with keys in kebab-case (`max-stack-size`) and enum values in upper case (`SLOT`).
-The plugin warns about a key it does not read and names the one it thinks you meant; see "What the plugin says about a file" in the [README](README.md).
+The plugin warns about a key it does not read and names the one it thinks you meant; see [Validation and Shorthand](wiki/Menu-Format.md#validation-and-shorthand).
 A value that is a list may be written as the one value, and an enum in any case is read.
 
 ## Contents
@@ -135,7 +135,7 @@ A menu, as stored in `menus/<name>.conf`; the file name is the menu's name.
 
 ## Accept
 
-What an item that `Item.accept`s takes. The offered item is the one the server has (on the player's cursor, or in the slot they shift-clicked), never what the client says. It is taken only once `then` has run to its end: an action that aborts or fails leaves it where it was, so put what can refuse (a check, a payment) first. In `then` `{item}` is the material of what was offered and `{amount}` how many are taken.
+What an item that `Item.accept`s takes. The offered item is the one the server has (on the player's cursor, or in the slot they shift-clicked), never what the client says. The item is taken before `then` runs and restored if `then` aborts or fails before side effects finish, so put checks and payments first. Menus opened by `then` open once the deposit settles. In `then` `{item}` is the material of what was offered and `{amount}` how many are taken.
 
 - `then`: list of [an action](#actions); required
 
@@ -163,7 +163,7 @@ What an item that `Item.accept`s takes. The offered item is the one the server h
 
 ## Animation
 
-Frames that play over a menu once it is open, one after the other: each `Frame` waits for its `delay`, then draws its items on top of the menu. A `loop` starts again from the menu as it is, without what the frames had drawn. `onStart` runs when the menu has opened, `onEnd` when the last frame has played (never for a loop).
+Frames that play over a menu once it is open, one after the other: each `Frame` waits for its `delay`, then draws its items on top of the menu. A `loop` starts again from the menu as it is, without what the frames had drawn. `on-start` runs when the menu has opened, `on-end` when the last frame has played (never for a loop).
 
 - `frames`: list of [Frame](#frame); required
 
@@ -463,7 +463,7 @@ One clickable button in a `DialogMenu`.
 
 Native Java 1.21.6+ dialog screen for a menu, with automatic Bedrock Cumulus form and legacy Java fallback mappings.
 
-A menu with `dialog` opens as a Paper dialog on Java 1.21.6+ clients, automatically converts to a matching Bedrock form (`CustomForm`, `ModalForm` or `SimpleForm`) when `bedrock` is absent and `bedrockMapping` is enabled, and falls back to `fallbackMenu`, the menu's own `items`, an anvil/chat prompt, or an auto-generated chest menu on older Java clients.
+A menu with `dialog` opens as a Paper dialog on Java 1.21.6+ clients, automatically converts to a matching Bedrock form (`CustomForm`, `ModalForm` or `SimpleForm`) when `bedrock` is absent and `bedrock-mapping` is enabled, and falls back to `fallback-menu`, the menu's own `items`, an anvil/chat prompt, or an auto-generated chest menu on older Java clients.
 
 - `kind`: one of `AUTO`, `NOTICE`, `CONFIRMATION`, `MULTI_ACTION`, `DIALOG_LIST`, `SERVER_LINKS`; default `"AUTO"`
 
@@ -587,7 +587,7 @@ Client-side static click action attached to a `DialogButton`.
 
 ## Equippable
 
-Makes an item wearable in `slot` (`HEAD`, `CHEST`, `LEGS`, `FEET`, `BODY`, `OFF_HAND`...). `model` is the key of the equipment model drawn on the wearer, `cameraOverlay` the key of a texture drawn over the view of the wearer.
+Makes an item wearable in `slot` (`HEAD`, `CHEST`, `LEGS`, `FEET`, `BODY`, `OFF_HAND`...). `model` is the key of the equipment model drawn on the wearer, `camera-overlay` the key of a texture drawn over the view of the wearer.
 
 - `slot`: text; required
 
@@ -691,7 +691,7 @@ One step of an `Animation`. After `delay` (counted from the frame before, at lea
 
 ## Gate
 
-A set of checks that decide whether something happens: opening a menu, showing an item, or a click doing its actions. All the `require` checks must hold, except the `Check.optional` ones, and at least `minimum` of the checks must (the optional ones count too; to accept any two of three, mark the three optional with a minimum of 2). With `stopAtSuccess` optional checks after the `minimum`th that holds are not looked at; non-optional checks must still hold. `pass` and `deny` run for the gate as a whole, after the checks' own.
+A set of checks that decide whether something happens: opening a menu, showing an item, or a click doing its actions. All the `require` checks must hold, except the `Check.optional` ones, and at least `minimum` of the checks must (the optional ones count too; to accept any two of three, mark the three optional with a minimum of 2). With `stop-at-success` optional checks after the `minimum`th that holds are not looked at; non-optional checks must still hold. `pass` and `deny` run for the gate as a whole, after the checks' own.
 
 - `require`: list of [Check](#check); default `[]`
 
@@ -897,7 +897,15 @@ An item of a menu.
 
 A drawing of a paged menu's slots as rows of characters, with the item template each character stands for written next to it, as in AbstractMenus' `matrix { cells, templates }`. It is used by `Pages.matrix`, where the elements of a catalog fill the cells.
 
-`cells` are rows of at most nine characters, read left to right and top to bottom, so the nth character of a row is the nth column of the window. `templates` name the characters that stand for something: a key is one character, and its value is the item drawn in every cell where that character stands. A character with no template is a blank, and a row of fewer characters ends in blanks. A character that HOCON reads as something else needs quotes (`"#"`).```hocon cells = ["#########", "#xxxxxxx#", "#xxxxxxx#", "####c####"] templates { x { material = "head:{name}", name = "&e{name}" } c { material = "barrier", name = "&cClose" } }```
+`cells` are rows of at most nine characters, read left to right and top to bottom, so the nth character of a row is the nth column of the window. `templates` name the characters that stand for something: a key is one character, and its value is the item drawn in every cell where that character stands. A character with no template is a blank, and a row of fewer characters ends in blanks. A character that HOCON reads as something else needs quotes (`"#"`).
+
+```hocon
+cells = ["#########", "#xxxxxxx#", "#xxxxxxx#", "####c####"]
+templates {
+    x { material = "head:{name}", name = "&e{name}" }
+    c { material = "barrier", name = "&cClose" }
+}
+```
 
 - `cells`: list of text; required
 
@@ -911,7 +919,23 @@ A drawing of a paged menu's slots as rows of characters, with the item template 
 
 A drawing of the whole menu's slots as rows of characters, with each character mapped to an item in `Menu.items`.
 
-`cells` are rows of at most nine characters, read left to right and top to bottom, so the nth character of a row is the nth column of the window. `map` names the item in `Menu.items` that each character stands for: the item goes in every slot where its character stands, besides its own `slot` and `slots`. Because each cell holds at most one character, items placed through the matrix cannot conflict with each other inside the grid. A character that `map` does not know is a blank, and a row of fewer characters ends in blanks. Quote a character that HOCON reads as something else (`"#"`).```hocon matrix { cells = [ "#########" "#  o   x#" "####c####" ] map { "#" = border o = ok x = extra c = close } }```
+`cells` are rows of at most nine characters, read left to right and top to bottom, so the nth character of a row is the nth column of the window. `map` names the item in `Menu.items` that each character stands for: the item goes in every slot where its character stands, besides its own `slot` and `slots`. Because each cell holds at most one character, items placed through the matrix cannot conflict with each other inside the grid. A character that `map` does not know is a blank, and a row of fewer characters ends in blanks. Quote a character that HOCON reads as something else (`"#"`).
+
+```hocon
+matrix {
+    cells = [
+        "#########"
+        "#  o   x#"
+        "####c####"
+    ]
+    map {
+        "#" = border
+        o = ok
+        x = extra
+        c = close
+    }
+}
+```
 
 - `cells`: list of text; default `[]`
 
@@ -929,7 +953,9 @@ The elements are sorted (see `sort`), then the ones for which the `item`'s `view
 
 The slots come from one of three places, and only one may be given:
 
-- `slots`, a list of slot numbers, drawn with `item`; - a `layout`, rows of nine characters, the way the menu looks (`#########`, `#xxxxxxx#`): every `cell` character is a slot for an element, read left to right and top to bottom, and the other characters are only there to draw by. A row of fewer characters is taken as ending in blanks. It is drawn with `item`; - a `matrix`, which names an item for each of several characters, so the cells of one drawing can show different things. The elements still fill the cells in order, and each is drawn as the template of the cell it falls in. `item` is not used.
+- `slots`, a list of slot numbers, drawn with `item`;
+- a `layout`, rows of nine characters, the way the menu looks (`#########`, `#xxxxxxx#`): every `cell` character is a slot for an element, read left to right and top to bottom, and the other characters are only there to draw by. A row of fewer characters is taken as ending in blanks. It is drawn with `item`;
+- a `matrix`, which names an item for each of several characters, so the cells of one drawing can show different things. The elements still fill the cells in order, and each is drawn as the template of the cell it falls in. `item` is not used.
 
 With a `matrix` there is no single gate to leave elements out by before they are split into pages. The `view` of a template is asked after the element has its cell, and an element whose template does not show leaves its cell to what the menu has there.
 
@@ -987,7 +1013,7 @@ One effect of a potion.
 
 ## Tool
 
-Makes an item mine blocks, whatever it is made of. `miningSpeed` is the speed for blocks no rule covers (1 is the speed of a hand) and `damagePerBlock` the durability it loses for each block mined.
+Makes an item mine blocks, whatever it is made of. `mining-speed` is the speed for blocks no rule covers (1 is the speed of a hand) and `damage-per-block` the durability it loses for each block mined.
 
 - `mining-speed`: number; default `1`; at least 0
 
@@ -1075,7 +1101,7 @@ Runs `action` with a chance of `percent` (0 to 100). If it aborts, so does the l
 
 ### Action `chat`
 
-The viewer says `text` in chat.
+The viewer says `text` in chat (leading `/` is rejected so chat actions cannot execute commands).
 
 - `text`: text; required
 
@@ -1177,7 +1203,7 @@ Sets the viewer's health to `amount`, or with `change` adds or takes that much. 
 
 ### Action `input`
 
-Closes the menu and asks the viewer to type something. `mode` says where: a dialog with a text field on clients that have them, an anvil's rename field on older ones (found through ViaVersion), or in chat. What they type is not said in chat; it runs `then` as `{input}`. Typing `cancel` (or waiting longer than `timeout`) runs `onCancel` instead, and so do the cancel button of the dialog and leaving the anvil. With `match`, a regular expression the whole reply must fit, anything else is turned down with `invalid` and the viewer may try again. `title` is what the dialog and the anvil are called (the `prompt` when it is empty), `initial` what is already in the field, `submit` the label of the dialog's confirm button, and `maxLength` how long the reply may be.
+Closes the menu and asks the viewer to type something. `mode` says where: a dialog with a text field on clients that have them, an anvil's rename field on older ones (found through ViaVersion), or in chat. What they type is not said in chat; it runs `then` as `{input}`. Typing `cancel` (or waiting longer than `timeout`) runs `on-cancel` instead, and so do the cancel button of the dialog and leaving the anvil. With `match`, a regular expression the whole reply must fit, anything else is turned down with `invalid` and the viewer may try again. `title` is what the dialog and the anvil are called (the `prompt` when it is empty), `initial` what is already in the field, `submit` the label of the dialog's confirm button, and `max-length` how long the reply may be.
 
 - `prompt`: text; required
 
@@ -1213,7 +1239,7 @@ A component written as JSON, shown to the viewer or, with `broadcast`, to everyo
 
 ### Action `level`
 
-Gives the viewer `amount` experience levels, or with `take` takes that many (never below 0).
+Gives the viewer `amount` experience levels, or with `take` takes that many (aborts if the viewer has fewer).
 
 - `amount`: text; required
 
@@ -1867,7 +1893,7 @@ The items in the viewer's inventory, by slot: `slot` (0 to 35, the hotbar first,
 
 ### Catalog `menus`
 
-The menus that are loaded, by name: `name` (what `/xmenu open` and the `open` action take) and `title` (as written in the file, placeholders and all). The menu that lists them is left out unless `includeSelf`. A menu of menus: `open { menu = "{name}" }`.
+The menus that are loaded, by name: `name` (what `/xmenu open` and the `open` action take) and `title` (as written in the file, placeholders and all). The menu that lists them is left out unless `include-self`. A menu of menus: `open { menu = "{name}" }`.
 
 - `include-self`: `true` or `false`; default `false`
 
@@ -2197,7 +2223,7 @@ Single-line or multiline text input box.
 
 - `multiline`: `true` or `false`; default `false`
 
-  Enables multiline editing when true or when `maxLines` or `height` is set.
+  Enables multiline editing when true or when `max-lines` or `height` is set.
 
 - `max-lines`: whole number; 1 to 64
 

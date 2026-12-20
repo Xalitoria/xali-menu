@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inventoryIndex, playerSlot, geometry, INVENTORY_SLOTS } from '../src/window.js'
+import { inventoryIndex, playerSlot, geometry, INVENTORY_SLOTS } from '../src/shared/window.js'
 
 test('the slots of the player inventory sit where the game has them: the rows above the hotbar', () => {
   const g = geometry({ size: 27 })

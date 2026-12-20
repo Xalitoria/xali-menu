@@ -1,25 +1,34 @@
 package mc.xalitoria.menu.paper.action
 
-import net.xalitoria.menu.model.Within
-import net.xalitoria.menu.model.WithinRange
 import com.xalitoria.util.message.fail
+import io.papermc.paper.registry.RegistryAccess
+import io.papermc.paper.registry.RegistryKey
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
+import mc.xalitoria.menu.paper.runtime.Context
+import mc.xalitoria.menu.paper.runtime.MenuClicks
+import mc.xalitoria.menu.paper.runtime.formatConsoleCommand
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
+import net.xalitoria.menu.Variables
 import net.xalitoria.menu.model.DurationAsString
+import net.xalitoria.menu.model.Within
+import net.xalitoria.menu.model.WithinRange
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
 import kotlin.random.Random
 import kotlin.time.Duration
 import net.kyori.adventure.sound.Sound as AdventureSound
+import net.xalitoria.menu.Scope as VariableScope
+import net.xalitoria.menu.Variable as StoredVariable
 
 /**
  * The actions XaliMenu comes with. Text may hold colors (legacy codes, hex, CMI gradients, MiniMessage) and placeholders:
@@ -65,24 +74,22 @@ object Actions {
     /** The console runs [command]. */
     @Serializable @SerialName("console")
     data class Console(val command: String) : Action {
-        override fun run(ctx: MenuContext) = ctx.console(mc.xalitoria.menu.paper.runtime.formatConsoleCommand(command, ctx))
+        override fun run(ctx: MenuContext) = ctx.console(formatConsoleCommand(command, ctx))
     }
 
-    /** The viewer says [text] in chat. */
+    /** The viewer says [text] in chat (leading `/` is rejected so chat actions cannot execute commands). */
     @Serializable @SerialName("chat")
     data class Chat(val text: String) : Action {
         override fun run(ctx: MenuContext) {
             val cleaned = ctx.parse(text).filterNot { it.isISOControl() }
-            if (cleaned.isNotEmpty()) ctx.player.chat(cleaned)
+            if (cleaned.isNotEmpty() && !cleaned.trimStart().startsWith('/')) ctx.player.chat(cleaned)
         }
     }
 
     /** Sends [text] to the viewer in chat. Colors, placeholders and `{name}` arguments are allowed. */
     @Serializable @SerialName("message")
     data class Message(val text: String) : Action {
-        override fun run(ctx: MenuContext) {
-            ctx.player.sendMessage(ctx.component(text))
-        }
+        override fun run(ctx: MenuContext) = ctx.player.sendMessage(ctx.component(text))
     }
 
     /** Sends [text] in chat to every player on the server. */
@@ -103,7 +110,20 @@ object Actions {
     @Serializable @SerialName("json")
     data class Json(val json: String, val broadcast: Boolean = false) : Action {
         override fun run(ctx: MenuContext) {
-            val component = GsonComponentSerializer.gson().deserialize(ctx.parse(json) { it.replace("\\", "\\\\").replace("\"", "\\\"") })
+            val escapeJson: (String) -> String = { value ->
+                buildString(value.length) {
+                    for (ch in value) when (ch) {
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> if (!ch.isISOControl()) append(ch)
+                    }
+                }
+            }
+            val rendered = (ctx as? Context)?.parseEscapingAll(json, escapeJson) ?: ctx.parse(json, escapeJson)
+            val component = GsonComponentSerializer.gson().deserialize(rendered)
             if (broadcast) ctx.player.server.broadcast(component) else ctx.player.sendMessage(component)
         }
     }
@@ -169,7 +189,7 @@ object Actions {
     data class Money(val amount: String, val take: Boolean = false, val currency: String? = null) : Action {
         override fun run(ctx: MenuContext) {
             val raw = ctx.parse(amount)
-            val value = mc.xalitoria.menu.paper.runtime.MenuClicks.positiveDecimal(raw) ?: run {
+            val value = MenuClicks.positiveDecimal(raw) ?: run {
                 debug("Money amount '{0}' is not positive for {1}", raw, ctx.player.name)
                 ctx.abort()
             }
@@ -191,7 +211,7 @@ object Actions {
     data class Experience(val amount: String, val take: Boolean = false) : Action {
         override fun run(ctx: MenuContext) {
             val raw = ctx.parse(amount)
-            val value = mc.xalitoria.menu.paper.runtime.MenuClicks.positiveInt(raw) ?: run {
+            val value = MenuClicks.positiveInt(raw) ?: run {
                 debug("Experience amount '{0}' is not a positive whole number for {1}", raw, ctx.player.name)
                 ctx.abort()
             }
@@ -230,7 +250,20 @@ object Actions {
 
         override fun run(ctx: MenuContext) {
             val name = ctx.parse(sound)
-            val key = key(name) ?: return debug("'{0}' isn't a sound", name)
+            val trimmed = name.trim()
+            val key = when {
+                trimmed.isEmpty() -> null
+                ':' in trimmed || '.' in trimmed -> runCatching { Key.key(trimmed.lowercase()) }.getOrNull()
+                else -> {
+                    val registry = RegistryAccess.registryAccess().getRegistry(RegistryKey.SOUND_EVENT)
+                    val direct = runCatching { Key.key(trimmed.lowercase()) }.getOrNull()
+                    if (direct != null && registry.get(direct) != null) direct
+                    else {
+                        val dotted = runCatching { Key.key(trimmed.lowercase().replace('_', '.')) }.getOrNull()
+                        if (dotted != null && registry.get(dotted) != null) dotted else dotted ?: direct
+                    }
+                }
+            } ?: return debug("'{0}' isn't a sound", name)
             val sound = AdventureSound.sound(key, AdventureSound.Source.MASTER, volume, pitch)
             val player = ctx.player
             when (scope) {
@@ -239,25 +272,12 @@ object Actions {
                 SERVER -> player.server.playSound(sound)
             }
         }
-
-        /** `entity.player.levelup`, `minecraft:entity.player.levelup`, or `ENTITY_PLAYER_LEVELUP`. */
-        private fun key(name: String): Key? {
-            val trimmed = name.trim()
-            if (trimmed.isEmpty()) return null
-            if (':' in trimmed || '.' in trimmed) return runCatching { Key.key(trimmed.lowercase()) }.getOrNull()
-            val registry = io.papermc.paper.registry.RegistryAccess.registryAccess().getRegistry(io.papermc.paper.registry.RegistryKey.SOUND_EVENT)
-            val direct = runCatching { Key.key(trimmed.lowercase()) }.getOrNull()
-            if (direct != null && registry.get(direct) != null) return direct
-            val dotted = runCatching { Key.key(trimmed.lowercase().replace('_', '.')) }.getOrNull()
-            if (dotted != null && registry.get(dotted) != null) return dotted
-            return dotted ?: direct
-        }
     }
 
     /** Runs [action] after [ticks]. */
     @Serializable @SerialName("delay")
     data class Delay(@Within(min = 0) val ticks: Long, val action: Action) : Action {
-        override fun run(ctx: MenuContext) = ctx.runLater(ticks) { ctx.run(listOf(action)) }
+        override fun run(ctx: MenuContext) = ctx.runLater(ticks) { ctx.run([action]) }
     }
 
     /** Runs [action] with a chance of [percent] (0 to 100). If it aborts, so does the list this is in. */
@@ -308,13 +328,13 @@ object Actions {
             }
         }
 
-        internal fun execute(ctx: MenuContext, variables: net.xalitoria.menu.Variables, onUnavailable: (String) -> Unit) {
+        internal fun execute(ctx: MenuContext, variables: Variables, onUnavailable: (String) -> Unit) {
             val key = ctx.parse(name)
             if (!variables.isAvailable(key)) {
                 onUnavailable(key)
                 ctx.abort()
             }
-            val owner: net.xalitoria.menu.Scope = if (scope == Scope.GLOBAL) net.xalitoria.menu.Scope.Global else {
+            val owner: VariableScope = if (scope == Scope.GLOBAL) VariableScope.Global else {
                 val named = player?.let(ctx::parse)?.trim()?.ifEmpty { null }
                 val id = if (named == null) ctx.player.uniqueId
                 else ctx.player.server.getPlayerExact(named)?.uniqueId ?: ctx.player.server.getOfflinePlayerIfCached(named)?.uniqueId
@@ -322,17 +342,17 @@ object Actions {
                         debug("Variable {0}: no player named {1}", key, named)
                         ctx.abort()
                     }
-                net.xalitoria.menu.Scope.Player(id)
+                VariableScope.Player(id)
             }
             val text = ctx.parse(value)
             val ok = when (op) {
                 Op.SET -> {
-                    val until = expiry?.let { java.time.Instant.now().plusMillis(it.inWholeMilliseconds) }
+                    val until = expiry?.let { Instant.now().plusMillis(it.inWholeMilliseconds) }
                     variables.set(owner, key, text, until, replace)
                 }
                 Op.REMOVE -> variables.remove(owner, key)
                 else -> {
-                    val amount = net.xalitoria.menu.Variable.parseNumber(text) ?: run {
+                    val amount = StoredVariable.parseNumber(text) ?: run {
                         debug("Variable {0}: '{1}' isn't a number", key, text)
                         ctx.abort()
                     }
@@ -342,14 +362,14 @@ object Actions {
                     }
                     val floor = min?.let { bound ->
                         val parsed = ctx.parse(bound)
-                        net.xalitoria.menu.Variable.parseNumber(parsed) ?: run {
+                        StoredVariable.parseNumber(parsed) ?: run {
                             debug("Variable {0}: min '{1}' isn't a number", key, parsed)
                             ctx.abort()
                         }
                     }
                     val ceiling = max?.let { bound ->
                         val parsed = ctx.parse(bound)
-                        net.xalitoria.menu.Variable.parseNumber(parsed) ?: run {
+                        StoredVariable.parseNumber(parsed) ?: run {
                             debug("Variable {0}: max '{1}' isn't a number", key, parsed)
                             ctx.abort()
                         }

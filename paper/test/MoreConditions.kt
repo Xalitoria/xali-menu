@@ -8,7 +8,11 @@ import mc.xalitoria.menu.paper.runtime.explain
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
+import net.xalitoria.menu.model.Check
+import net.xalitoria.menu.model.Gate
 import org.bukkit.GameMode
+import org.bukkit.Location
+import org.bukkit.World
 import org.bukkit.entity.Player
 import org.bukkit.inventory.EquipmentSlot
 import java.lang.reflect.Proxy
@@ -17,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 class MoreConditions {
     private val host = object : Host {
@@ -42,17 +47,17 @@ class MoreConditions {
 
     /** A context whose player stands at [x], [y], [z] in the world called [world]. */
     private fun standingAt(world: String, x: Double, y: Double, z: Double): Context {
-        val level = Proxy.newProxyInstance(org.bukkit.World::class.java.classLoader, arrayOf(org.bukkit.World::class.java)) { _, method, _ ->
+        val level = Proxy.newProxyInstance(World::class.java.classLoader, arrayOf(World::class.java)) { _, method, _ ->
             if (method.name == "getName") world else null
-        } as org.bukkit.World
+        } as World
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, _ ->
-            if (method.name == "getLocation") org.bukkit.Location(level, x, y, z) else null
+            if (method.name == "getLocation") Location(level, x, y, z) else null
         } as Player
         return Context(player, "test", emptyMap(), host)
     }
 
     @Test
-    fun nearIsLessThanTheDistanceAndInTheWorld() {
+    fun `near is less than the distance and in the world`() {
         val near = PlayerConditions.Near("world", 0.0, 64.0, 0.0, 5.0)
         assertTrue(near.test(standingAt("world", 3.0, 64.0, 3.0)))
         assertFalse(near.test(standingAt("world", 3.0, 68.0, 3.0)), "the height counts")
@@ -62,7 +67,7 @@ class MoreConditions {
     }
 
     @Test
-    fun andOrAndOneOf() {
+    fun `and or and one of`() {
         assertTrue(Logic.And([yes, yes]).test(ctx))
         assertFalse(Logic.And([yes, no]).test(ctx))
         assertTrue(Logic.And([]).test(ctx), "nothing to fail")
@@ -75,7 +80,7 @@ class MoreConditions {
     }
 
     @Test
-    fun atLeastCounts() {
+    fun `at least counts`() {
         assertTrue(Logic.AtLeast(2, [yes, no, yes]).test(ctx))
         assertFalse(Logic.AtLeast(3, [yes, no, yes]).test(ctx))
         assertTrue(Logic.AtLeast(0, []).test(ctx))
@@ -83,7 +88,7 @@ class MoreConditions {
     }
 
     @Test
-    fun combinationsStopAsSoonAsTheyKnow() {
+    fun `combinations stop as soon as they know`() {
         val first = Counting(false)
         val second = Counting(true)
         Logic.And([first, second]).test(ctx)
@@ -101,7 +106,7 @@ class MoreConditions {
     }
 
     @Test
-    fun chanceIsAtTheEnds() {
+    fun `chance is at the ends`() {
         repeat(50) {
             assertTrue(Logic.Chance(100.0).test(ctx))
             assertFalse(Logic.Chance(0.0).test(ctx))
@@ -110,7 +115,7 @@ class MoreConditions {
     }
 
     @Test
-    fun aRangeHasInclusiveLimitsThatMayBePlaceholders() {
+    fun `a range has inclusive limits that may be placeholders`() {
         assertTrue(PlayerConditions.within(ctx, 5.0, "5", "10"))
         assertTrue(PlayerConditions.within(ctx, 10.0, "5", "10"))
         assertFalse(PlayerConditions.within(ctx, 4.9, "5", null))
@@ -128,13 +133,13 @@ class MoreConditions {
     }
 
     @Test
-    fun cooldownVariablesAreNamedSafely() {
+    fun `cooldown variables are named safely`() {
         assertEquals("cooldown_daily", PlayerConditions.variable("daily"))
         assertEquals("cooldown_a_b_c", PlayerConditions.variable(" a b:c "))
     }
 
     @Test
-    fun conditionsCheckTheirSettings() {
+    fun `conditions check their settings`() {
         assertFailsWith<IllegalArgumentException> { PlayerConditions.FreeSlots(37) }
         assertFailsWith<IllegalArgumentException> { PlayerConditions.HeldItem(amount = 0) }
         assertFailsWith<IllegalArgumentException> { PlayerConditions.HeldItem(hand = EquipmentSlot.HEAD) }
@@ -142,12 +147,12 @@ class MoreConditions {
         assertFailsWith<IllegalArgumentException> { PlayerConditions.World([]) }
         assertFailsWith<IllegalArgumentException> { PlayerConditions.Near("world", 0.0, 0.0, 0.0, 0.0) }
         assertFailsWith<IllegalArgumentException> { Social.Cooldown(" ") }
-        assertFailsWith<IllegalArgumentException> { Social.Cooldown("k", duration = kotlin.time.Duration.ZERO) }
+        assertFailsWith<IllegalArgumentException> { Social.Cooldown("k", duration = Duration.ZERO) }
     }
 
     @Test
-    fun theNewConditionsAreReadAndWrittenBack() {
-        val text = """
+    fun `the new conditions are read and written back`() {
+        val menu = Registry.format.decode("""
             title = "T"
             items.a {
               material = stone
@@ -167,8 +172,7 @@ class MoreConditions {
                 { condition { type = near, world = world, x = 1.5, y = 64, z = -2, distance = 10 } }
               ]
             }
-        """.trimIndent()
-        val menu = Registry.format.decode(text)
+        """.trimIndent())
         val conditions = menu.items.getValue("a").view!!.require.map { it.condition }
         assertEquals(12, conditions.size)
         assertEquals(Logic.And([PlayerConditions.FreeSlots(3), PlayerConditions.Health(min = "10")]), conditions[0])
@@ -181,18 +185,15 @@ class MoreConditions {
     }
 
     @Test
-    fun aGateExplainsEachCheck() {
-        val gate = net.xalitoria.menu.model.Gate(
-            require = [
-                net.xalitoria.menu.model.Check(yes),
-                net.xalitoria.menu.model.Check(Logic.And([]), optional = true),
-                net.xalitoria.menu.model.Check(Logic.Chance(0.0)),
-            ],
-        )
-        val lines = gate.explain(ctx)
+    fun `a gate explains each check`() {
+        val lines = Gate(require = [
+            Check(yes),
+            Check(Logic.And([]), optional = true),
+            Check(Logic.Chance(0.0)),
+        ]).explain(ctx)
         assertEquals(3, lines.size)
         assertTrue(lines[0].startsWith("holds: "), lines[0])
         assertTrue(lines[2].startsWith("FAILS: ") && "Chance" in lines[2], lines[2])
-        assertEquals(emptyList(), (null as net.xalitoria.menu.model.Gate?).explain(ctx))
+        assertEquals(emptyList(), (null as Gate?).explain(ctx))
     }
 }

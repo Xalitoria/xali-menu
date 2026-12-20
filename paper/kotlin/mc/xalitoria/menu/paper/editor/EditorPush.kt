@@ -1,6 +1,8 @@
 package mc.xalitoria.menu.paper.editor
 
 import com.typesafe.config.ConfigObject
+import kotlinx.serialization.json.JsonObject
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -50,22 +52,20 @@ internal object EditorPush {
         if ('=' !in first && RelayCrypto.CODE_PATTERN.matches(first)) {
             val params = parseParams(parts.drop(1))
             val relay = params["relay"]?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: defaultRelay.trim().trimEnd('/')
-            if (!validHttpUrl(relay)) return null
+            if (!validDirectUrl(relay)) return null
             return Target.Relay(relay, first)
         }
         val params = parseParams(parts)
         val server = params["server"]?.trim()?.trimEnd('/')
         val token = params["token"]?.trim()
-        if (!server.isNullOrEmpty() && !token.isNullOrEmpty() && validDirectUrl(server)) {
-            return Target.Direct(server, token)
-        }
+        if (!server.isNullOrEmpty() && !token.isNullOrEmpty() && validDirectUrl(server)) return Target.Direct(server, token)
         return null
     }
 
     /** Sends [menu] under [name] to [target] as [from]. Blocking network call — run off the region thread. */
     fun push(target: Target, name: String, menu: ConfigObject, from: String): Result {
         if (!EditorMenus.NAME.matches(name)) return Result.Failed("'$name' is not a valid menu name")
-        val payload = Wire.write(MenuRequest(Wire.tree(menu) as? kotlinx.serialization.json.JsonObject))
+        val payload = Wire.write(MenuRequest(Wire.tree(menu) as? JsonObject))
         return when (target) {
             is Target.Relay -> pushRelay(target, name, payload, from)
             is Target.Direct -> pushDirect(target, name, payload, from)
@@ -73,6 +73,9 @@ internal object EditorPush {
     }
 
     private fun pushRelay(target: Target.Relay, name: String, body: String, from: String): Result {
+        if (!validDirectUrl(target.relayUrl) || !resolvesToAllowedHost(target.relayUrl)) {
+            return Result.Failed("Refused relay URL targeting a private, link-local, or disallowed address.")
+        }
         return try {
             val derived = RelayCrypto.derive(target.code)
             val rid = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(12).also(random::nextBytes))
@@ -113,7 +116,10 @@ internal object EditorPush {
 
     private fun pushDirect(target: Target.Direct, name: String, body: String, from: String): Result {
         if (!validDirectUrl(target.serverUrl)) {
-            return Result.Failed("Direct push requires https:// so the bearer token is not sent in cleartext (http:// is only allowed for localhost/loopback).")
+            return Result.Failed("Direct push requires https:// so the bearer token is not sent in cleartext (http:// is only allowed for localhost/loopback) and refuses private/metadata IPs.")
+        }
+        if (!resolvesToAllowedHost(target.serverUrl)) {
+            return Result.Failed("Refused direct push targeting a private, link-local, or disallowed address.")
         }
         return try {
             val encodedName = URLEncoder.encode(name, Charsets.UTF_8)
@@ -135,15 +141,12 @@ internal object EditorPush {
 
     private fun interpretResponse(status: Int, json: String): Result {
         if (status == 401) return Result.Failed("The target link has expired.")
-        if (status !in 200..299) {
-            val err = Wire.read<ErrorReply>(json)?.error
-            return Result.Failed(err ?: "The target server answered HTTP $status.")
-        }
+        if (status !in 200..299) return Result.Failed(Wire.read<ErrorReply>(json)?.error ?: "The target server answered HTTP $status.")
         val held = Wire.read<Held>(json)
         if (held != null && held.held) return Result.Held(held.id, held.reason, held.problems)
         val saved = Wire.read<Saved>(json)
         if (saved != null) return Result.Saved(saved.reloaded, saved.problems)
-        return Result.Saved(reloaded = false, problems = emptyList())
+        return Result.Saved(reloaded = false, problems = [])
     }
 
     private fun parseParams(entries: List<String>): Map<String, String> = entries.mapNotNull { entry ->
@@ -153,14 +156,41 @@ internal object EditorPush {
         key to value
     }.toMap()
 
-    private fun validHttpUrl(url: String): Boolean = validDirectUrl(url)
-
-    /** Direct pushes send a Bearer token, so require HTTPS everywhere except loopback addresses. */
+    /** Direct pushes send a Bearer token, so require HTTPS everywhere except loopback addresses, and forbid private/metadata IPs. */
     private fun validDirectUrl(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+        val host = uri.host?.trim()?.takeIf { it.isNotBlank() } ?: return false
         if (uri.userInfo != null) return false
-        if (uri.scheme == "https") return true
-        return uri.scheme == "http" && (host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(host))
+        val scheme = uri.scheme?.lowercase()
+        val loopback = host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(host)
+        if (scheme == "http" && !loopback) return false
+        if (scheme != "http" && scheme != "https") return false
+        val literal = EditorGuard.parseIp(host)
+        if (literal != null) return !isDisallowedIp(literal)
+        val lower = host.lowercase().trimEnd('.')
+        if (lower != "localhost" && (lower.endsWith(".local") || lower.endsWith(".internal"))) return false
+        return true
+    }
+
+    private fun resolvesToAllowedHost(url: String): Boolean {
+        val host = runCatching { URI(url).host?.removePrefix("[")?.removeSuffix("]")?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return false
+        val resolved = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
+        return resolved.isNotEmpty() && resolved.none(::isDisallowedIp)
+    }
+
+    private fun isDisallowedIp(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress) return false
+        if (addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress) return true
+        val raw = addr.address
+        if (raw.size == 4) {
+            val b0 = raw[0].toInt() and 0xFF
+            val b1 = raw[1].toInt() and 0xFF
+            if (b0 == 0 || (b0 == 100 && b1 in 64..127)) return true
+        } else if (raw.size == 16) {
+            val b0 = raw[0].toInt() and 0xFF
+            if ((b0 and 0xFE) == 0xFC) return true
+        }
+        return false
     }
 }

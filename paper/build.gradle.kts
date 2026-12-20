@@ -1,5 +1,14 @@
-import mc.xalitoria.gradle.sibling
+import mc.xalitoria.gradle.repo.mavenCodeMC
+import mc.xalitoria.gradle.repo.mavenCodeMCPublic
+import mc.xalitoria.gradle.repo.mavenDmulloy2
+import mc.xalitoria.gradle.repo.mavenEngineHub
+import mc.xalitoria.gradle.repo.mavenHelpChat
+import mc.xalitoria.gradle.repo.mavenJitpack
 import mc.xalitoria.gradle.repo.mavenNexo
+import mc.xalitoria.gradle.repo.mavenOpenCollab
+import mc.xalitoria.gradle.repo.mavenPaperMC
+import mc.xalitoria.gradle.repo.mavenViaVersion
+import mc.xalitoria.gradle.sibling
 
 plugins {
     kotlin("plugin.serialization")
@@ -8,35 +17,23 @@ plugins {
 }
 
 repositories {
+    mavenPaperMC()
+    mavenCodeMC()
+    mavenCodeMCPublic()
+    mavenDmulloy2()
+    mavenEngineHub()
+    mavenHelpChat()
+    mavenJitpack()
     mavenNexo()
-    maven("https://maven.enginehub.org/repo/") {
-        content {
-            includeGroupAndSubgroups("com.sk89q")
-            includeGroupAndSubgroups("org.enginehub")
-        }
-    }
-    maven("https://repo.codemc.io/repository/maven-releases/") {
-        content {
-            includeGroupAndSubgroups("com.github.retrooper")
-        }
-    }
-    maven("https://repo.viaversion.com/") {
-        content {
-            includeGroupAndSubgroups("com.viaversion")
-        }
-    }
-    maven("https://repo.opencollab.dev/main/") {
-        content {
-            includeGroupByRegex("org\\.(geysermc|cloudburstmc)\\..*")
-        }
-    }
+    mavenOpenCollab()
+    mavenViaVersion()
 }
 
 dependencies {
     implementation(sibling("api"))
     // Libraries the server downloads when the plugin loads (see loader.json); nothing declared here is shaded.
     // util brings kotlinx.serialization, the legacy color codes and MiniMessage, and adventure-nbt.
-    api(libs.xalicraft.util.paper)
+    api(libs.xali.util.paper)
     api(libs.kotlinx.serialization.hocon)
     api(libs.bundles.database)
     api(libs.bundles.exposed)
@@ -49,17 +46,17 @@ dependencies {
     compileOnly(libs.nexo)
     compileOnly(libs.skinsrestorer)
     compileOnly(libs.headdatabase)
-    compileOnly("com.sk89q.worldguard:worldguard-bukkit:7.0.19")
+    compileOnly(libs.worldguard.bukkit)
     // Either one lets a menu draw in the player's inventory; neither is loaded unless it is installed.
-    compileOnly("com.github.retrooper:packetevents-spigot:2.14.0")
-    compileOnly("com.comphenix.protocol:ProtocolLib:5.3.0")
+    compileOnly(libs.packetevents)
+    compileOnly(libs.protocollib)
     // Tells which version a player's client is, so a text input knows whether the client has dialogs.
-    compileOnly("com.viaversion:viaversion-api:5.12.2")
+    compileOnly(libs.viaversion.api)
     // Bedrock detection (device, input mode, UI profile) and native Cumulus forms; loaded only when installed.
-    compileOnly("org.geysermc.floodgate:api:2.2.5-SNAPSHOT")
-    compileOnly("org.geysermc.geyser:api:2.12.1-SNAPSHOT")
+    compileOnly(libs.floodgate.api)
+    compileOnly(libs.geyser.api)
 
-    testImplementation(libs.xalicraft.util.paper)
+    testImplementation(libs.xali.util.paper)
     testImplementation(libs.kotlinx.serialization.hocon)
     testImplementation(libs.bundles.database)
     testImplementation(libs.bundles.exposed)

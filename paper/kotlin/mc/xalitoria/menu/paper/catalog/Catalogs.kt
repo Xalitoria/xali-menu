@@ -1,19 +1,20 @@
 package mc.xalitoria.menu.paper.catalog
 
-import net.xalitoria.menu.model.Within
-import net.xalitoria.menu.model.WithinRange
+import com.xalitoria.util.paper.isVisibleTo
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import com.xalitoria.util.bukkit.isVisibleTo
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.api.TypeRegistry
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import net.xalitoria.menu.Catalog
 import net.xalitoria.menu.MenuContext
+import net.xalitoria.menu.model.Within
+import net.xalitoria.menu.model.WithinRange
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.util.Locale
+import kotlin.math.sqrt
 
 /** The catalogs XaliMenu comes with. Text may hold placeholders: PlaceholderAPI's, and `{name}` for the menu's arguments. */
 object Catalogs {
@@ -28,10 +29,21 @@ object Catalogs {
         registry.catalog<Values>("value" to "red")
         registry.catalog<Range>("value" to "1")
         registry.catalog<Menus>("name" to "shop", "title" to "Shop")
-        registry.catalog<Inventory>("slot" to "0", "material" to "diamond_sword", "amount" to "1", "name" to "Excalibur")
+        registry.catalog<Inventory>(
+            "slot"     to "0",
+            "material" to "diamond_sword",
+            "amount"   to "1",
+            "name"     to "Excalibur",
+        )
         registry.catalog<Entities>(
-            "type" to "villager", "name" to "Villager", "uuid" to "8667ba71-b85a-4004-af54-457a9734eed7",
-            "distance" to "4.5", "x" to "10", "y" to "64", "z" to "-20", "world" to "world",
+            "type"     to "villager",
+            "name"     to "Villager",
+            "uuid"     to "8667ba71-b85a-4004-af54-457a9734eed7",
+            "distance" to "4.5",
+            "x"        to "10",
+            "y"        to "64",
+            "z"        to "-20",
+            "world"    to "world",
         )
     }
 
@@ -114,9 +126,9 @@ object Catalogs {
         }
 
         override fun elements(ctx: MenuContext): List<Map<String, String>> {
-            val start = number(ctx, from) ?: return emptyList()
-            val end = number(ctx, to) ?: return emptyList()
-            if (end < start) return emptyList()
+            val start = number(ctx, from) ?: return []
+            val end = number(ctx, to) ?: return []
+            if (end < start) return []
             val values = generateSequence(start) { (it + step).takeIf { next -> next <= end } }.take(LIMIT).toList()
             return (if (descending) values.asReversed() else values).map { mapOf("value" to it.toString()) }
         }
@@ -153,7 +165,7 @@ object Catalogs {
             val allowed = types.map { it.trim().lowercase().removePrefix("minecraft:") }.filter { it.isNotEmpty() }.toSet()
             return viewer.getNearbyEntities(radius, radius, radius)
                 .asSequence()
-                .filter { if (it is Player) includePlayers && it.isVisibleTo(viewer) else true }
+                .filter { it !is Player || (includePlayers && it.isVisibleTo(viewer)) }
                 .filter { entity -> allowed.isEmpty() || entity.type.key.key in allowed }
                 .filter { entity -> !namedOnly || entity.customName() != null }
                 .mapNotNull { entity ->
@@ -161,17 +173,17 @@ object Catalogs {
                     if (loc.world != origin.world) return@mapNotNull null
                     val distSq = loc.distanceSquared(origin)
                     if (distSq > maxDistSq) return@mapNotNull null
-                    val dist = kotlin.math.sqrt(distSq)
+                    val dist = sqrt(distSq)
                     val custom = entity.customName()?.let(PLAIN::serialize)
                     dist to mapOf(
-                        "type" to entity.type.key.key,
-                        "name" to (custom?.takeIf { it.isNotBlank() } ?: entity.name),
-                        "uuid" to entity.uniqueId.toString(),
+                        "type"     to entity.type.key.key,
+                        "name"     to (custom?.takeIf { it.isNotBlank() } ?: entity.name),
+                        "uuid"     to entity.uniqueId.toString(),
                         "distance" to String.format(Locale.US, "%.1f", dist),
-                        "x" to loc.blockX.toString(),
-                        "y" to loc.blockY.toString(),
-                        "z" to loc.blockZ.toString(),
-                        "world" to loc.world.name,
+                        "x"        to loc.blockX.toString(),
+                        "y"        to loc.blockY.toString(),
+                        "z"        to loc.blockZ.toString(),
+                        "world"    to loc.world.name,
                     )
                 }
                 .sortedBy { it.first }

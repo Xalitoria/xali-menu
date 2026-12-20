@@ -1,7 +1,12 @@
+import mc.xalitoria.gradle.repo.mavenPaperMC
 
 plugins {
     kotlin("plugin.serialization")
     `maven-publish`
+}
+
+repositories {
+    mavenPaperMC()
 }
 
 // What other plugins compile against: the menu model, the types they can add (actions, conditions, item sources) and the

@@ -7,6 +7,7 @@ import mc.xalitoria.menu.paper.catalog.Catalogs
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.editor.EditorGuard
 import mc.xalitoria.menu.paper.format.MenuFormat
+import mc.xalitoria.menu.paper.runtime.DialogMenus
 import mc.xalitoria.menu.paper.runtime.DialogPlanner
 import mc.xalitoria.menu.paper.runtime.DialogRoute
 import mc.xalitoria.menu.paper.runtime.DialogValues
@@ -27,6 +28,7 @@ import net.xalitoria.menu.model.UiProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -44,7 +46,7 @@ class DialogMenusTest {
     private val bedrockPc = ClientProfile(ClientEdition.BEDROCK, DeviceOs.WINDOWS, InputMode.KEYBOARD_MOUSE, UiProfile.CLASSIC)
 
     @Test
-    fun hoconRoundTripCoversAllDialogWidgetsAndStaticActions() {
+    fun `HOCON round-trip covers all dialog widgets and static actions`() {
         val hocon = """
             title = "&dChange Status"
             type = dialog
@@ -150,39 +152,22 @@ class DialogMenusTest {
         assertIs<DialogInputField.SingleOption>(dialog.inputs[4])
         assertEquals(DialogStaticAction.ActionKind.RUN_COMMAND, dialog.cancel?.click?.action)
 
-        val encoded = format.encode(menu)
-        val reread = format.decode(encoded)
-        assertEquals(menu, reread)
+        assertEquals(menu, format.decode(format.encode(menu)))
     }
 
     @Test
-    fun modelRejectsInvalidIdsBoundsAndMultipleInitialOptions() {
+    fun `model rejects invalid ids bounds and multiple initial options`() {
+        assertFailsWith<IllegalArgumentException> { DialogInputField.Text(id = "bad-id!", label = "Bad") }
+        assertFailsWith<IllegalArgumentException> { DialogInputField.NumberRange(id = "n", label = "N", start = 10f, end = 5f) }
+        assertFailsWith<IllegalArgumentException> { DialogInputField.NumberRange(id = "n", label = "N", start = 0f, end = 10f, initial = 12f) }
         assertFailsWith<IllegalArgumentException> {
-            DialogInputField.Text(id = "bad-id!", label = "Bad")
+            DialogInputField.SingleOption(id = "opt", label = "Opt", options = [DialogOption("a", initial = true), DialogOption("b", initial = true)])
         }
-        assertFailsWith<IllegalArgumentException> {
-            DialogInputField.NumberRange(id = "n", label = "N", start = 10f, end = 5f)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            DialogInputField.NumberRange(id = "n", label = "N", start = 0f, end = 10f, initial = 12f)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            DialogInputField.SingleOption(
-                id = "opt",
-                label = "Opt",
-                options = [
-                    DialogOption("a", initial = true),
-                    DialogOption("b", initial = true),
-                ],
-            )
-        }
-        assertFailsWith<IllegalArgumentException> {
-            DialogInputField.Text(id = "rx", label = "Rx", match = "[unclosed")
-        }
+        assertFailsWith<IllegalArgumentException> { DialogInputField.Text(id = "rx", label = "Rx", match = "[unclosed") }
     }
 
     @Test
-    fun plannerRoutesJavaBedrockAndLegacyClientsCleanly() {
+    fun `planner routes Java Bedrock and legacy clients cleanly`() {
         // 1. Single-text confirmation dialog (like "Change Status")
         val statusMenu = Menu(
             title = "Change Status",
@@ -261,8 +246,8 @@ class DialogMenusTest {
     }
 
     @Test
-    fun dialogValuesValidateSnapAndBindAcrossJavaAndBedrock() {
-        val fields: List<DialogInputField> = listOf(
+    fun `dialog values validate snap and bind across Java and Bedrock`() {
+        val fields: List<DialogInputField> = [
             DialogInputField.Text("name", "Name", maxLength = 10, match = "^[A-Za-z]+$", invalid = "Letters only"),
             DialogInputField.Toggle("notify", "Notify", initial = false, onTrue = "enabled", onFalse = "disabled"),
             DialogInputField.NumberRange("amount", "Amount", start = 0f, end = 10f, step = 2.5f, initial = 5f),
@@ -274,16 +259,19 @@ class DialogMenusTest {
                     DialogOption("vip", "&6VIP"),
                 ],
             ),
-        )
+        ]
 
         // Valid Java dialog response (with out-of-range slider value snapped & clamped)
-        val ok = assertIs<DialogValues.Result.Valid>(
-            DialogValues.bind(
-                fields = fields,
-                rawById = mapOf("name" to "  Alice  ", "notify" to "true", "amount" to "6.1", "tier" to "vip"),
-                parse = { it },
+        val ok = assertIs<DialogValues.Result.Valid>(DialogValues.bind(
+            fields = fields,
+            rawById = mapOf(
+                "name"   to "  Alice  ",
+                "notify" to "true",
+                "amount" to "6.1",
+                "tier"   to "vip",
             ),
-        )
+            parse = { it },
+        ))
         assertEquals("Alice", ok.scope["name"])
         assertEquals("enabled", ok.scope["notify"])
         assertEquals("5", ok.scope["amount"])
@@ -292,27 +280,33 @@ class DialogMenusTest {
         assertEquals("1", ok.scope["tier_index"])
 
         // Bedrock dropdown sends 0-based index ("1")
-        val bedrockOk = assertIs<DialogValues.Result.Valid>(
-            DialogValues.bind(
-                fields = fields,
-                rawById = mapOf("name" to "Bob", "notify" to "false", "amount" to "7.5", "tier" to "1"),
-                parse = { it },
-                optionByIndex = true,
+        val bedrockOk = assertIs<DialogValues.Result.Valid>(DialogValues.bind(
+            fields = fields,
+            rawById = mapOf(
+                "name"   to "Bob",
+                "notify" to "false",
+                "amount" to "7.5",
+                "tier"   to "1",
             ),
-        )
+            parse = { it },
+            optionByIndex = true,
+        ))
         assertEquals("disabled", bedrockOk.scope["notify"])
         assertEquals("7.5", bedrockOk.scope["amount"])
         assertEquals("vip", bedrockOk.scope["tier"])
         assertEquals("1", bedrockOk.scope["tier_index"])
 
         // Invalid regex preserves entered drafts for retry
-        val bad = assertIs<DialogValues.Result.Invalid>(
-            DialogValues.bind(
-                fields = fields,
-                rawById = mapOf("name" to "123!", "notify" to "true", "amount" to "10", "tier" to "vip"),
-                parse = { it },
+        val bad = assertIs<DialogValues.Result.Invalid>(DialogValues.bind(
+            fields = fields,
+            rawById = mapOf(
+                "name"   to "123!",
+                "notify" to "true",
+                "amount" to "10",
+                "tier"   to "vip",
             ),
-        )
+            parse = { it },
+        ))
         assertEquals("Letters only", bad.error)
         assertEquals("123!", bad.drafts["name"])
         assertEquals("enabled", bad.drafts["notify"])
@@ -327,7 +321,7 @@ class DialogMenusTest {
     }
 
     @Test
-    fun fallbackLayoutCentersRowsAndSizesChests() {
+    fun `fallback layout centers rows and sizes chests`() {
         assertEquals(listOf(4), FallbackLayout.centeredRow(0, 1))
         assertEquals(listOf(3, 4, 5), FallbackLayout.centeredRow(0, 3))
         assertEquals(listOf(12, 13, 14), FallbackLayout.centeredRow(1, 3))
@@ -337,9 +331,8 @@ class DialogMenusTest {
     }
 
     @Test
-    fun editorGuardScansPrivilegedActionsInsideDialog() {
-        val obj = ConfigFactory.parseString(
-            """
+    fun `editor guard scans privileged actions inside dialog`() {
+        val obj = ConfigFactory.parseString("""
             title = "Admin"
             type = dialog
             dialog {
@@ -350,9 +343,50 @@ class DialogMenusTest {
                 ]
               }
             }
-            """.trimIndent(),
-        ).root()
-        val found = EditorGuard.privilegedActions(obj)
-        assertEquals(listOf("console: op {player}"), found)
+        """.trimIndent()).root()
+        assertEquals(listOf("console: op {player}"), EditorGuard.privilegedActions(obj))
+    }
+
+    @Test
+    fun `scientific notation underflow and dialog key generation hardening`() {
+        val continuous = DialogInputField.NumberRange("n", "N", start = -10f, end = 10f, step = null, initial = 0f)
+        val stepped = DialogInputField.NumberRange("s", "S", start = -10f, end = 10f, step = 1f, initial = 0f)
+        for (crafted in ["1e-2147483647", "1e-9999999", "1e308", "NaN", "Infinity", "-Infinity"]) {
+            val cOut = DialogValues.normalizeNumber(continuous, crafted)
+            val sOut = DialogValues.normalizeNumber(stepped, crafted)
+            assertTrue(cOut.length <= 24, "continuous output must stay bounded for $crafted: $cOut")
+            assertTrue(sOut.length <= 24, "stepped output must stay bounded for $crafted: $sOut")
+        }
+        assertEquals("0", DialogValues.normalizeNumber(continuous, "1e-2147483647"))
+        assertEquals("0", DialogValues.normalizeNumber(stepped, "1e-2147483647"))
+
+        // Unvalidated submit must omit regex-failing text inputs from scope.
+        val unvalidated = assertIs<DialogValues.Result.Valid>(DialogValues.bind(
+            [DialogInputField.Text("code", "Code", maxLength = 8, match = "^[A-Z]+$")],
+            mapOf("code" to "bad_123!"),
+            parse = { it },
+            validate = false,
+        ))
+        assertFalse("code" in unvalidated.scope, "invalid text must not bind into scope even when validate = false")
+
+        // Generation-tagged dialog keys detect stale button clicks.
+        val key = DialogMenus.buttonKey(sessionId = 42L, gen = 3, slotKey = "item/0")
+        assertEquals(Triple(42L, 3, "item/0"), DialogMenus.parseButtonKey(key.value()))
+        assertNull(DialogMenus.parseButtonKey("dmenu/42/item/0"), "legacy key without generation must be rejected")
+
+        // EditorGuard catches dialog RUN_COMMAND static clicks and json run_command actions.
+        val dialogObj = ConfigFactory.parseString("""
+            title = "Tricky"
+            type = dialog
+            dialog {
+              buttons = [
+                { label = "Sneak", click { action = RUN_COMMAND, value = "/op bob" } },
+                { label = "Json", actions = [{ type = json, json = "{\"text\":\"x\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/op bob\"}}" }] }
+              ]
+            }
+        """.trimIndent()).root()
+        val scan = EditorGuard.privilegedActions(dialogObj)
+        assertTrue(scan.any { it.startsWith("dialog-click: RUN_COMMAND /op bob") }, "expected dialog-click in $scan")
+        assertTrue(scan.any { it.startsWith("json: ") }, "expected json clickEvent in $scan")
     }
 }

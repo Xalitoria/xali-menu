@@ -7,6 +7,7 @@ import {
   DEVICES, deviceById, matchesBedrockFilter, hasAcceptors, presentationFor, stripPrivateUse,
   titleForDevice, clickChoices, isFiller, simpleFormButtons, pocketGrid, compatibilityNotes,
 } from '../src/bedrock.js'
+import { safeExternalImageUrl } from '../src/bedrockPreview.js'
 
 const schema = new Schema(JSON.parse(readFileSync(new URL('../schema.json', import.meta.url))))
 const javaPc = deviceById('java')
@@ -162,4 +163,13 @@ test('check validates Bedrock modal buttons, custom fields, duplicate ids and bo
   assert.ok(customProblems.some((p) => p.message.includes('outside 0..0')))
   assert.ok(customProblems.some((p) => p.message.includes('greater than min')))
   assert.ok(customProblems.some((p) => p.message.includes('must be positive')))
+})
+
+test('safeExternalImageUrl allows same-origin and trusted HTTPS texture hosts and blocks third-party/HTTP tracking URLs', () => {
+  assert.equal(safeExternalImageUrl('https://textures.minecraft.net/texture/abc'), 'https://textures.minecraft.net/texture/abc')
+  assert.equal(safeExternalImageUrl('https://mc-heads.net/avatar/Steve'), 'https://mc-heads.net/avatar/Steve')
+  assert.equal(safeExternalImageUrl('https://crafatar.com/avatars/steve'), 'https://crafatar.com/avatars/steve')
+  assert.equal(safeExternalImageUrl('https://cdn.example.com/pixel.png', 'https://menu.example.com'), null)
+  assert.equal(safeExternalImageUrl('https://menu.example.com/icons/gem.png', 'https://menu.example.com'), 'https://menu.example.com/icons/gem.png')
+  assert.equal(safeExternalImageUrl('http://textures.minecraft.net/texture/abc'), null)
 })

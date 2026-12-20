@@ -10,58 +10,50 @@ import kotlin.test.assertTrue
 /** A menu that draws in the player's own inventory, and what happens to what was there. */
 class PlayerInventory {
     @Test
-    fun theInventorySlotsOfAnItemAreRead() {
-        val menu = Registry.format.decode(
-            """
+    fun `the inventory slots of an item are read`() {
+        val menu = Registry.format.decode("""
             title = "Hi"
             size = 9
             items {
               back { material = arrow, inventory-slots = [8], name = "Back" }
               rows { material = stone, slot = 0, inventory-slots = [9, 10, 35] }
             }
-            """.trimIndent(),
-        )
+        """.trimIndent())
         assertEquals(listOf(8), menu.items.getValue("back").inventorySlots)
         assertEquals(listOf(9, 10, 35), menu.items.getValue("rows").inventorySlots)
-        assertEquals(menu, Registry.format.decode(Registry.format.encode(menu, emptyList())))
+        assertEquals(menu, Registry.format.decode(Registry.format.encode(menu, [])))
     }
 
     @Test
-    fun aMenuWithoutOneDrawsNothingThere() {
-        val menu = Registry.format.decode("title = \"Hi\"\nitems.a { material = stone, slot = 0 }")
-        assertTrue(slottedInventory(menu).isEmpty())
+    fun `a menu without one draws nothing there`() {
+        assertTrue(slottedInventory(Registry.format.decode("title = \"Hi\"\nitems.a { material = stone, slot = 0 }")).isEmpty())
     }
 
     @Test
-    fun itemsThatClaimASlotAreSortedLikeTheMenusOwn() {
-        val menu = Registry.format.decode(
-            """
+    fun `items that claim a slot are sorted like the menu's own`() {
+        val bySlot = slottedInventory(Registry.format.decode("""
             title = "Hi"
             items {
               b { material = stone, inventory-slots = [3], priority = 1 }
               a { material = dirt, inventory-slots = [3], priority = 2 }
               c { material = glass, inventory-slots = [4] }
             }
-            """.trimIndent(),
-        )
-        val bySlot = slottedInventory(menu)
+        """.trimIndent()))
         assertEquals(listOf("b", "a"), bySlot.getValue(3).map { it.first })
         assertEquals(setOf(3, 4), bySlot.keys)
         assertEquals(0..35, Menu.INVENTORY_SLOTS)
     }
 
     @Test
-    fun anItemOfTheWindowIsDrawnInTheInventoryToo() {
-        val menu = Registry.format.decode(
-            """
+    fun `an item of the window is drawn in the inventory too`() {
+        val menu = Registry.format.decode("""
             title = "Hi"
             size = 9
             items {
               filler { material = gray_stained_glass_pane, slots = [0, 1], inventory-slots = [9, 10, 0], priority = 5 }
               coins { material = gold_ingot, inventory-slots = [9] }
             }
-            """.trimIndent(),
-        )
+        """.trimIndent())
         val bySlot = slottedInventory(menu)
         assertEquals(setOf(0, 9, 10), bySlot.keys)
         // both claim slot 9: equal priority goes by name
@@ -71,7 +63,7 @@ class PlayerInventory {
     }
 
     @Test
-    fun theRowsOfTheInventoryComeAfterTheSlotsOfTheWindow() {
+    fun `the rows of the inventory come after the slots of the window`() {
         // a chest of 27: the rows above the hotbar are windows 27 to 53, the hotbar 54 to 62
         assertEquals(27, windowIndex(27, 9))
         assertEquals(53, windowIndex(27, 35))
@@ -84,7 +76,7 @@ class PlayerInventory {
     }
 
     @Test
-    fun anOverlayReplacesOnlyTheSlotsItDrawsIn() {
+    fun `an overlay replaces only the slots it draws in`() {
         val overlay = Overlay(9)
         overlay.packed = mapOf(windowIndex(9, 4) to "compass", windowIndex(9, 9) to "coins")
         val contents = MutableList(45) { "real$it" }
@@ -97,7 +89,7 @@ class PlayerInventory {
     }
 
     @Test
-    fun aListShorterThanTheOverlayIsLeftAlone() {
+    fun `a list shorter than the overlay is left alone`() {
         val overlay = Overlay(9)
         overlay.packed = mapOf(100 to "far")
         val contents = MutableList(45) { "real$it" }
@@ -106,7 +98,7 @@ class PlayerInventory {
     }
 
     @Test
-    fun dynamicRetitleWithSameWindowIdKeepsOverlayBoundWhileNewWindowUnbindsIt() {
+    fun `dynamic retitle with same window id keeps overlay bound while new window unbinds it`() {
         val overlay = Overlay(9)
         overlay.windowId = 6
         overlay.onOtherWindowOpened(6)

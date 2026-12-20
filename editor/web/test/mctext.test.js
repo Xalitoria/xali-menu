@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runs, plain, colorOf, mix } from '../src/mctext.js'
+import { runs, plain, colorOf, mix } from '../src/shared/mctext.js'
 
 const colors = (text) => runs(text).map((r) => [r.text, r.color ?? null])
 

@@ -29,15 +29,22 @@ class MatrixSlots {
     private val paper = Item(material = "paper")
 
     @Test
-    fun aMatrixReadsRowsLeftToRightAndTopToBottom() {
-        val matrix = Matrix(["#########", "#xxx_xxy#", "####c"], mapOf("x" to stone, "y" to paper, "c" to Item(material = "barrier")))
+    fun `a matrix reads rows left to right and top to bottom`() {
+        val matrix = Matrix(
+            ["#########", "#xxx_xxy#", "####c"],
+            mapOf(
+                "x" to stone,
+                "y" to paper,
+                "c" to Item(material = "barrier"),
+            ),
+        )
         assertEquals([10, 11, 12, 14, 15, 16, 22], matrix.cells().keys.toList())
         assertSame(paper, matrix.cells().getValue(16))
         assertEquals("barrier", matrix.cells().getValue(22).material)
     }
 
     @Test
-    fun aMatrixIsRefusedWhenItHasNothingToDraw() {
+    fun `a matrix is refused when it has nothing to draw`() {
         assertFailsWith<IllegalArgumentException> { Matrix(["xx"], emptyMap()) }
         assertFailsWith<IllegalArgumentException> { Matrix(["xx"], mapOf("xx" to stone)) }
         assertFailsWith<IllegalArgumentException> { Matrix(["xxxxxxxxxx"], mapOf("x" to stone)) }
@@ -45,7 +52,7 @@ class MatrixSlots {
     }
 
     @Test
-    fun pagesTakeOneOfSlotsLayoutOrMatrix() {
+    fun `pages take one of slots layout or matrix`() {
         val matrix = Matrix(["xy"], mapOf("x" to stone, "y" to paper))
         val pages = Pages(Catalogs.Worlds, matrix = matrix)
         assertEquals([0, 1], pages.listed())
@@ -54,20 +61,19 @@ class MatrixSlots {
 
         assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, matrix = matrix, item = stone) }
         assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, matrix = matrix, slots = [1]) }
-        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, matrix = matrix, layout = listOf("x")) }
+        assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds, matrix = matrix, layout = ["x"]) }
         assertFailsWith<IllegalArgumentException> { Pages(Catalogs.Worlds) }
     }
 
     @Test
-    fun theOneItemOfPagesIsTheTemplateOfEverySlot() {
-        val pages = Pages(Catalogs.Worlds, item = stone, layout = listOf("#xx"))
+    fun `the one item of pages is the template of every slot`() {
+        val pages = Pages(Catalogs.Worlds, item = stone, layout = ["#xx"])
         assertEquals(mapOf(1 to stone, 2 to stone), pages.templates())
         assertSame(stone, pages.templates().getValue(1))
     }
 
     @Test
-    fun aMenuMatrixPlacesAllItemsGloballyWithoutPerItemConflicts() {
-        val border = Item(material = "gray_stained_glass_pane")
+    fun `a menu matrix places all items globally without per-item conflicts`() {
         val menu = Menu(
             title = "Framed",
             size = 27,
@@ -75,7 +81,7 @@ class MatrixSlots {
                 cells = ["#########", "#   o   #", "#########"],
                 map = mapOf("#" to "border", "o" to "ok"),
             ),
-            items = mapOf("border" to border, "ok" to stone),
+            items = mapOf("border" to Item(material = "gray_stained_glass_pane"), "ok" to stone),
         )
         val slots = slotted(menu.placed())
         assertEquals((0..8).toList() + listOf(9, 13, 17) + (18..26).toList(), slots.keys.sorted())
@@ -84,8 +90,8 @@ class MatrixSlots {
     }
 
     @Test
-    fun aMenuFileWritesGlobalMatrixAndPagedMatrix() {
-        val source = """
+    fun `a menu file writes global matrix and paged matrix`() {
+        val read = format.decodeChecked("""
             title = "&8Players ({page}/{pages})"
             size = 54
             matrix {
@@ -116,8 +122,7 @@ class MatrixSlots {
             items {
                 frame { material = "gray_stained_glass_pane", name = " " }
             }
-        """.trimIndent()
-        val read = format.decodeChecked(source)
+        """.trimIndent())
         assertEquals(emptyList<String>(), read.warnings.map { it.toString() })
         val pages = assertNotNull(read.menu.pages)
         assertEquals(22, pages.listed().size)
@@ -132,16 +137,17 @@ class MatrixSlots {
     }
 
     @Test
-    fun aMatrixFileThatBreaksTheRulesIsToldWhere() {
-        val bad = """
-            title = "x"
-            size = 54
-            pages {
-                catalog { type = "worlds" }
-                matrix { cells = ["xx"], templates { "xy" { material = "stone" } } }
-            }
-        """.trimIndent()
-        val failure = assertFailsWith<Exception> { format.decodeChecked(bad) }
+    fun `a matrix file that breaks the rules is told where`() {
+        val failure = assertFailsWith<Exception> {
+            format.decodeChecked("""
+                title = "x"
+                size = 54
+                pages {
+                    catalog { type = "worlds" }
+                    matrix { cells = ["xx"], templates { "xy" { material = "stone" } } }
+                }
+            """.trimIndent())
+        }
         assertTrue(failure is MenuFormatException || failure is IllegalArgumentException || failure.cause is IllegalArgumentException, failure.toString())
     }
 }

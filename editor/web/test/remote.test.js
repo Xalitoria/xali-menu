@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RangeFile } from '../src/remote.js'
-import { Zip } from '../src/zip.js'
+import { RangeFile } from '../src/shared/remote.js'
+import { Zip } from '../src/shared/zip.js'
 import { deflateRawSync } from 'node:zlib'
 
 const data = Uint8Array.from({ length: 1000 }, (_, i) => i % 251)

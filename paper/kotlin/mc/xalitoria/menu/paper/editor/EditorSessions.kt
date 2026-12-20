@@ -37,16 +37,16 @@ internal class EditorSessions(private val minutes: () -> Int, private val now: (
         ownerIp: String? = null,
         ownerUuid: UUID? = null,
     ): String {
-        purge()
+        val current = now()
+        sessions.values.removeIf { it.expires < current }
         while (sessions.size >= MAX_SESSIONS) {
             val oldest = sessions.entries.minByOrNull { it.value.expires }?.key ?: break
             sessions.remove(oldest)
         }
-        val bytes = ByteArray(24).also(random::nextBytes)
-        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also(random::nextBytes))
         sessions[hash(token)] = Session(
             owner = owner,
-            expires = now() + minutes() * 60_000L,
+            expires = current + minutes() * 60_000L,
             shared = shared,
             readOnly = readOnly,
             autoReload = autoReload,
@@ -90,11 +90,6 @@ internal class EditorSessions(private val minutes: () -> Int, private val now: (
 
     /** Ends every session (the editor is turned off). */
     fun clear() = sessions.clear()
-
-    private fun purge() {
-        val time = now()
-        sessions.values.removeIf { it.expires < time }
-    }
 
     private fun hash(token: String): String = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
 

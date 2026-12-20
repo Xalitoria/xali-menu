@@ -1,14 +1,17 @@
 // The resource pack: loading it (from the server, a file or an address), what its fonts have, and the "Pack" tab. Titles are drawn with the
 // pack's glyphs through `services`; the glyph bar of the editor screen picks and moves them.
 
-import { h, fill } from './dom.js'
-import { Pack } from './pack.js'
-import { DEFAULT_FONT } from './fonts.js'
-import { expandPlaceholders } from './placeholders.js'
-import { PACK_FORMATS } from './versions.js'
-import { settings as assetSettings } from './assets.js'
+import { h, fill } from './shared/dom.js'
+import { Pack } from './shared/pack.js'
+import { DEFAULT_FONT } from './shared/fonts.js'
+import { expandPlaceholders } from './shared/placeholders.js'
+import { PACK_FORMATS } from './shared/versions.js'
+import { settings as assetSettings } from './shared/assets.js'
 
-const PRIVATE_HOST = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|\[?fc[0-9a-f]{2}:.*|\[?fd[0-9a-f]{2}:.*|\[?fe80:.*)$/i
+import { fetchSafePackBlob, validatePackUrl } from './shared/net.js'
+import { services, configure, forgetCatalog } from './services.js'
+
+export { validatePackUrl }
 
 /** Whether this page may fetch [url]: an https page cannot read plain http, except from this computer. */
 export function readable(url) {
@@ -18,26 +21,16 @@ export function readable(url) {
   } catch { return false }
 }
 
-/** Validates that [url] is an allowed http(s) pack URL without credentials or private-network targets. */
-export function validatePackUrl(url) {
-  const target = new URL(String(url ?? '').trim())
-  if (target.protocol !== 'https:' && (target.protocol !== 'http:' || globalThis.location?.protocol === 'https:')) {
-    throw new Error('Only https:// pack URLs are allowed')
-  }
-  if (target.username || target.password) throw new Error('Pack URL must not contain credentials')
-  const localPage = globalThis.location?.hostname === 'localhost' || globalThis.location?.hostname === '127.0.0.1'
-  if (!localPage && PRIVATE_HOST.test(target.hostname)) throw new Error('Private network pack URLs are not allowed')
-  return target
+/** The file at [url] as a Blob; the host has to allow other sites to read it (CORS). */
+export async function download(url, { signal = null } = {}) {
+  return fetchSafePackBlob(url, { signal })
 }
 
-/** The file at [url] as a Blob; the host has to allow other sites to read it (CORS). */
-export async function download(url) {
-  const target = validatePackUrl(url)
-  const response = await fetch(target.href, { credentials: 'omit' })
-  if (!response.ok) throw new Error(`it answered ${response.status}`)
-  return response.blob()
+function formatPackSummary(label, summary) {
+  const fmtNote = summary.packFormat ? `, format ${summary.packFormat}` : ''
+  const ovNote = summary.overlays ? `, ${summary.overlays} overlays` : ''
+  return `${label}: ${summary.namespaces.length} namespaces, ${summary.fonts} fonts, ${summary.bitmaps} picture providers${fmtNote}${ovNote}.`
 }
-import { services, configure, forgetCatalog } from './services.js'
 
 export class PackPanel {
   /** @param {import('./app.js').App} app */
@@ -45,6 +38,9 @@ export class PackPanel {
     this.app = app
     /** @type {Pack|null} */
     this.pack = null
+    this.packLabel = ''
+    this.packSummary = null
+    this.packMetaFormat = null
     /** Glyphs the server's plugins define: `{name, char, font, plugin}`. */
     this.catalog = []
     /** O(1) index from glyph character to its first catalog entry. */
@@ -53,8 +49,39 @@ export class PackPanel {
     /** The glyph picked in the glyph bar, the font it is in. */
     this.glyph = null
     this.glyphFont = null
+    /** Transient loading, warning, or error message (empty when idle). */
     this.message = ''
+    this.hostNote = ''
+    this.urlValue = ''
     this._loadSeq = 0
+    this._discoverSeq = 0
+    this._versionSeq = 0
+    this._downloadAbort = null
+    /** @type {'installed'|'empty'|'error'|'aborted'|null} */
+    this.lastDiscoverOutcome = null
+  }
+
+  _abortDownload() {
+    try { this._downloadAbort?.abort() } catch { /* ignore */ }
+    this._downloadAbort = null
+  }
+
+  async _downloadUrl(url) {
+    this._abortDownload()
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+    this._downloadAbort = ctrl
+    try {
+      return await download(url, { signal: ctrl?.signal ?? null })
+    } finally {
+      if (this._downloadAbort === ctrl) this._downloadAbort = null
+    }
+  }
+
+  /** Returns a formatted summary of the currently loaded pack, or `''` when none is loaded. */
+  describePack() {
+    if (!this.pack) return ''
+    const label = this.packLabel || this.pack.label || 'resource pack'
+    return this.packSummary ? formatPackSummary(label, this.packSummary) : label
   }
 
   setCatalog(entries) {
@@ -67,14 +94,20 @@ export class PackPanel {
 
   /** Drops the currently loaded pack and plugin glyph catalog (e.g. when switching servers). */
   clear() {
+    this._abortDownload()
     this._loadSeq++
+    this._versionSeq++
     const previous = this.pack
     this.pack = null
+    this.packLabel = ''
+    this.packSummary = null
+    this.packMetaFormat = null
     this.fontsOf = null
     this.fontIndex = null
     this.glyph = null
     this.glyphFont = null
     this.message = ''
+    this.hostNote = ''
     this.setCatalog([])
     configure(null, services.version)
     services.text.preprocess = (text) => this.expand(text)
@@ -83,105 +116,244 @@ export class PackPanel {
 
   /** Updates the active Minecraft version, re-evaluating pack overlays/fonts and refreshing vanilla item catalogs. */
   async applyVersion(version) {
-    const seq = ++this._loadSeq
+    const verSeq = ++this._versionSeq
     const pack = this.pack
     configure(pack, version)
     forgetCatalog()
     this.app.known = null
-    if (pack && typeof pack.setPackFormat === 'function') {
-      const changed = await pack.setPackFormat(services.assets?.packFormat ?? null)
-      if (seq !== this._loadSeq || this.pack !== pack) return
-      if (changed) {
-        this.fontsOf = null
-        this.fontIndex = null
-        configure(pack, version)
+    if (pack) {
+      try {
+        const targetFormat = services.assets?.packFormat ?? null
+        let changed = false
+        if (typeof pack.setPackFormat === 'function') {
+          changed = Boolean(await pack.setPackFormat(targetFormat))
+          if (verSeq !== this._versionSeq || this.pack !== pack) return
+        }
+        const activeFormat = pack.packFormat ?? targetFormat
+        const formatMismatch = !this.packSummary || this.packMetaFormat !== activeFormat
+        const hadMetaError = this.message.startsWith('Could not refresh pack metadata:')
+        if (changed || formatMismatch || this.fontIndex?.pack !== pack || hadMetaError) {
+          if (changed || formatMismatch) this.fontsOf = null
+          const nextFontIndex = typeof pack.glyphFontIndex === 'function' ? await pack.glyphFontIndex() : new Map()
+          if (verSeq !== this._versionSeq || this.pack !== pack) return
+          const nextSummary = typeof pack.summary === 'function' ? await pack.summary() : null
+          if (verSeq !== this._versionSeq || this.pack !== pack) return
+          if (changed || formatMismatch) {
+            const fontKeys = typeof pack.fontKeys === 'function' ? pack.fontKeys() : []
+            if (fontKeys.length && !fontKeys.includes(this.fontKey)) {
+              this.fontKey = fontKeys.includes(DEFAULT_FONT) ? DEFAULT_FONT : fontKeys[0]
+            }
+          }
+          this.fontIndex = { pack, found: nextFontIndex, map: Promise.resolve(nextFontIndex) }
+          if (nextSummary) this.packSummary = nextSummary
+          this.packMetaFormat = activeFormat
+          this.message = ''
+          configure(pack, version)
+        }
+      } catch (error) {
+        if (verSeq !== this._versionSeq || this.pack !== pack) return
+        this.message = `Could not refresh pack metadata: ${error?.message ?? error}`
       }
     }
     services.text.preprocess = (text) => this.expand(text)
-    await this.glyphFonts()
-    if (seq !== this._loadSeq) return
     this.app.loadKnownItems()
     this.app.draw()
   }
 
   // ---- loading
 
-  async setPack(blob, label) {
+  async setPack(blob, label, { catalog } = {}) {
+    this._abortDownload()
     const seq = ++this._loadSeq
+    let verSeq = this._versionSeq
+    let next = null
     this.message = 'Reading the pack…'
     this.app.draw()
     try {
       const targetFormat = services.assets?.packFormat ?? null
-      const next = await Pack.load(blob, label, targetFormat)
+      next = await Pack.load(blob, label, targetFormat)
       if (seq !== this._loadSeq) {
-        next.dispose()
-        return
+        try { next.dispose?.() } catch { /* ignore */ }
+        return false
       }
+      const canRefresh = typeof next.setPackFormat === 'function'
+      let fontIndexMap
+      let summary
+      for (;;) {
+        verSeq = this._versionSeq
+        if (canRefresh) {
+          const latestFormat = services.assets?.packFormat ?? null
+          if (latestFormat !== null && next.packFormat !== latestFormat) {
+            await next.setPackFormat(latestFormat)
+            if (seq !== this._loadSeq) {
+              try { next.dispose?.() } catch { /* ignore */ }
+              return false
+            }
+          }
+        }
+        try {
+          fontIndexMap = typeof next.glyphFontIndex === 'function' ? await next.glyphFontIndex() : new Map()
+          if (seq !== this._loadSeq) {
+            try { next.dispose?.() } catch { /* ignore */ }
+            return false
+          }
+          summary = await next.summary()
+          if (seq !== this._loadSeq) {
+            try { next.dispose?.() } catch { /* ignore */ }
+            return false
+          }
+          if (this._versionSeq !== verSeq && canRefresh) continue
+          break
+        } catch (err) {
+          if (seq !== this._loadSeq) {
+            try { next.dispose?.() } catch { /* ignore */ }
+            return false
+          }
+          if (this._versionSeq !== verSeq && canRefresh) continue
+          throw err
+        }
+      }
+      const fontKeys = next.fontKeys()
+      const nextFontKey = fontKeys.includes(DEFAULT_FONT) ? DEFAULT_FONT : (fontKeys[0] ?? DEFAULT_FONT)
       const previous = this.pack
       this.pack = next
+      this.packLabel = label
+      this.packSummary = summary
+      this.packMetaFormat = next.packFormat ?? summary?.packFormat ?? null
       this.fontsOf = null
-      this.fontIndex = null
+      this.fontIndex = { pack: next, found: fontIndexMap, map: Promise.resolve(fontIndexMap) }
+      this.fontKey = nextFontKey
+      this.message = ''
+      if (catalog !== undefined) this.setCatalog(catalog)
       configure(this.pack, services.version)
       services.text.preprocess = (text) => this.expand(text)
       if (previous && previous !== next) previous.dispose()
-      await this.glyphFonts()
-      if (seq !== this._loadSeq) return
-      this.fontKey = this.pack.fontKeys().includes(DEFAULT_FONT) ? DEFAULT_FONT : (this.pack.fontKeys()[0] ?? DEFAULT_FONT)
-      const summary = await this.pack.summary()
-      if (seq !== this._loadSeq) return
-      const fmtNote = summary.packFormat ? `, format ${summary.packFormat}` : ''
-      const ovNote = summary.overlays ? `, ${summary.overlays} overlays` : ''
-      this.message = `${label}: ${summary.namespaces.length} namespaces, ${summary.fonts} fonts, ${summary.bitmaps} picture providers${fmtNote}${ovNote}.`
+      this.app.draw()
+      return true
     } catch (error) {
-      if (seq !== this._loadSeq) return
-      const previous = this.pack
-      this.pack = null
-      this.fontsOf = null
-      this.fontIndex = null
-      configure(null, services.version)
-      services.text.preprocess = (text) => this.expand(text)
-      if (previous) previous.dispose()
+      if (next && next !== this.pack) {
+        try { next.dispose?.() } catch { /* ignore */ }
+      }
+      if (seq !== this._loadSeq) return false
       this.message = `The pack could not be read: ${error.message}`
+      this.app.draw()
+      return false
     }
-    this.app.draw()
   }
 
   /**
    * Asks the server for its glyphs and its pack. A pack that is hosted for the players (Nexo's S3 or LobFile upload, `editor.pack-url`) is
    * downloaded from there when this page may; otherwise it comes from the server, in parts when the way to it is a relay.
+   * @returns {Promise<boolean>} `true` when a pack was installed, `false` otherwise.
    */
   async discover() {
     const server = this.app.server
-    if (!server) return
+    const dSeq = ++this._discoverSeq
+    const setOutcome = (outcome) => { if (this._discoverSeq === dSeq) this.lastDiscoverOutcome = outcome }
+    const abort = () => { setOutcome('aborted'); return false }
+    if (!server) return abort()
+    this._abortDownload()
+    let seq = ++this._loadSeq
+    this.hostNote = ''
+    this.message = ''
+    let hostFailure = ''
+    let nextCatalog = null
+    let catalogFetched = false
     const info = this.app.serverInfo ?? {}
     try {
       const glyphs = await server.glyphs()
-      if (this.app.server !== server) return
-      this.setCatalog(glyphs)
+      if (this.app.server !== server || this._loadSeq !== seq) return abort()
+      nextCatalog = glyphs
+      catalogFetched = true
     } catch {
-      if (this.app.server !== server) return
-      this.setCatalog([])
+      if (this.app.server !== server || this._loadSeq !== seq) return abort()
     }
-    if (this.catalog.length > 0) this.app.draw()
+    const packOpts = { catalog: catalogFetched ? nextCatalog : [] }
     if (info.packUrl && readable(info.packUrl)) {
       try {
         const host = new URL(info.packUrl).host
         this.message = `Downloading the pack from ${host}…`
         this.app.draw()
-        const blob = await download(info.packUrl)
-        if (this.app.server !== server) return
-        if (!info.packSize || blob.size === info.packSize) return await this.setPack(blob, `the pack at ${host}`)
+        const blob = await this._downloadUrl(info.packUrl)
+        if (this.app.server !== server || this._loadSeq !== seq) return abort()
+        if (!info.packSize || blob.size === info.packSize) {
+          const pending = this.setPack(blob, `the pack at ${host}`, packOpts)
+          const packSeq = this._loadSeq
+          if (await pending) {
+            if (!catalogFetched && this.app.server === server && this._loadSeq === packSeq) {
+              this.message = 'Resource pack loaded, but the plugin glyph list could not be loaded.'
+              this.app.draw()
+            }
+            setOutcome('installed')
+            return true
+          }
+          if (this.app.server !== server || this._loadSeq !== packSeq) return abort()
+          seq = packSeq
+          const detail = this.message ? ` (${this.message})` : ''
+          hostFailure = `the hosted pack at ${host} could not be installed${detail}`
+          this.hostNote = `The pack from ${host} could not be installed${detail}; trying the server instead.`
+        } else {
+          hostFailure = `the hosted pack at ${host} had an unexpected size`
+          this.hostNote = `The pack at ${host} had an unexpected size; trying the server instead.`
+        }
       } catch (error) {
-        if (this.app.server !== server) return
+        if (this.app.server !== server || this._loadSeq !== seq) return abort()
+        hostFailure = `the hosted pack could not be downloaded (${error.message})`
         this.hostNote = `The pack could not be downloaded from its host (${error.message}); it comes from the server instead.`
       }
     }
     try {
       const file = await server.packFile(info.packSize ?? null, info.packHash ?? null)
-      if (this.app.server !== server) return
-      if (file) await this.setPack(file, 'the server pack')
-      else if (this.hostNote) { this.message = this.hostNote; this.app.draw() }
-    } catch { /* the server has no pack */ }
+      if (this.app.server !== server || this._loadSeq !== seq) return abort()
+      if (file) {
+        const pending = this.setPack(file, 'the server pack', packOpts)
+        const packSeq = this._loadSeq
+        const installed = Boolean(await pending)
+        if (installed) {
+          this.hostNote = ''
+          if (!catalogFetched && this.app.server === server && this._loadSeq === packSeq) {
+            this.message = 'Resource pack loaded, but the plugin glyph list could not be loaded.'
+            this.app.draw()
+          }
+          setOutcome('installed')
+          return true
+        }
+        if (this.app.server !== server || this._loadSeq !== packSeq) return abort()
+        if (hostFailure) {
+          const serverDetail = this.message ? ` (${this.message})` : ''
+          this.message = `Could not load resource pack: ${hostFailure}, and the server pack failed${serverDetail}.`
+          this.app.draw()
+        }
+        setOutcome('error')
+        return false
+      }
+      if (hostFailure) {
+        this.message = `Could not load resource pack: ${hostFailure}, and the server has no pack.`
+        setOutcome('error')
+        this.app.draw()
+        return false
+      }
+      let shouldDraw = false
+      if (catalogFetched) {
+        this.setCatalog(nextCatalog)
+        shouldDraw = this.catalog.length > 0
+      } else if (!this.pack && this.catalog.length > 0) {
+        this.setCatalog([])
+        shouldDraw = true
+      }
+      if (this.message) { this.message = ''; shouldDraw = true }
+      setOutcome('empty')
+      if (shouldDraw) this.app.draw()
+    } catch (error) {
+      if (this.app.server !== server || this._loadSeq !== seq) return abort()
+      const reason = error?.message ?? String(error)
+      this.message = hostFailure
+        ? `Could not load resource pack: ${hostFailure}, and the server pack failed (${reason}).`
+        : `Could not load the server pack: ${reason}`
+      setOutcome('error')
+      this.app.draw()
+    }
+    return false
   }
 
   // ---- names of glyphs
@@ -231,18 +403,50 @@ export class PackPanel {
   }
 
   loader() {
-    const file = h('input', { type: 'file', accept: '.zip', onchange: () => file.files[0] && this.setPack(file.files[0], file.files[0].name) })
-    const url = h('input', { type: 'text', placeholder: 'https://…/pack.zip (the host must allow other sites to read it)' })
+    const acknowledgeIfSame = (server, gen) => {
+      if (server && this.app.server === server && (this.app._connectGen ?? 0) === gen) {
+        this.app.acknowledgePackInfo?.()
+      }
+    }
+    const file = h('input', {
+      type: 'file',
+      accept: '.zip',
+      onchange: async () => {
+        if (!file.files[0]) return
+        const server = this.app.server
+        const gen = this.app._connectGen ?? 0
+        if (await this.setPack(file.files[0], file.files[0].name)) acknowledgeIfSame(server, gen)
+      },
+    })
+    const url = h('input', {
+      type: 'text',
+      value: this.urlValue,
+      'data-transient': 'true',
+      placeholder: 'https://…/pack.zip (the host must allow other sites to read it)',
+      oninput: () => { this.urlValue = url.value },
+    })
     return h('section', null,
       h('h2', null, 'Resource pack'),
       h('p', { class: 'muted' }, 'The pack is read in this browser and never uploaded.'),
       h('div', { class: 'row-buttons' },
-        this.app.server && h('button', { onclick: () => this.discover() }, 'Use the server pack'),
+        this.app.server && h('button', { onclick: () => (typeof this.app.reloadServerPack === 'function' ? this.app.reloadServerPack() : this.discover()) }, 'Use the server pack'),
         file,
         h('span', { class: 'url' }, url, h('button', { onclick: async () => {
-          try { await this.setPack(await download(url.value), url.value) } catch (e) { this.message = `Could not download it: ${e.message}`; this.app.draw() }
+          const seq = ++this._loadSeq
+          const server = this.app.server
+          const gen = this.app._connectGen ?? 0
+          const targetUrl = this.urlValue
+          try {
+            const blob = await this._downloadUrl(targetUrl)
+            if (this._loadSeq !== seq) return
+            if (await this.setPack(blob, targetUrl)) acknowledgeIfSame(server, gen)
+          } catch (e) {
+            if (this._loadSeq !== seq) return
+            this.message = `Could not download it: ${e.message}`
+            this.app.draw()
+          }
         } }, 'Download'))),
-      this.message && h('p', null, this.message))
+      (this.message || this.describePack()) && h('p', null, this.message || this.describePack()))
   }
 
   /** The glyph names the server's plugins define. */

@@ -2,6 +2,7 @@ package mc.xalitoria.menu.paper.runtime
 
 import mc.xalitoria.menu.paper.XaliMenu
 import net.kyori.adventure.text.Component
+import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
@@ -46,7 +47,8 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         if (!player.isOnline || player.isDead) return
         val view = MenuType.ANVIL.builder().title(prompt.ctx.component(prompt.title)).build(player)
         open.put(player.uniqueId, Open(view, prompt))?.let { clear(it.view) }
-        view.setItem(INPUT, named(prompt.ctx.parse(prompt.initial).take(prompt.maxLength)))
+        val initialText = (if (prompt.parseInitial) prompt.ctx.parse(prompt.initial) else prompt.initial).take(prompt.maxLength)
+        view.setItem(INPUT, named(initialText))
         view.maximumRepairCost = 0
         player.openInventory(view)
         if (player.openInventory !== view) {
@@ -66,11 +68,11 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     fun closeAll() {
         for (id in open.keys.toList()) {
             val shown = open.remove(id) ?: continue
-            runCatching { clear(shown.view) }
-            runCatching {
+            try { clear(shown.view) } catch (_: Throwable) {}
+            try {
                 val player = shown.prompt.ctx.player
                 if (player.openInventory === shown.view) player.closeInventory()
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -160,11 +162,14 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         // Nothing is taken, put in or carried over, whichever inventory the click was in; only the result slot counts.
         event.isCancelled = true
         val player = event.whoClicked as? Player ?: return
-        val creative = player.gameMode == org.bukkit.GameMode.CREATIVE
-        val legacy = Clients.isLegacyInventoryClient(player)
-        val preHashed = Clients.isPreHashedClickClient(player)
-        val bedrock = Clients.isBedrock(player)
-        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) {
+        if (MenuClicks.needsResyncAfterCancel(
+                event.click,
+                player.gameMode == GameMode.CREATIVE,
+                Clients.isLegacyInventoryClient(player),
+                Clients.isBedrock(player),
+                Clients.isPreHashedClickClient(player),
+            )
+        ) {
             player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
         }
         if (!player.isOnline || player.isDead) {
@@ -172,8 +177,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
             return
         }
         if (event.rawSlot != RESULT || event.clickedInventory !== event.view.topInventory || event.click !in MenuClicks.HANDLED_CLICKS) return
-        val reply = shown.view.renameText.orEmpty()
-        val verdict = plugin.inputs.submit(shown.prompt, reply)
+        val verdict = plugin.inputs.submit(shown.prompt, shown.view.renameText.orEmpty())
         if (verdict.retry) plugin.inputs.reject(shown.prompt, verdict)
     }
 
@@ -188,9 +192,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
     /** Stops creative-mode clients from cloning or placing marked anvil-input papers into their inventory. */
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onCreative(event: InventoryCreativeEvent) {
-        val inAnvil = of(event.view) != null
-        val hasMarked = marked(event.cursor) || marked(event.currentItem)
-        if (!inAnvil && !hasMarked) return
+        if (of(event.view) == null && !marked(event.cursor) && !marked(event.currentItem)) return
         event.isCancelled = true
         if (marked(event.cursor)) event.cursor = ItemStack.empty()
         (event.whoClicked as? Player)?.let { player ->
@@ -200,9 +202,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrag(event: InventoryDragEvent) {
-        val inAnvil = of(event.view) != null
-        val hasMarked = marked(event.oldCursor) || marked(event.cursor)
-        if (!inAnvil && !hasMarked) return
+        if (of(event.view) == null && !marked(event.oldCursor) && !marked(event.cursor)) return
         event.isCancelled = true
         (event.whoClicked as? Player)?.let { player ->
             player.scheduler.runDelayed(plugin, { if (player.isOnline) { sweep(player); player.updateInventory() } }, null, 1)
@@ -224,11 +224,7 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         val shown = of(event.view) ?: return
         open.remove(player.uniqueId, shown)
         clear(shown.view)
-        val nonUserClose = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
-            event.reason == InventoryCloseEvent.Reason.DEATH ||
-            event.reason == InventoryCloseEvent.Reason.UNLOADED ||
-            event.reason == InventoryCloseEvent.Reason.CANT_USE
-        if (nonUserClose || !player.isOnline || !player.isConnected || player.isDead) {
+        if (event.reason in NON_USER_CLOSE_REASONS || !player.isOnline || !player.isConnected || player.isDead) {
             plugin.inputs.cancel(player)
         } else {
             plugin.inputs.expire(shown.prompt, deferred = true)
@@ -239,5 +235,11 @@ class Anvils(private val plugin: XaliMenu) : Listener {
         const val INPUT = 0
         const val SECOND = 1
         const val RESULT = 2
+        val NON_USER_CLOSE_REASONS = setOf(
+            InventoryCloseEvent.Reason.DISCONNECT,
+            InventoryCloseEvent.Reason.DEATH,
+            InventoryCloseEvent.Reason.UNLOADED,
+            InventoryCloseEvent.Reason.CANT_USE,
+        )
     }
 }

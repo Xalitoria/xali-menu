@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseHead, realign, insert } from '../src/glyphs.js'
+import { parseHead, realign, insert } from '../src/shared/glyphs.js'
 
 const spaces = new Map([['a', -1], ['b', -8], ['c', -32], ['p', 1], ['q', 8], ['r', 32]])
 const widthOf = (c) => (c === 'G' ? 20 : null)

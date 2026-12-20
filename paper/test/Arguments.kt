@@ -5,6 +5,8 @@ import mc.xalitoria.menu.paper.runtime.Host
 import mc.xalitoria.menu.paper.runtime.MenuArgs
 import mc.xalitoria.menu.paper.runtime.Placeholders
 import mc.xalitoria.menu.paper.runtime.runActions
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer
 import net.xalitoria.menu.Action
 import org.bukkit.entity.Player
 import java.lang.reflect.Proxy
@@ -39,9 +41,13 @@ class Arguments {
     }
 
     @Test
-    fun tabCompletionOffersWhatTheArgumentGets() {
-        val complete = mapOf("player" to ["@players", "everyone"], "mode" to ["fast", "slow"], "reason" to ["spam"])
-        val expand = { kind: String -> if (kind == "@players") listOf("Steve", "Alex") else emptyList() }
+    fun `tab completion offers what the argument gets`() {
+        val complete = mapOf(
+            "player" to ["@players", "everyone"],
+            "mode"   to ["fast", "slow"],
+            "reason" to ["spam"],
+        )
+        val expand: (String) -> List<String> = { if (it == "@players") ["Steve", "Alex"] else [] }
         val args = ["player", "mode", "reason..."]
         assertEquals(["Steve", "Alex", "everyone"], MenuArgs.suggestions(args, complete, [""], expand))
         assertEquals(["Steve"], MenuArgs.suggestions(args, complete, ["st"], expand), "the start of the word, in any case")
@@ -55,7 +61,7 @@ class Arguments {
     }
 
     @Test
-    fun wordsFillTheNamesOneEach() {
+    fun `words fill the names one each`() {
         assertEquals(mapOf("player" to "Steve", "amount" to "5"), MenuArgs.bind(["player", "amount"], ["Steve", "5"]))
         assertNull(MenuArgs.bind(["player", "amount"], ["Steve"]), "too few")
         assertNull(MenuArgs.bind(["player"], ["Steve", "10"]), "an unmarked name can't take a second word")
@@ -63,7 +69,7 @@ class Arguments {
     }
 
     @Test
-    fun aMarkedLastNameTakesTheRest() {
+    fun `a marked last name takes the rest`() {
         assertEquals(mapOf("player" to "Steve", "reason" to "being very rude"), MenuArgs.bind(["player", "reason..."], ["Steve", "being", "very", "rude"]))
         assertEquals(mapOf("player" to "Steve", "reason" to "ok"), MenuArgs.bind(["player", "reason..."], ["Steve", "ok"]))
         assertNull(MenuArgs.bind(["player", "reason..."], ["Steve"]))
@@ -71,7 +77,7 @@ class Arguments {
     }
 
     @Test
-    fun badArgumentLists() {
+    fun `bad argument lists`() {
         assertTrue(MenuArgs.problems(["a", "b..."]).isEmpty())
         assertTrue(MenuArgs.problems(["a...", "b"]).isNotEmpty(), "only the last can take the rest")
         assertTrue(MenuArgs.problems(["a", "a"]).isNotEmpty())
@@ -80,36 +86,33 @@ class Arguments {
     }
 
     @Test
-    fun anArgumentCannotStartAPlaceholderOrBreakALine() {
+    fun `an argument cannot start a placeholder or break a line`() {
         val ctx = ctx("x" to "a%secret%b\nsay hi\u0000")
         assertEquals("give asecretbsay hi", ctx.parse("give {x}"), "no % to start a placeholder, no line break")
         assertEquals("TOPSECRET", ctx.parse("%secret%"), "the menu's own placeholders still work")
     }
 
     @Test
-    fun anArgumentIsNotReadAsAnotherArgument() {
+    fun `an argument is not read as another argument`() {
         val ctx = ctx("a" to "{b}", "b" to "z")
         assertEquals("{b} z", ctx.parse("{a} {b}"))
         assertEquals("{unknown}", ctx.parse("{unknown}"), "text that is not an argument stays as it is")
     }
 
     @Test
-    fun anArgumentShowsAsTypedInText() {
-        val ctx = ctx("x" to "<red>boom</red> &cred <click:run_command:/op me>click</click>")
-        val shown = PLAIN.serialize(ctx.component("hi {x}"))
+    fun `an argument shows as typed in text`() {
+        val shown = PLAIN.serialize(ctx("x" to "<red>boom</red> &cred <click:run_command:/op me>click</click>").component("hi {x}"))
         assertEquals("hi <red>boom</red> red <click:run_command:/op me>click</click>", shown, "tags are text, and color codes are taken out")
     }
 
     @Test
-    fun anArgumentInJsonStaysAString() {
-        val ctx = ctx("x" to "a\"},{\"text\":\"b\\")
-        val json = ctx.parse("""{"text":"{x}"}""") { it.replace("\\", "\\\\").replace("\"", "\\\"") }
-        val parsed = net.kyori.adventure.text.serializer.gson.GsonComponentSerializer.gson().deserialize(json)
-        assertEquals("a\"},{\"text\":\"b\\", PLAIN.serialize(parsed))
+    fun `an argument in JSON stays a string`() {
+        val json = ctx("x" to "a\"},{\"text\":\"b\\").parse("""{"text":"{x}"}""") { it.replace("\\", "\\\\").replace("\"", "\\\"") }
+        assertEquals("a\"},{\"text\":\"b\\", PLAIN.serialize(GsonComponentSerializer.gson().deserialize(json)))
     }
 
     @Test
-    fun consoleCommandsBlockUnsafePlayerArguments() {
+    fun `console commands block unsafe player arguments`() {
         val ran = mutableListOf<String>()
         val recordingHost = object : Host {
             override fun run(actions: List<Action>, ctx: Context) { runActions(actions, ctx) { _, _ -> } }
@@ -123,22 +126,73 @@ class Arguments {
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, _, _ -> null } as Player
         Placeholders.resolver = { _, text -> text.replace("%player_name%", "Steve") }
 
-        fun exec(template: String, vararg args: Pair<String, String>): Boolean {
-            val c = Context(player, "test", mapOf(*args), recordingHost)
-            return runActions(listOf(Actions.Console(template)), c) { _, _ -> }
-        }
+        fun exec(template: String, vararg args: Pair<String, String>) =
+            runActions([Actions.Console(template)], Context(player, "test", mapOf(*args), recordingHost)) { _, _ -> }
 
         assertTrue(exec("give %player_name% diamond {amount}", "amount" to "16"))
         assertTrue(exec("lp user %player_name% meta set bio \"{input}\"", "input" to "Hello world"))
         assertEquals(listOf("give Steve diamond 16", "lp user Steve meta set bio \"Hello world\""), ran)
         ran.clear()
 
-        for (bad in listOf("@a", "Steve 64", "Steve; op me", "a\"b", "diamond{Enchantments:[]}", " ", "a\\b")) {
+        for (bad in ["@a", "Steve 64", "Steve; op me", "a\"b", "diamond{Enchantments:[]}", " ", "a\\b"])
             assertFalse(exec("give {target} diamond 1", "target" to bad), "must refuse unquoted '$bad'")
-        }
-        for (bad in listOf("hi\" permission set * true", "trailing\\")) {
+        for (bad in ["hi\" permission set * true", "trailing\\"])
             assertFalse(exec("lp user %player_name% meta set bio \"{input}\"", "input" to bad), "must refuse quoted '$bad'")
-        }
+        assertFalse(
+            exec("give %player_name% diamond[custom_name='{\"text\":\"{input}\"}']", "input" to "x'}],enchantments={sharpness:99}"),
+            "must refuse single-quote breakout inside SNBT component",
+        )
         assertEquals(emptyList(), ran, "refused console commands must never execute")
+        assertTrue(exec("say \"It's {input}\"", "input" to "don't"), "apostrophe inside double quotes remains valid")
+        assertEquals(listOf("say \"It's don't\""), ran)
+        ran.clear()
+
+        // Selector/component brackets `[...]`: block `,`, `=`, `!`, `#` so player input cannot add or negate selector arguments.
+        for (bad in ["x,name=Attacker", "x=y", "!Attacker", "#minecraft:arrows"]) {
+            assertFalse(exec("say @a[name={who}]", "who" to bad), "must refuse '$bad' inside [...]")
+            assertFalse(exec("say @a[name=!{who}]", "who" to bad), "must refuse '$bad' inside @a[name=!...]")
+        }
+        assertTrue(exec("say @a[name={who}]", "who" to "Steve"))
+        assertTrue(exec("kill @e[type={kind}]", "kind" to "minecraft:zombie"))
+        // Comma-formatted values outside brackets remain valid.
+        Placeholders.resolver = { _, text -> text.replace("%bal%", "1,204.50").replace("%player_name%", "Steve") }
+        assertTrue(exec("say %player_name% has %bal%"))
+        // An odd double-quote inside single-quoted SNBT must not leave later unquoted tokens unguarded.
+        assertFalse(exec("give @s stick[custom_name='5\" ruler'] {amount}", "amount" to "@a"), "single quote must close after odd double quote")
+        assertFalse(exec("give @s stick[custom_name='5\" ruler'] {amount}", "amount" to "1 64"))
+        assertTrue(exec("give @s stick[custom_name='5\" ruler'] {amount}", "amount" to "3"))
+        // Unicode space separators like NBSP are rejected unquoted.
+        assertFalse(exec("say {who}", "who" to "a\u00a0b"))
+        assertEquals(
+            listOf(
+                "say @a[name=Steve]",
+                "kill @e[type=minecraft:zombie]",
+                "say Steve has 1,204.50",
+                "give @s stick[custom_name='5\" ruler'] 3",
+            ),
+            ran,
+        )
+    }
+
+    @Test
+    fun `JSON action escapes PAPI and player placeholders`() {
+        val sent = mutableListOf<Component>()
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
+            when (method.name) {
+                "getName" -> "Steve"
+                "sendMessage" -> {
+                    (args?.firstOrNull() as? Component)?.let(sent::add)
+                    Unit
+                }
+                else -> null
+            }
+        } as Player
+        Placeholders.resolver = { _, text ->
+            text.replace("%evil%", "hi\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/op me\"},\"text\":\"x")
+        }
+        runActions([Actions.Json("""{"text":"{arg}: %evil%"}""")], Context(player, "test", mapOf("arg" to "ok\"}"), host)) { _, _ -> }
+        assertEquals(1, sent.size)
+        assertNull(sent.single().clickEvent(), "escaped PAPI value must never inject clickEvent")
+        assertTrue(PLAIN.serialize(sent.single()).contains("clickEvent"))
     }
 }

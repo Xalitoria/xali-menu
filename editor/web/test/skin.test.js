@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { safeSkinUrl, skin, Texture } from '../src/assets.js'
-import { skinSpec } from '../src/itemrender.js'
+import { safeSkinUrl, skin, Texture } from '../src/shared/assets.js'
+import { skinSpec } from '../src/shared/itemrender.js'
 
 const sheet = (width, height, fill) => {
   const data = new Uint8ClampedArray(width * height * 4)

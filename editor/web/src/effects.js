@@ -1,11 +1,13 @@
 // The words for the numbers of a potion effect and an attribute: a menu file writes ticks and a level minus one, a person thinks in seconds and levels.
 
+import { safeText } from './shared/util.js'
+
 const ROMAN = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]
 
 /** A level as the game writes it up to ten (`III`), and as a number past it, as the game does. */
 export function roman(level) {
-  const n = Math.floor(Number(level))
-  if (!Number.isFinite(n) || n < 1) return String(level)
+  const n = typeof level === 'number' || typeof level === 'string' ? Math.floor(Number(level)) : NaN
+  if (!Number.isFinite(n) || n < 1) return safeText(level)
   if (n > 10) return String(n)
   let rest = n
   let out = ''

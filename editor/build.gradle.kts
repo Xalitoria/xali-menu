@@ -1,7 +1,12 @@
+import mc.xalitoria.gradle.repo.mavenPaperMC
 import mc.xalitoria.gradle.sibling
 
 plugins {
     kotlin("plugin.serialization")
+}
+
+repositories {
+    mavenPaperMC()
 }
 
 // The web editor for menus, served as static files from GitHub Pages (menu.xali.to). Its form is built from schema.json,

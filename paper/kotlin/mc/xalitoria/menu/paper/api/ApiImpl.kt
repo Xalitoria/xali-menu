@@ -10,6 +10,7 @@ import net.xalitoria.menu.Completer
 import net.xalitoria.menu.ConditionType
 import net.xalitoria.menu.ItemPropertyType
 import net.xalitoria.menu.ItemSource
+import net.xalitoria.menu.MenuExtension
 import net.xalitoria.menu.Variables
 import net.xalitoria.menu.XaliMenuApi
 import org.bukkit.entity.Player
@@ -48,9 +49,7 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
 
     override fun menuId(owner: Plugin, name: String): String? {
         val owners = listOf<Any>(owner) + plugin.extensions.menuOwnersOf(owner)
-        for (candidate in owners) {
-            menuIdForOwner(candidate, name)?.let { return it }
-        }
+        for (candidate in owners) menuIdForOwner(candidate, name)?.let { return it }
         return null
     }
 
@@ -93,7 +92,7 @@ class ApiImpl(private val plugin: XaliMenu) : XaliMenuApi {
     override fun registerCompleter(owner: Plugin, name: String, completer: Completer) =
         plugin.registry.addCompleter(owner, name, completer)
 
-    override fun registerExtension(owner: Plugin, extension: net.xalitoria.menu.MenuExtension): Boolean {
+    override fun registerExtension(owner: Plugin, extension: MenuExtension): Boolean {
         val registered = plugin.extensions.registerPlugin(owner, extension)
         if (registered && plugin.menus.isLoaded) plugin.menus.load()
         return registered

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fromLang, loadRegistries, mergeServerRegistries, registries, registryChoices, registryOf } from '../src/registry.js'
+import { clearServerRegistries, fromLang, loadRegistries, mergeServerRegistries, registries, registryChoices, registryOf } from '../src/registry.js'
 
 const lang = {
   'enchantment.minecraft.sharpness': 'Sharpness', 'enchantment.minecraft.fire_aspect': 'Fire Aspect',
@@ -13,6 +13,8 @@ const lang = {
 }
 
 test('the registries are read from the names in the language file, sorted by name', () => {
+  assert.ok(registries.get('sound')?.length > 0, 'fixed registries must be populated synchronously at module load')
+  assert.ok(registries.get('world')?.length > 0)
   const lists = fromLang(lang)
   assert.deepEqual(lists.enchantment, [['fire_aspect', 'Fire Aspect'], ['sharpness', 'Sharpness']])
   assert.deepEqual(lists.effect, [['speed', 'Speed']])
@@ -48,8 +50,14 @@ test('a key of the schema is given its registry, which is the game\'s names when
   assert.equal(registryOf({ owner: 'Action:page', key: 'to' }), 'page-target')
   assert.equal(registryOf({ owner: 'Action:teleport', key: 'world' }), 'world')
   assert.equal(registryOf({ owner: 'Condition:world', key: 'names' }), 'world')
+  // Later vanilla language reloads keep live server overlays until cleared on server switch.
+  loadRegistries(lang)
+  assert.ok(registries.get('sound').some(([v]) => v === 'custom.ding'))
+  assert.deepEqual(registries.get('world').map(([v]) => v), ['spawn', 'survival'])
   assert.equal(registryOf({ owner: 'Activator:block', key: 'types' }), 'block')
   assert.equal(registryOf({ owner: 'ToolRule', key: 'blocks' }), 'block')
   assert.deepEqual(registryChoices({ owner: 'Action:teleport', key: 'world' }), [['spawn', 'spawn'], ['survival', 'survival']])
   assert.ok(registryChoices({ owner: 'Action:gamemode', key: 'mode' }).some(([v]) => v === 'SURVIVAL'))
+  clearServerRegistries()
+  assert.equal(registries.get('sound').some(([v]) => v === 'custom.ding'), false)
 })

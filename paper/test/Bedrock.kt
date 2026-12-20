@@ -16,6 +16,7 @@ import mc.xalitoria.menu.paper.catalog.Catalogs
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.condition.PlayerConditions
 import mc.xalitoria.menu.paper.config.MainConfig
+import mc.xalitoria.menu.paper.config.MainConfig.DefaultBedrockMode
 import mc.xalitoria.menu.paper.format.MenuFormat
 import mc.xalitoria.menu.paper.hook.CompositeBedrockBridge
 import mc.xalitoria.menu.paper.runtime.Clients
@@ -29,10 +30,12 @@ import net.xalitoria.menu.model.BedrockChoice
 import net.xalitoria.menu.model.BedrockField
 import net.xalitoria.menu.model.BedrockItem
 import net.xalitoria.menu.model.BedrockMenu
+import net.xalitoria.menu.model.Check
 import net.xalitoria.menu.model.Clicks
 import net.xalitoria.menu.model.ClientEdition
 import net.xalitoria.menu.model.DeviceKind
 import net.xalitoria.menu.model.DeviceOs
+import net.xalitoria.menu.model.Gate
 import net.xalitoria.menu.model.Handler
 import net.xalitoria.menu.model.InputMode
 import net.xalitoria.menu.model.Item
@@ -73,7 +76,7 @@ class Bedrock {
         Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, _, _ -> null } as Player
 
     @Test
-    fun clientProfileMatchingAndDeviceKinds() {
+    fun `client profile matching and device kinds`() {
         assertEquals(DeviceKind.PC, javaPc.device)
         assertEquals(DeviceKind.PC, bedrockPc.device)
         assertEquals(DeviceKind.MOBILE, bedrockMobile.device)
@@ -91,7 +94,7 @@ class Bedrock {
     }
 
     @Test
-    fun clientConditionAndDialogsCheckProfile() {
+    fun `client condition and dialogs check profile`() {
         val player = fakePlayer()
         val ctx = Context(player, "shop", emptyMap(), host)
         val previousProfile = Clients.profileOf
@@ -118,23 +121,23 @@ class Bedrock {
     }
 
     @Test
-    fun plannerRespectsDefaultsAndDeviceFilters() {
+    fun `planner respects defaults and device filters`() {
         val plainMenu = Menu(title = "Shop")
 
         // Server default = inventory
-        val invDefaults = MainConfig.Bedrock(defaultMode = MainConfig.DefaultBedrockMode.INVENTORY)
+        val invDefaults = MainConfig.Bedrock(defaultMode = DefaultBedrockMode.INVENTORY)
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(plainMenu, javaPc, invDefaults))
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(plainMenu, bedrockMobile, invDefaults))
 
         // Server default = touch-form: mobile & console get SimpleForm, Bedrock PC keeps chest inventory
-        val touchDefaults = MainConfig.Bedrock(defaultMode = MainConfig.DefaultBedrockMode.TOUCH_FORM)
+        val touchDefaults = MainConfig.Bedrock(defaultMode = DefaultBedrockMode.TOUCH_FORM)
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(plainMenu, javaPc, touchDefaults))
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(plainMenu, bedrockPc, touchDefaults))
         assertEquals(Presentation.SimpleForm, BedrockPlanner.plan(plainMenu, bedrockMobile, touchDefaults))
         assertEquals(Presentation.SimpleForm, BedrockPlanner.plan(plainMenu, bedrockConsole, touchDefaults))
 
         // Server default = always-form: all Bedrock get SimpleForm, Java stays inventory
-        val alwaysDefaults = MainConfig.Bedrock(defaultMode = MainConfig.DefaultBedrockMode.ALWAYS_FORM)
+        val alwaysDefaults = MainConfig.Bedrock(defaultMode = DefaultBedrockMode.ALWAYS_FORM)
         assertEquals(Presentation.Inventory, BedrockPlanner.plan(plainMenu, javaPc, alwaysDefaults))
         assertEquals(Presentation.SimpleForm, BedrockPlanner.plan(plainMenu, bedrockPc, alwaysDefaults))
         assertEquals(Presentation.SimpleForm, BedrockPlanner.plan(plainMenu, bedrockMobile, alwaysDefaults))
@@ -171,7 +174,7 @@ class Bedrock {
     }
 
     @Test
-    fun compositeBedrockBridgeFallsBackFromFloodgateToGeyser() {
+    fun `composite Bedrock bridge falls back from Floodgate to Geyser`() {
         val floodgatePlayer = fakePlayer()
         val geyserJavaAccountPlayer = fakePlayer()
         val javaPlayer = fakePlayer()
@@ -199,7 +202,7 @@ class Bedrock {
         assertEquals(bedrockConsole, composite.profile(geyserJavaAccountPlayer))
         assertNull(composite.profile(javaPlayer))
 
-        val spec = SimpleFormSpec("Title", "", emptyList())
+        val spec = SimpleFormSpec("Title", "", [])
         assertTrue(composite.sendSimple(floodgatePlayer, spec, {}, {}))
         assertTrue(composite.sendSimple(geyserJavaAccountPlayer, spec, {}, {}))
         assertFalse(composite.sendSimple(javaPlayer, spec, {}, {}))
@@ -208,7 +211,7 @@ class Bedrock {
     }
 
     @Test
-    fun titlesOverlaysFillersAndClickChoices() {
+    fun `titles overlays fillers and click choices`() {
         val defaults = MainConfig.Bedrock()
         val menu = Menu(title = "\uE001\uF808&8Shop", bedrock = BedrockMenu(title = "&8Bedrock Shop"))
         assertEquals("\uE001\uF808&8Shop", BedrockPlanner.titleTemplate(menu, javaPc))
@@ -223,14 +226,10 @@ class Bedrock {
         assertTrue(BedrockPlanner.shouldDrawInventoryOverlay(forcedOverlay, bedrockMobile, defaults))
 
         // Fillers vs interactive items
-        val glassBorder = Item(material = "gray_stained_glass_pane", name = " ")
-        val namedInfo = Item(material = "book", name = "&eHelp")
-        val hiddenItem = Item(material = "diamond", name = "&bDiamond", bedrock = BedrockItem(hidden = true))
-        val clickableNoName = Item(material = "barrier", click = Clicks(any = Handler(actions = [Actions.Close])))
-        assertTrue(BedrockPlanner.isFiller(glassBorder))
-        assertFalse(BedrockPlanner.isFiller(namedInfo))
-        assertTrue(BedrockPlanner.isFiller(hiddenItem))
-        assertFalse(BedrockPlanner.isFiller(clickableNoName))
+        assertTrue(BedrockPlanner.isFiller(Item(material = "gray_stained_glass_pane", name = " ")))
+        assertFalse(BedrockPlanner.isFiller(Item(material = "book", name = "&eHelp")))
+        assertTrue(BedrockPlanner.isFiller(Item(material = "diamond", name = "&bDiamond", bedrock = BedrockItem(hidden = true))))
+        assertFalse(BedrockPlanner.isFiller(Item(material = "barrier", click = Clicks(any = Handler(actions = [Actions.Close])))))
 
         // Click choices with custom Bedrock labels
         val trade = Item(
@@ -243,8 +242,7 @@ class Bedrock {
             ),
             bedrock = BedrockItem(leftLabel = "&aBuy 1", rightLabel = "&cSell 1"),
         )
-        val choices = ClickChoices.choicesFor(trade)
-        assertEquals(listOf("&aBuy 1", "&cSell 1", "Shift + Left click"), choices.map { it.label })
+        assertEquals(listOf("&aBuy 1", "&cSell 1", "Shift + Left click"), ClickChoices.choicesFor(trade).map { it.label })
 
         // Single `any` click
         val close = Item(material = "barrier", click = Clicks(any = Handler(actions = [Actions.Close])))
@@ -252,7 +250,7 @@ class Bedrock {
     }
 
     @Test
-    fun bedrockIconsResolvePathsUrlsAndTemplates() {
+    fun `Bedrock icons resolve paths URLs and templates`() {
         assertEquals(FormIcon(FormIcon.Type.PATH, "textures/items/diamond_sword"), BedrockIcons.resolve("diamond_sword", null))
         assertEquals(FormIcon(FormIcon.Type.PATH, "textures/items/clock_item"), BedrockIcons.resolve("minecraft:clock", null))
         assertEquals(FormIcon(FormIcon.Type.PATH, "textures/blocks/chest_front"), BedrockIcons.resolve("chest", null))
@@ -269,14 +267,14 @@ class Bedrock {
     }
 
     @Test
-    fun customFormValueBinding() {
-        val fields = listOf(
+    fun `custom form value binding`() {
+        val fields: List<BedrockField> = [
             BedrockField.Input("nick", "Nickname"),
             BedrockField.Toggle("notify", "Notifications", default = true),
             BedrockField.Dropdown("tier", "Tier", options = ["Bronze", "Silver", "Gold"]),
             BedrockField.Slider("amount", "Amount", min = 1f, max = 64f, step = 1f),
             BedrockField.StepSlider("speed", "Speed", steps = ["Slow", "Normal", "Fast"]),
-        )
+        ]
         val bound = BedrockForms.bindCustomValues(fields, ["Alex", "true", "2", "16", "0"]) { it }
         assertEquals("Alex", bound["nick"])
         assertEquals("true", bound["notify"])
@@ -288,12 +286,12 @@ class Bedrock {
     }
 
     @Test
-    fun customFormSlidersAndTogglesValidateBoundsAndFallbackSafely() {
-        val fields = listOf(
+    fun `custom form sliders and toggles validate bounds and fallback safely`() {
+        val fields: List<BedrockField> = [
             BedrockField.Toggle("notify", "Notifications", default = false),
             BedrockField.Slider("amount", "Amount", min = 1f, max = 64f, step = 1f, default = 4f),
             BedrockField.Slider("ratio", "Ratio", min = 0f, max = 5f, step = 0.5f),
-        )
+        ]
         val clampedLow = BedrockForms.bindCustomValues(fields, ["TRUE", "-50", "2.3"]) { it }
         assertEquals("true", clampedLow["notify"])
         assertEquals("1", clampedLow["amount"])
@@ -308,10 +306,14 @@ class Bedrock {
         assertEquals("false", injected["notify"])
         assertEquals("4", injected["amount"])
         assertEquals("0", injected["ratio"])
+
+        val underflow = BedrockForms.bindCustomValues(fields, ["false", "1e-2147483647", "1e-9999999"]) { it }
+        assertEquals("1", underflow["amount"])
+        assertEquals("0", underflow["ratio"])
     }
 
     @Test
-    fun customFormSubmissionReChecksOpeningGate() {
+    fun `custom form submission re-checks opening gate`() {
         var allowed = true
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
             if (method.name == "hasPermission" && args[0] == "menu.secret") allowed else null
@@ -319,7 +321,7 @@ class Bedrock {
         val ctx = Context(player, "secret", emptyMap(), host)
         val gated = Menu(
             title = "Secret",
-            open = net.xalitoria.menu.model.Gate([net.xalitoria.menu.model.Check(Conditions.Permission("menu.secret"))]),
+            open = Gate([Check(Conditions.Permission("menu.secret"))]),
             bedrock = BedrockMenu(mode = BedrockMenu.Mode.CUSTOM, fields = [BedrockField.Input("x", "X")]),
         )
         assertTrue(BedrockForms.canSubmitCustom(gated, ctx))
@@ -328,7 +330,7 @@ class Bedrock {
     }
 
     @Test
-    fun hoconRoundTripForBedrockMenusAndClientCondition() {
+    fun `HOCON round-trip for Bedrock menus and client condition`() {
         val source = """
             title = "&8Shop"
             size = 27
@@ -381,14 +383,13 @@ class Bedrock {
         assertEquals(Social.Input.Mode.FORM, (menu.items.getValue("buy").click.left!!.actions.single() as Social.Input).mode)
         assertEquals("&aBuy 1", menu.items.getValue("buy").bedrock!!.leftLabel)
 
-        val encoded = format.encode(menu)
-        val reread = format.decodeChecked(encoded)
+        val reread = format.decodeChecked(format.encode(menu))
         assertEquals(emptyList(), reread.warnings)
         assertEquals(menu, reread.menu)
     }
 
     @Test
-    fun invalidBedrockFieldConfigsFailCleanly() {
+    fun `invalid Bedrock field configs fail cleanly`() {
         assertFailsWith<IllegalArgumentException> { BedrockField.Input(" ", "Name") }
         assertFailsWith<IllegalArgumentException> { BedrockField.Dropdown("d", "Pick", options = []) }
         assertFailsWith<IllegalArgumentException> { BedrockField.Dropdown("d", "Pick", options = ["A"], default = 2) }

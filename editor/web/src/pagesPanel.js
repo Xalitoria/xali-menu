@@ -1,11 +1,12 @@
 // The panel of the "Pages" group: turning a menu into a paged one, choosing its catalog, the slots of its elements (picked in the window), and the
 // values the item template can use. The template itself is an entry of the list of items, edited like any item.
 
-import { h, doc } from './dom.js'
+import { h, doc } from './shared/dom.js'
+import { isPlainObject, safeText } from './shared/util.js'
 import { slotCount } from './check.js'
-import { parseSettingInput } from './form.js'
+import { tryParseSettingInput } from './form.js'
 import { defaultPages, interiorSlots, listedSlots, TEMPLATE } from './pages.js'
-import { geometry } from './window.js'
+import { geometry } from './shared/window.js'
 
 /** The first sentence of a text of the schema, for a line of help. */
 const firstSentence = (text) => (text ?? '').split(/(?<=\.)\s/)[0]
@@ -37,8 +38,31 @@ function settingsFields(app, catalog) {
     keys.map((key) => {
       const value = catalog[key]
       const example = described[key]
-      const input = h('input', { type: 'text', value: value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value), placeholder: example,
-        oninput: () => { if (input.value === '') app.store.remove(['pages', 'catalog', key]); else app.store.set(['pages', 'catalog', key], parseSettingInput(input.value, value, example), true) } })
+      const input = h('input', {
+        type: 'text',
+        'data-field-key': `catalog-setting:${key}`,
+        value: value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value),
+        placeholder: example,
+        oninput: () => {
+          if (input.value === '') {
+            input.classList.remove('bad')
+            input.removeAttribute?.('aria-invalid')
+            input._xaliDirty = false
+            app.store.remove(['pages', 'catalog', key], true)
+            return
+          }
+          const res = tryParseSettingInput(input.value, value, example)
+          if (!res.ok) {
+            input.classList.add('bad')
+            input.setAttribute?.('aria-invalid', 'true')
+            return
+          }
+          input.classList.remove('bad')
+          input.removeAttribute?.('aria-invalid')
+          input._xaliDirty = false
+          app.store.set(['pages', 'catalog', key], res.value, true)
+        },
+      })
       return h('div', { class: 'field', 'data-key': key }, h('label', { title: `For example ${described[key]}` }, key), h('div', { class: 'control' }, input))
     }),
     others.length > 0 && h('div', { class: 'field unknown' }, h('label', { title: 'Keys the plugin did not describe' }, 'other keys'),
@@ -48,22 +72,23 @@ function settingsFields(app, catalog) {
 /** The content of the panel. */
 export function pagesView(app) {
   const menu = app.store.value
-  const pages = menu.pages
+  const pages = isPlainObject(menu.pages) ? menu.pages : null
   if (!pages) {
     const count = slotCount(menu)
     return h('div', { class: 'pages-panel' },
       h('p', null, 'A paged menu lists the elements of a catalog (the players online, the worlds, a list of your own) a page at a time, drawing the same item for each.'),
       h('div', { class: 'row-buttons' },
-        h('button', { class: 'primary', onclick: () => { app.store.set(['pages'], defaultPages(count, geometry(menu).columns)); app.picked.item = TEMPLATE; } }, 'Make this a paged menu')),
+        h('button', { class: 'primary', onclick: () => { if (!app.commitActiveField()) return; app.store.set(['pages'], defaultPages(count, geometry(menu).columns)); app.picked.item = TEMPLATE; } }, 'Make this a paged menu')),
       h('p', { class: 'muted' }, 'It starts with the players online in the slots between the border. Change the catalog and the slots here, then edit the item in the list.'))
   }
   const { schema, form } = app
-  const type = pages.catalog?.type
-  const typeName = schema.variantType('Catalog', type)
+  const rawType = pages.catalog?.type
+  const type = typeof rawType === 'string' ? rawType : undefined
+  const typeName = type !== undefined ? schema.variantType('Catalog', type) : null
   const known = app.catalogTypes()
   const select = h('select', { 'aria-label': 'Catalog', onchange: () => app.store.set(['pages', 'catalog'], schema.blankVariant('Catalog', select.value)) },
-    type === undefined && h('option', { value: '' }, 'choose…'),
-    type !== undefined && !known.includes(type) && h('option', { value: type, selected: true }, `${type} (unknown)`),
+    rawType === undefined && h('option', { value: '' }, 'choose…'),
+    rawType !== undefined && (type === undefined || !known.includes(type)) && h('option', { value: safeText(rawType), selected: true }, `${safeText(rawType)} (unknown)`),
     known.map((n) => h('option', { value: n, selected: n === type }, n)))
   const help = typeName ? firstSentence(schema.type(typeName).doc) : null
   const slots = listedSlots(pages)
@@ -90,7 +115,7 @@ export function pagesView(app) {
         !usesMatrix && h('button', { class: 'primary', onclick: () => app.paint(true) }, 'Pick the slots in the window'),
         h('button', { title: 'All the slots between the border', onclick: () => app.store.change((draft) => { delete draft.pages.layout; delete draft.pages.matrix; draft.pages.item ??= { material: 'paper', name: '&e{name}' }; draft.pages.slots = interiorSlots(slotCount(draft), columns); return draft }) }, 'Between the border'),
         !usesLayout && h('button', { title: 'Mark element slots with a text grid', onclick: () => app.store.change((draft) => { delete draft.pages.slots; delete draft.pages.matrix; draft.pages.item ??= { material: 'paper', name: '&e{name}' }; draft.pages.cell ??= 'x'; draft.pages.layout = ['         ', ' xxxxxxx ', '         ']; return draft }) }, 'Use layout'),
-        !usesMatrix && h('button', { title: 'Give each character of a grid its own item template', onclick: () => app.store.change((draft) => { const tpl = draft.pages.item ?? { material: 'paper', name: '&e{name}' }; delete draft.pages.slots; delete draft.pages.layout; delete draft.pages.item; draft.pages.matrix = { cells: ['         ', ' xxxxxxx ', '         '], templates: { x: tpl } }; if (app.picked.item === TEMPLATE) app.picked.item = null; return draft }) }, 'Use matrix'),
+        !usesMatrix && h('button', { title: 'Give each character of a grid its own item template', onclick: () => { if (!app.commitActiveField()) return; app.store.change((draft) => { const tpl = draft.pages.item ?? { material: 'paper', name: '&e{name}' }; delete draft.pages.slots; delete draft.pages.layout; delete draft.pages.item; draft.pages.matrix = { cells: ['         ', ' xxxxxxx ', '         '], templates: { x: tpl } }; if (app.picked.item === TEMPLATE) app.picked.item = null; return draft }) } }, 'Use matrix'),
         h('button', { class: 'danger', onclick: () => app.store.change((draft) => { draft.pages.slots = []; delete draft.pages.layout; delete draft.pages.matrix; return draft }) }, 'Clear'))),
     h('section', null,
       h('h4', null, 'Order and layout'),
@@ -98,13 +123,14 @@ export function pagesView(app) {
     h('section', null,
       h('h4', null, 'Items'),
       h('div', { class: 'row-buttons' },
-        !usesMatrix && h('button', { onclick: () => { app.editor.popover = null; app.pickItem(TEMPLATE) } }, 'Edit the item of each element'),
+        !usesMatrix && h('button', { onclick: () => { if (!app.commitActiveField()) return; app.editor.popover = null; app.pickItem(TEMPLATE) } }, 'Edit the item of each element'),
         h('button', { onclick: () => {
-          if (!pages.empty) app.store.set(['pages', 'empty'], { material: 'barrier', name: '&cNothing to show' })
+          if (!app.commitActiveField()) return
+          if (!app.store.value.pages?.empty) app.store.set(['pages', 'empty'], { material: 'barrier', name: '&cNothing to show' })
           app.editor.popover = null
           app.pickItem('@pages.empty')
         } }, pages.empty ? 'Edit the item for no elements' : 'Add an item for no elements'))),
     h('section', null,
       h('div', { class: 'row-buttons' },
-        h('button', { class: 'danger', onclick: () => { app.store.remove(['pages']); app.picked.item = null; app.editor.popover = null; app.draw() } }, 'Make it a normal menu'))))
+        h('button', { class: 'danger', onclick: () => { if (!app.commitActiveField()) return; app.store.remove(['pages']); app.picked.item = null; app.editor.popover = null; app.draw() } }, 'Make it a normal menu'))))
 }

@@ -31,7 +31,8 @@ internal class EditorElements(private val plugin: XaliMenu) {
     /** The elements of [catalog] (the `catalog` object of a menu's `pages`) for [owner], ordered by [sort]. */
     fun list(owner: String, catalog: ConfigObject, sort: String?, descending: Boolean): Result {
         val menu = try {
-            format().decode("title = \"\"\npages { catalog = ${catalog.render(ConfigRenderOptions.concise())}, slots = [0], item { material = stone } }")
+            MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
+                .decode("title = \"\"\npages { catalog = ${catalog.render(ConfigRenderOptions.concise())}, slots = [0], item { material = stone } }")
         } catch (e: Exception) {
             return Result.Refused("The catalog cannot be read: ${e.message}")
         }
@@ -48,7 +49,7 @@ internal class EditorElements(private val plugin: XaliMenu) {
         if (scheduled == null) return Result.Refused("$owner left the server")
         val elements = try {
             future.get(WAIT_SECONDS, TimeUnit.SECONDS)
-        } catch (e: TimeoutException) {
+        } catch (_: TimeoutException) {
             return Result.Refused("The server did not list the elements in time")
         } catch (e: ExecutionException) {
             return Result.Refused("The catalog failed: ${e.cause?.message ?: e.cause}")
@@ -56,8 +57,6 @@ internal class EditorElements(private val plugin: XaliMenu) {
         val sorted = numbered(sortElements(elements, sort, descending))
         return Result.Ok(sorted.take(LIMIT), sorted.size)
     }
-
-    private fun format() = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
 
     companion object {
         /** The most elements sent: enough pages for a preview, not a dump of a catalog of thousands. */

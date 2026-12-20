@@ -17,7 +17,8 @@ object NexoTags {
     private val MINI = MiniMessage.miniMessage()
 
     /** Set by the plugin when Nexo is enabled, since this loads Nexo's classes. */
-    @Volatile var enabled = false
+    @Volatile
+    var enabled = false
 
     fun has(text: String): Boolean = enabled && '<' in text && TAG.containsMatchIn(text)
 
@@ -28,11 +29,11 @@ object NexoTags {
             val resolver = if (tag.startsWith("<shift")) ShiftTag.RESOLVER else GlyphTag.RESOLVER
             try {
                 MINI.serialize(MINI.deserialize(tag, resolver))
-            } catch (e: RuntimeException) {
+            } catch (_: RuntimeException) {
                 tag
             }
         }
-    } catch (e: LinkageError) {
+    } catch (_: LinkageError) {
         text
     }
 }

@@ -26,7 +26,6 @@ import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.event.player.PlayerTeleportEvent
 import org.bukkit.inventory.EquipmentSlot
-import org.bukkit.inventory.ItemStack
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -81,8 +80,18 @@ class ActivatorListener(private val plugin: XaliMenu) : Listener {
 
         if (block != null) {
             val type = block.type.key.key
-            val opened = first(player, index.blocks, event, { values(block) }) {
-                it.matches(type, click, block.world.name, block.x, block.y, block.z, sneaking) { tag -> inTag(tag, block.type) }
+            val opened = first(player, index.blocks, event, {
+                mapOf(
+                    "block" to type,
+                    "world" to block.world.name,
+                    "x"     to block.x.toString(),
+                    "y"     to block.y.toString(),
+                    "z"     to block.z.toString(),
+                )
+            }) {
+                it.matches(type, click, block.world.name, block.x, block.y, block.z, sneaking) { tag ->
+                    NamespacedKey.fromString(tag)?.let { k -> Bukkit.getTag(Tag.REGISTRY_BLOCKS, k, Material::class.java) }?.isTagged(block.type) == true
+                }
             }
             if (opened) return
         }
@@ -101,22 +110,11 @@ class ActivatorListener(private val plugin: XaliMenu) : Listener {
                 nameResolved = true
             }
             if (activator.model != null && !modelResolved) {
-                itemModel = model(item)
+                itemModel = item.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.firstOrNull()?.toInt()
                 modelResolved = true
             }
             activator.matches(itemKey, itemName, itemModel, isLeft, sneaking, wantedName)
         }
-    }
-
-    private fun values(block: org.bukkit.block.Block) = mapOf(
-        "block" to block.type.key.key, "world" to block.world.name, "x" to block.x.toString(), "y" to block.y.toString(), "z" to block.z.toString(),
-    )
-
-    private fun model(item: ItemStack): Int? = item.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.firstOrNull()?.toInt()
-
-    private fun inTag(key: String, material: Material): Boolean {
-        val tag = NamespacedKey.fromString(key)?.let { Bukkit.getTag(Tag.REGISTRY_BLOCKS, it, Material::class.java) }
-        return tag?.isTagged(material) == true
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -155,21 +153,20 @@ class ActivatorListener(private val plugin: XaliMenu) : Listener {
      * the event to be canceled
      */
     fun onAdded(name: String, player: Player, values: Map<String, String>): Boolean {
-        val matching = index.added.filter { it.entry.activator.name == name && matches(it, values) }
+        val matching = index.added.filter { added ->
+            added.entry.activator.name == name && try {
+                added.filter.matches(values)
+            } catch (e: RuntimeException) {
+                if (complained.add(added.entry.activator.name)) plugin.logger.warning("The activator '${added.entry.activator.name}' threw while matching, so it doesn't: $e")
+                false
+            }
+        }
         val first = matching.firstOrNull() ?: return false
         player.scheduler.run(plugin, { for (added in matching) if (trigger(player, added.entry, values)) break }, null)
         return first.entry.activator.cancel
     }
 
     private val complained = ConcurrentHashMap.newKeySet<String>()
-
-    /** A filter is another plugin's code; one that throws does not match, and is noted once. */
-    private fun matches(added: Added, values: Map<String, String>): Boolean = try {
-        added.filter.matches(values)
-    } catch (e: RuntimeException) {
-        if (complained.add(added.entry.activator.name)) plugin.logger.warning("The activator '${added.entry.activator.name}' threw while matching, so it doesn't: $e")
-        false
-    }
 
     /** The regions each player stood in when they last moved, with the world; kept only while a menu has a region activator. */
     private val standing = ConcurrentHashMap<UUID, Pair<UUID, Set<String>>>()

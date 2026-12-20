@@ -30,8 +30,8 @@ object MenuArgs {
      */
     fun suggestions(args: List<String>, complete: Map<String, List<String>>, words: List<String>, expand: (String) -> Collection<String>): List<String> {
         val index = words.lastIndex
-        val spec = args.getOrNull(index) ?: args.lastOrNull()?.takeIf { it.endsWith(REST) } ?: return emptyList()
-        return (complete[name(spec)] ?: return emptyList()).flatMap { if (it.startsWith("@")) expand(it) else listOf(it) }
+        val spec = args.getOrNull(index) ?: args.lastOrNull()?.takeIf { it.endsWith(REST) } ?: return []
+        return (complete[name(spec)] ?: return []).flatMap { if (it.startsWith("@")) expand(it) else listOf(it) }
             .filter { it.startsWith(words.last(), ignoreCase = true) }
     }
 

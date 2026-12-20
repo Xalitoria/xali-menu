@@ -2,7 +2,7 @@
 // list. From a server both come from it; otherwise the game's items are read from the public copy of the assets (the files of
 // assets/minecraft/items, and their names from the language file) and custom items are typed by hand.
 
-import { settings as assetSettings } from './assets.js'
+import { settings as assetSettings } from './shared/assets.js'
 
 /** @typedef {{id: string, name: string, kind: 'vanilla'|'custom', source: string|null}} Entry */
 

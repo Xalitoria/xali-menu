@@ -2,6 +2,7 @@ package mc.xalitoria.menu.paper.runtime
 
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.bedrock.ClientProfile
+import mc.xalitoria.menu.paper.hook.ViaHook
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 
@@ -35,10 +36,7 @@ object Clients {
     fun isBedrock(player: Player): Boolean = profileOf(player).isBedrock
 
     /** Whether [player]'s client speaks a pre-1.17 protocol (< 755, such as 1.13–1.16.5 through ViaVersion/ViaBackwards). */
-    fun isLegacyInventoryClient(player: Player): Boolean {
-        val protocol = versionOf(player) ?: return false
-        return protocol < LEGACY_CLICK_PROTOCOL
-    }
+    fun isLegacyInventoryClient(player: Player): Boolean = (versionOf(player) ?: return false) < LEGACY_CLICK_PROTOCOL
 
     /**
      * Whether [player]'s client speaks a pre-1.21.5 protocol (< 770, covering 1.13–1.21.4 through ViaVersion/ViaBackwards).
@@ -46,10 +44,7 @@ object Clients {
      * `HashedStack`s (1.17–1.21.4), where component translation differences on styled menu items can leave client-side ghosts
      * unless a debounced next-tick resync is sent after cancelled clicks.
      */
-    fun isPreHashedClickClient(player: Player): Boolean {
-        val protocol = versionOf(player) ?: return false
-        return protocol < HASHED_CLICK_PROTOCOL
-    }
+    fun isPreHashedClickClient(player: Player): Boolean = (versionOf(player) ?: return false) < HASHED_CLICK_PROTOCOL
 
     /** Whether [player]'s client can show a Java 1.21.6+ dialog. Bedrock clients do not support Java dialogs. */
     fun dialogs(player: Player): Boolean {
@@ -63,18 +58,16 @@ object Clients {
      */
     fun viaSummary(): String? {
         val pm = Bukkit.getPluginManager()
-        val found = listOf("ViaVersion", "ViaBackwards", "ViaRewind").mapNotNull { name ->
-            pm.getPlugin(name)?.let { "$name ${it.pluginMeta.version}" }
-        }
-        return found.takeIf { it.isNotEmpty() }?.joinToString(", ")
+        val plugins: List<String> = ["ViaVersion", "ViaBackwards", "ViaRewind"]
+        return plugins.mapNotNull { name -> pm.getPlugin(name)?.let { "$name ${it.pluginMeta.version}" } }
+            .takeIf { it.isNotEmpty() }?.joinToString()
     }
 
     private fun viaVersion(player: Player): Int? {
         if (!Bukkit.getPluginManager().isPluginEnabled("ViaVersion")) return null
         // The class is only there with the plugin; a failure of any kind leaves the client as the server's version.
-        val version = runCatching { com.viaversion.viaversion.api.Via.getAPI().getPlayerVersion(player.uniqueId) }
+        return runCatching { ViaHook.playerVersion(player.uniqueId) }
             .onFailure { debug("ViaVersion couldn't say which version {0} plays on: {1}", player.name, it) }
             .getOrNull()
-        return version?.takeIf { it > 0 }
     }
 }

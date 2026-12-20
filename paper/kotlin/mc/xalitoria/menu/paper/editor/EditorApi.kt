@@ -3,12 +3,19 @@ package mc.xalitoria.menu.paper.editor
 import com.typesafe.config.ConfigObject
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.command.Permissions
+import mc.xalitoria.menu.paper.config.MainConfig.DefaultBedrockMode
+import mc.xalitoria.menu.paper.editor.EditorGuard.SaveDecision
+import mc.xalitoria.menu.paper.runtime.clearTextCache
 import org.bukkit.entity.Player
 import java.net.URI
 import java.net.URLDecoder
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -46,7 +53,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
     /** Drops cached pack metadata/text/item caches and bumps pack revision (used on `/xmenu reload`). */
     fun invalidatePackCache() {
         packs.invalidateCache()
-        mc.xalitoria.menu.paper.runtime.clearTextCache()
+        clearTextCache()
         plugin.items.clearCache()
         packRevision.incrementAndGet()
     }
@@ -54,12 +61,10 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
     /** Bumps the resource-pack revision and drops cached hashes so active editor tabs automatically refresh their pack. */
     fun notifyPackUpdated(source: String) {
         packs.invalidateCache()
-        mc.xalitoria.menu.paper.runtime.clearTextCache()
+        clearTextCache()
         plugin.items.clearCache()
         val rev = packRevision.incrementAndGet()
-        if (presence.activeCount() > 0) {
-            plugin.logger.info("$source reloaded its resource pack; notified active web-editor tabs (revision $rev).")
-        }
+        if (presence.activeCount() > 0) plugin.logger.info("$source reloaded its resource pack; notified active web-editor tabs (revision $rev).")
     }
 
     /** Who asks: the owner of the link, optional creator IP/UUID, the browser's client IP, and for a shared link the name given. */
@@ -94,19 +99,13 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
     /** The body of [call] as a [T], or null when it is not one. */
     private inline fun <reified T> body(call: Call): T? = Wire.read<T>(call.body.decodeToString())
 
-    /** The catalogs for `/v1/info`: what their elements hold and, for those of other plugins that said, the keys of their settings. */
-    private fun catalogs(): Map<String, CatalogInfo> {
-        val settings = plugin.registry.catalogSettings
-        return plugin.registry.catalogInfo.mapValues { [name, values] -> CatalogInfo(values, settings[name].orEmpty()) }
-    }
-
     /** Server configuration exposed to the web editor so previews match `config.yml`. */
     private fun serverConfig(): ServerConfigInfo {
         val cfg = plugin.config.data
         val defaultMode = when (cfg.bedrock.defaultMode) {
-            mc.xalitoria.menu.paper.config.MainConfig.DefaultBedrockMode.INVENTORY -> "inventory"
-            mc.xalitoria.menu.paper.config.MainConfig.DefaultBedrockMode.TOUCH_FORM -> "touch-form"
-            mc.xalitoria.menu.paper.config.MainConfig.DefaultBedrockMode.ALWAYS_FORM -> "always-form"
+            DefaultBedrockMode.INVENTORY -> "inventory"
+            DefaultBedrockMode.TOUCH_FORM -> "touch-form"
+            DefaultBedrockMode.ALWAYS_FORM -> "always-form"
         }
         return ServerConfigInfo(
             clickCooldown = cfg.clickCooldown,
@@ -121,36 +120,39 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
         )
     }
 
-    /** Online player uniquely matching [clientIp]; returns null when multiple players share the IP (NAT/LAN/proxy). */
-    private fun onlinePlayerFor(clientIp: String?): Player? {
-        if (clientIp == null) return null
-        val matches = plugin.server.onlinePlayers.filter { player ->
-            val ip = runCatching { player.address?.address?.hostAddress }.getOrNull()
-            EditorGuard.ipsMatch(ip, clientIp)
+    private fun hasAdminPermission(player: Player): Boolean {
+        if (runCatching { plugin.server.isOwnedByCurrentRegion(player) }.getOrDefault(false)) {
+            return runCatching { player.hasPermission(Permissions.ADMIN) }.getOrDefault(false)
         }
-        return matches.singleOrNull()
-    }
-
-    /** Normalized IPs of currently online players, split into admins and non-admins. */
-    private fun onlineIpsByRole(): Pair<List<String>, List<String>> {
-        val admins = ArrayList<String>()
-        val nonAdmins = ArrayList<String>()
-        for (player in plugin.server.onlinePlayers) {
-            val ip = runCatching { EditorGuard.normalizeIp(player.address?.address?.hostAddress) }.getOrNull() ?: continue
-            val isAdmin = runCatching { player.hasPermission(Permissions.ADMIN) }.getOrDefault(false)
-            if (isAdmin) admins.add(ip) else nonAdmins.add(ip)
-        }
-        return admins to nonAdmins
+        val result = CompletableFuture<Boolean>()
+        val scheduled = runCatching {
+            player.scheduler.run(plugin, {
+                result.complete(runCatching { player.hasPermission(Permissions.ADMIN) }.getOrDefault(false))
+            }, {
+                result.complete(false)
+            })
+        }.getOrNull()
+        if (scheduled == null) return runCatching { player.hasPermission(Permissions.ADMIN) }.getOrDefault(false)
+        return runCatching { result.get(1L, TimeUnit.SECONDS) }.getOrDefault(false)
     }
 
     /** Evaluates the current save/IP authorization state for [who] (used upfront in `/info` & `/presence` and enforced on `PUT`). */
-    private fun evaluateAccess(who: Caller): Pair<EditorGuard.SaveDecision, Player?> {
-        val matched = onlinePlayerFor(who.clientIp)
+    private fun evaluateAccess(who: Caller): Pair<SaveDecision, Player?> {
+        val matched = who.clientIp?.let { clientIp ->
+            plugin.server.onlinePlayers.filter { player ->
+                EditorGuard.ipsMatch(runCatching { player.address?.address?.hostAddress }.getOrNull(), clientIp)
+            }.singleOrNull()
+        }
         val ownerStillAllowed = who.ownerUuid?.let { uuid ->
             val player = plugin.server.getPlayer(uuid)
-            player != null && runCatching { player.hasPermission(Permissions.ADMIN) }.getOrDefault(false)
+            player != null && hasAdminPermission(player)
         } ?: true
-        val [adminIps, nonAdminIps] = onlineIpsByRole()
+        val adminIps = ArrayList<String>()
+        val nonAdminIps = ArrayList<String>()
+        for (player in plugin.server.onlinePlayers) {
+            val ip = runCatching { EditorGuard.normalizeIp(player.address?.address?.hostAddress) }.getOrNull() ?: continue
+            if (hasAdminPermission(player)) adminIps.add(ip) else nonAdminIps.add(ip)
+        }
         val ipSharedWithOtherPlayer = who.clientIp != null && plugin.server.onlinePlayers.any { player ->
             player.uniqueId != who.ownerUuid &&
                 EditorGuard.ipsMatch(runCatching { player.address?.address?.hostAddress }.getOrNull(), who.clientIp)
@@ -170,11 +172,11 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
         return decision to matched
     }
 
-    private fun accessStatus(who: Caller, decision: EditorGuard.SaveDecision): Pair<Boolean, String?> = when (decision) {
-        EditorGuard.SaveDecision.Allow -> true to null
-        EditorGuard.SaveDecision.ReadOnly -> false to null
-        EditorGuard.SaveDecision.PermissionRevoked -> false to "${who.owner} must be online with ${Permissions.ADMIN} permission to save menus."
-        is EditorGuard.SaveDecision.Hold -> if (who.shared) {
+    private fun accessStatus(who: Caller, decision: SaveDecision): Pair<Boolean, String?> = when (decision) {
+        SaveDecision.Allow -> true to null
+        SaveDecision.ReadOnly -> false to null
+        SaveDecision.PermissionRevoked -> false to "${who.owner} must be online with ${Permissions.ADMIN} permission to save menus."
+        is SaveDecision.Hold -> if (who.shared) {
             true to null
         } else {
             false to "IP check (${decision.reason}): your browser IP does not uniquely match an online admin in-game. Changes can still be edited and submitted, but saves will be held in /xmenu edits until approved in-game."
@@ -183,16 +185,20 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
 
     fun handle(call: Call, who: Caller): Reply {
         val path = call.path.trim('/').split('/')
+        val single = path.singleOrNull()
+        val route = menuRoute(path)
         val method = call.method
         return when {
-            path == listOf("info") && method == "GET" -> {
+            single == "info" && method == "GET" -> {
                 val [decision, matched] = evaluateAccess(who)
                 val [ipVerified, ipNotice] = accessStatus(who, decision)
                 val packFile = packs.pack()
                 val packUrl = packs.packUrl()
+                val catalogSettings = plugin.registry.catalogSettings
+                val catalogs = plugin.registry.catalogInfo.mapValues { [name, values] -> CatalogInfo(values, catalogSettings[name].orEmpty()) }
                 json(200, Info(
                     plugin = "XaliMenu", version = plugin.pluginMeta.version, owner = who.owner, shared = who.shared, readOnly = who.readOnly,
-                    menus = menus.names(), pack = packFile != null || packUrl != null, catalogs = catalogs(),
+                    menus = menus.names(), pack = packFile != null || packUrl != null, catalogs = catalogs,
                     packSize = packFile?.let { runCatching { Files.size(it) }.getOrNull() }, packUrl = packUrl,
                     autoReload = who.autoReload, initialMenu = who.initialMenu, config = serverConfig(), packHash = packs.packHash(),
                     serverVersion = plugin.server.minecraftVersion, packRevision = packRevision.get(),
@@ -204,19 +210,17 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     completers = plugin.registry.completerNames.sorted(),
                 ))
             }
-            path == listOf("presence") && method == "POST" -> {
+            single == "presence" && method == "POST" -> {
                 val request = body<PresenceRequest>(call) ?: return error(400, "Invalid presence heartbeat")
                 val clientId = request.clientId ?: return error(400, "Missing clientId")
                 val [decision, matched] = evaluateAccess(who)
                 val [ipVerified, ipNotice] = accessStatus(who, decision)
-                val inGame = matched != null
-                val isAdmin = matched?.let { runCatching { it.hasPermission(Permissions.ADMIN) }.getOrDefault(false) } ?: false
                 val displayName = matched?.name ?: request.name?.takeIf { it.isNotBlank() } ?: who.from.takeIf { who.shared && it != who.owner }
                 val peers = presence.update(EditorPresence.Beat(
                     clientId = clientId,
                     name = displayName,
-                    inGame = inGame,
-                    admin = isAdmin,
+                    inGame = matched != null,
+                    admin = matched?.let(::hasAdminPermission) ?: false,
                     menu = request.menu,
                     item = request.item,
                     slot = request.slot,
@@ -235,28 +239,27 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     clientName = matched?.name,
                 ))
             }
-            path == listOf("presence") && method == "DELETE" -> {
-                val clientId = queryParam(call.query, "clientId")
-                presence.remove(clientId)
+            single == "presence" && method == "DELETE" -> {
+                presence.remove(parseQuery(call.query)?.get("clientId"))
                 Reply(204, JSON)
             }
-            menuRoute(path)?.second == false && method == "GET" -> {
-                val name = menuRoute(path)!!.first
+            route != null && !route.second && method == "GET" -> {
+                val name = route.first
                 when (val read = menus.readChecked(name)) {
                     is EditorMenus.ReadResult.Ok -> json(200, MenuReply(menus.resolve(name) ?: name, Wire.tree(read.menu)))
                     EditorMenus.ReadResult.NotFound -> error(404, "There is no menu '$name'")
                     is EditorMenus.ReadResult.Failed -> error(422, read.reason)
                 }
             }
-            menuRoute(path)?.second == false && method == "PUT" -> {
-                val name = menuRoute(path)!!.first
+            route != null && !route.second && method == "PUT" -> {
+                val name = route.first
                 val menu = menuOf(call) ?: return error(400, "The request has no 'menu' object")
                 val [decision, matched] = evaluateAccess(who)
                 when (decision) {
-                    EditorGuard.SaveDecision.ReadOnly -> error(403, "This link is read-only")
-                    EditorGuard.SaveDecision.PermissionRevoked -> error(403, "${who.owner} no longer has permission to save menus")
-                    is EditorGuard.SaveDecision.Hold -> hold(name, menu, who, decision.reason, matched?.name)
-                    EditorGuard.SaveDecision.Allow -> when (val result = menus.save(name, menu, reload = who.autoReload)) {
+                    SaveDecision.ReadOnly -> error(403, "This link is read-only")
+                    SaveDecision.PermissionRevoked -> error(403, "${who.owner} no longer has permission to save menus")
+                    is SaveDecision.Hold -> hold(name, menu, who, decision.reason, matched?.name)
+                    SaveDecision.Allow -> when (val result = menus.save(name, menu, reload = who.autoReload)) {
                         is EditorMenus.Result.Refused -> error(422, result.reason)
                         is EditorMenus.Result.Ok -> {
                             val actor = matched?.name ?: who.owner
@@ -268,11 +271,14 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     }
                 }
             }
-            menuRoute(path)?.second == true && method == "POST" -> {
+            route != null && route.second && method == "POST" -> {
                 val menu = menuOf(call) ?: return error(400, "The request has no 'menu' object")
-                answer(menus.check(menuRoute(path)!!.first, menu))
+                when (val result = menus.check(route.first, menu)) {
+                    is EditorMenus.Result.Ok -> json(200, Problems(result.problems))
+                    is EditorMenus.Result.Refused -> error(422, result.reason)
+                }
             }
-            path == listOf("pack") && method == "GET" -> {
+            single == "pack" && method == "GET" -> {
                 val file = packs.pack() ?: return error(404, "There is no resource pack")
                 val size = runCatching { Files.size(file) }.getOrNull() ?: return error(404, "There is no resource pack")
                 // A part of the pack, for a pack too big to send at once: the editor reads the directory of the zip and then only what it draws.
@@ -281,21 +287,21 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                 if (part == null) return Reply(200, "application/zip", file = file)
                 val bytes = Files.newByteChannel(file).use { channel ->
                     channel.position(part.first)
-                    java.nio.ByteBuffer.allocate((part.last - part.first + 1).toInt()).also { while (it.hasRemaining() && channel.read(it) >= 0) { /* until full */ } }.array()
+                    ByteBuffer.allocate((part.last - part.first + 1).toInt()).also { while (it.hasRemaining() && channel.read(it) >= 0) { /* until full */ } }.array()
                 }
                 Reply(206, "application/zip", bytes, headers = mapOf("Content-Range" to "bytes ${part.first}-${part.last}/$size"))
             }
-            path == listOf("colors") && method == "POST" -> {
+            single == "colors" && method == "POST" -> {
                 val request = body<ColorsRequest>(call) ?: return error(400, "The request is not a list of potions")
                 json(200, Colors(packs.potionColors(request.potions.take(200).map { it.type to it.custom() })))
             }
-            path == listOf("elements") && method == "POST" -> {
+            single == "elements" && method == "POST" -> {
                 if (who.shared || who.readOnly) return error(403, "Live catalog previews are only available on admin edit links")
                 val [decision, _] = evaluateAccess(who)
-                if (decision != EditorGuard.SaveDecision.Allow) {
+                if (decision != SaveDecision.Allow) {
                     val msg = when (decision) {
-                        EditorGuard.SaveDecision.PermissionRevoked -> "${who.owner} no longer has permission to preview live catalogs"
-                        is EditorGuard.SaveDecision.Hold -> "Live catalog previews require a verified admin IP (${decision.reason})"
+                        SaveDecision.PermissionRevoked -> "${who.owner} no longer has permission to preview live catalogs"
+                        is SaveDecision.Hold -> "Live catalog previews require a verified admin IP (${decision.reason})"
                         else -> "Live catalog previews are not allowed for this link"
                     }
                     return error(403, msg)
@@ -307,27 +313,28 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
                     is EditorElements.Result.Refused -> error(422, result.reason)
                 }
             }
-            path == listOf("catalog") && method == "GET" -> json(200, packs.catalog())
-            path == listOf("registries") && method == "GET" -> json(200, RegistriesReply(packs.registries()))
-            path == listOf("glyphs") && method == "GET" -> json(200, Glyphs(packs.glyphs()))
-            path == listOf("skin") && method == "GET" -> {
+            single == "catalog" && method == "GET" -> json(200, packs.catalog())
+            single == "registries" && method == "GET" -> json(200, RegistriesReply(packs.registries()))
+            single == "glyphs" && method == "GET" -> json(200, Glyphs(packs.glyphs()))
+            single == "skin" && method == "GET" -> {
                 val params = parseQuery(call.query) ?: return error(400, "Malformed query parameter")
                 val address = params["url"] ?: params["player"]?.let { name ->
                     if (!PLAYER_NAME.matches(name)) return error(400, "Not a valid player name")
                     plugin.heads.skinUrl(name) ?: return error(404, "No skin found for '$name'")
                 }
                 val url = address?.let(::skinAddress) ?: return error(400, "Only skins on textures.minecraft.net can be fetched")
-                val bytes = fetchSkin(url) ?: return error(404, "The skin could not be fetched")
+                val bytes = runCatching { Http.get(url, Duration.ofSeconds(8), MAX_SKIN) }.getOrNull()
+                    ?: return error(404, "The skin could not be fetched")
                 Reply(200, "image/png", bytes, cache = "max-age=86400")
             }
-            path == listOf("game-file") && method == "GET" -> {
+            single == "game-file" && method == "GET" -> {
                 val params = parseQuery(call.query) ?: return error(400, "Malformed query parameter")
                 val name = params["name"]
                 if (name == null || !GameFiles.allowed(name)) return error(400, "Only the zip files of the game's font folder can be fetched")
                 val file = gameFiles.file(name) ?: return error(404, "The file could not be fetched from Mojang")
                 Reply(200, "application/zip", file = file, cache = "max-age=86400")
             }
-            path == listOf("items") && method == "POST" -> {
+            single == "items" && method == "POST" -> {
                 val request = body<ItemsRequest>(call) ?: return error(400, "The request is not a list of materials")
                 json(200, ItemsReply(packs.items(request.materials.take(500))))
             }
@@ -375,30 +382,17 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
         return result
     }
 
-    private fun queryParam(query: String?, key: String): String? = parseQuery(query)?.get(key)
-
-    private fun answer(result: EditorMenus.Result) = when (result) {
-        is EditorMenus.Result.Ok -> json(200, Problems(result.problems))
-        is EditorMenus.Result.Refused -> error(422, result.reason)
-    }
-
     /** The `menu` object of the request, or null if it is not there. */
     private fun menuOf(call: Call): ConfigObject? = body<MenuRequest>(call)?.menu?.let(Wire::config)
 
     private fun log(who: String, what: String) = plugin.logger.info("$who $what in the editor")
-
-    /** The skin at [url], or null if it cannot be had or is bigger than a skin can be. */
-    private fun fetchSkin(url: URI): ByteArray? = try {
-        Http.get(url, java.time.Duration.ofSeconds(8), MAX_SKIN)
-    } catch (e: Exception) {
-        null
-    }
 
     companion object {
         /** The largest menu or request the editor may send. */
         const val MAX_BODY = 2 * 1024 * 1024
         private const val JSON = "application/json; charset=utf-8"
         private const val MAX_SKIN = 256 * 1024
+        private val BYTE_RANGE = Regex("bytes=(\\d+)-(\\d*)")
 
         /** The most of a pack that one request returns; the editor asks again for the rest. */
         const val MAX_PART = 4 * 1024 * 1024
@@ -408,7 +402,7 @@ internal class EditorApi(private val plugin: XaliMenu, val menus: EditorMenus, v
          * is not one of that form or starts outside the file. `bytes=<first>-` goes to the end.
          */
         fun byteRange(header: String, size: Long): LongRange? {
-            val match = Regex("bytes=(\\d+)-(\\d*)").matchEntire(header.trim()) ?: return null
+            val match = BYTE_RANGE.matchEntire(header.trim()) ?: return null
             val first = match.groupValues[1].toLongOrNull() ?: return null
             val last = match.groupValues[2].toLongOrNull() ?: (size - 1)
             if (first >= size || last < first) return null

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { potionColor, WATER, EFFECT_COLORS } from '../src/potions.js'
+import { potionColor, WATER, EFFECT_COLORS } from '../src/shared/potions.js'
 
 test('a potion with no effects is water, and a base potion has the color of its effect whatever its strength or length', () => {
   for (const none of [null, 'awkward', 'minecraft:water']) assert.equal(potionColor(none), WATER)

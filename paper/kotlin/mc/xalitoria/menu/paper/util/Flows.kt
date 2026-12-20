@@ -1,6 +1,7 @@
 package mc.xalitoria.menu.paper.util
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.produce
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -14,7 +15,7 @@ import kotlin.time.Duration
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 fun <T> Flow<T>.batched(window: Duration): Flow<Set<T>> = channelFlow {
-    val incoming = produce(capacity = kotlinx.coroutines.channels.Channel.UNLIMITED) { collect { send(it) } }
+    val incoming = produce(capacity = Channel.UNLIMITED) { collect { send(it) } }
     while (true) {
         val batch = LinkedHashSet<T>()
         batch += incoming.receiveCatching().getOrNull() ?: break

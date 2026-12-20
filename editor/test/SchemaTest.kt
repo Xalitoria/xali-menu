@@ -1,21 +1,24 @@
-import com.xalitoria.menu.editor.SchemaBuilder
-import com.xalitoria.menu.editor.SourceDocs
-import com.xalitoria.menu.editor.builtIn
-import com.xalitoria.menu.editor.schema
+import com.typesafe.config.ConfigFactory
 import com.xalitoria.menu.editor.DynamicType
 import com.xalitoria.menu.editor.FieldType
 import com.xalitoria.menu.editor.ListType
 import com.xalitoria.menu.editor.MapType
 import com.xalitoria.menu.editor.ObjectType
 import com.xalitoria.menu.editor.PolyType
+import com.xalitoria.menu.editor.SchemaBuilder
 import com.xalitoria.menu.editor.SchemaFile
+import com.xalitoria.menu.editor.SourceDocs
+import com.xalitoria.menu.editor.builtIn
+import com.xalitoria.menu.editor.schema
 import com.xalitoria.menu.editor.schemaJson
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import mc.xalitoria.menu.paper.format.MenuFormat
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SchemaTest {
@@ -23,7 +26,7 @@ class SchemaTest {
     private val file: Path = menuDirectory.resolve("editor/web/schema.json")
 
     @Test
-    fun theFileInWebIsUpToDate() {
+    fun `the file in web is up to date`() {
         val fresh = schema(menuDirectory, "test")
         // The version is the only thing the build puts in that the sources do not.
         val current = Files.readString(file).replace(Regex("\"version\": \"[^\"]*\""), "\"version\": \"test\"")
@@ -35,7 +38,7 @@ class SchemaTest {
     private fun fields(type: String) = schema.types.getValue(type).fields.associateBy { it.key }
 
     @Test
-    fun everyKeyOfAWrittenMenuIsInTheSchema() {
+    fun `every key of a written menu is in the schema`() {
         val format = MenuFormat(builtIn().module)
         val menu = format.decode(
             """
@@ -57,7 +60,7 @@ class SchemaTest {
             animation.frames = [ { delay = 2s, items.f { material = stone, slot = 1 } } ]
             """.trimIndent(),
         )
-        val written = com.typesafe.config.ConfigFactory.parseString(format.encode(menu)).root().unwrapped()
+        val written = ConfigFactory.parseString(format.encode(menu)).root().unwrapped()
         val problems = mutableListOf<String>()
         check(written, schema.root, problems)
         assertEquals(emptyList(), problems)
@@ -68,12 +71,12 @@ class SchemaTest {
         val map = value as? Map<*, *> ?: return
         val fields = fields(typeName)
         val discriminated = map["type"] as? String
-        for (entry in map) {
-            val key = entry.key as String
+        for ([rawKey, entryValue] in map) {
+            val key = rawKey as String
             if (key == "type" && discriminated != null && typeName.contains(':')) continue
             val field = fields[key]
             if (field == null) { problems += "$typeName has no key '$key'"; continue }
-            walk(entry.value, field.type, problems)
+            walk(entryValue, field.type, problems)
         }
     }
 
@@ -92,7 +95,7 @@ class SchemaTest {
     }
 
     @Test
-    fun aNumberThatMayBePlaceholderTextIsDynamic() {
+    fun `a number that may be placeholder text is dynamic`() {
         val fields = fields("Item")
         assertEquals(DynamicType("int"), fields.getValue("amount").type)
         assertEquals("1", (fields.getValue("amount").default as JsonPrimitive).content)
@@ -101,7 +104,7 @@ class SchemaTest {
     }
 
     @Test
-    fun theLimitsOfANumberComeFromTheModel() {
+    fun `the limits of a number come from the model`() {
         val fields = fields("Item")
         assertEquals(JsonPrimitive(1L) to JsonPrimitive(99L), fields.getValue("amount").min to fields.getValue("amount").max)
         assertEquals(JsonPrimitive(35L), fields.getValue("inventory-slots").max)
@@ -116,7 +119,7 @@ class SchemaTest {
     }
 
     @Test
-    fun theFileIsWrittenAsTheModelAndReadBackAsIt() {
+    fun `the file is written as the model and read back as it`() {
         // What the editor reads is what the model says: the same text from the same classes, with a `kind` on every type and nothing written for what is null.
         val text = Files.readString(file)
         assertEquals(text.trimEnd(), schemaJson.encodeToString(SchemaFile.serializer(), schema))
@@ -124,14 +127,14 @@ class SchemaTest {
     }
 
     @Test
-    fun keysAreKebabCase() {
+    fun `keys are kebab-case`() {
         assertEquals("max-stack-size", SchemaBuilder.kebab("maxStackSize"))
         assertEquals("on-open", SchemaBuilder.kebab("onOpen"))
         assertEquals("nbt", SchemaBuilder.kebab("nbt"))
     }
 
     @Test
-    fun commentsAndDefaultsAreRead() {
+    fun `comments and defaults are read`() {
         val docs = SourceDocs.scanFile(
             """
             package a.b
@@ -164,7 +167,7 @@ class SchemaTest {
     }
 
     @Test
-    fun theSchemaHasTheBasesAndTheirVariants() {
+    fun `the schema has the bases and their variants`() {
         assertEquals(setOf("Action", "Activator", "BedrockField", "Catalog", "Condition", "DialogBodyElement", "DialogInputField"), schema.poly.keys)
         assertTrue("close" in schema.poly.getValue("Action") && "permission" in schema.poly.getValue("Condition") && "client" in schema.poly.getValue("Condition"))
         assertEquals(setOf("dropdown", "input", "label", "slider", "step-slider", "toggle"), schema.poly.getValue("BedrockField").keys)
@@ -175,8 +178,73 @@ class SchemaTest {
     }
 
     @Test
-    fun theSchemaSaysWhatTheElementsOfEachCatalogHold() {
+    fun `the schema says what the elements of each catalog hold`() {
         assertEquals(schema.poly.getValue("Catalog").keys, schema.catalogs.keys, "every catalog of the schema has its values listed")
         assertEquals(setOf("name", "uuid"), schema.catalogs.getValue("players").keys)
+    }
+
+    @Test
+    fun `literal parser handles escapes, quoted commas, enum lists, durations, and rejects concatenation`() {
+        assertNull(SchemaBuilder.literal("null"))
+        assertEquals(JsonPrimitive("hi \"there\"\n\$1\\t\t"), SchemaBuilder.literal(""""hi \"there\"\n\$1\\t\t""""))
+        assertNull(SchemaBuilder.literal(""""a" + "b""""))
+        assertEquals(JsonArray([JsonPrimitive("a, b"), JsonPrimitive("c")]), SchemaBuilder.literal("""["a, b", "c"]"""))
+        assertEquals(JsonPrimitive(1.0), SchemaBuilder.literal("1f"))
+        assertEquals(JsonPrimitive("5s"), SchemaBuilder.literal("5.seconds"))
+        assertEquals(JsonPrimitive("STATIC"), SchemaBuilder.literal("ObtainMethod.STATIC"))
+        assertEquals(JsonPrimitive("STATIC"), SchemaBuilder.literal("STATIC", isEnum = true))
+        assertNull(SchemaBuilder.literal("STATIC", isEnum = false))
+        assertEquals(JsonArray([JsonPrimitive("LEFT"), JsonPrimitive("RIGHT")]), SchemaBuilder.literal("[LEFT, RIGHT]", elementIsEnum = true))
+        assertNull(SchemaBuilder.literal("[LEFT, RIGHT]", elementIsEnum = false))
+    }
+
+    @Test
+    fun `SourceDocs skips line comments inside primary constructors`() {
+        val docs = SourceDocs.scanFile(
+            """
+            package a.b
+            data class Sample(
+                // Contains a stray ) and , in a line comment
+                val count: Int = 3, // trailing comment )
+                val name: String = "ok",
+            )
+            """.trimIndent(),
+        ).toMap().getValue("a.b.Sample")
+        assertEquals("3", docs.fields.getValue("count").default)
+        assertEquals("\"ok\"", docs.fields.getValue("name").default)
+    }
+
+    @Test
+    fun `SourceDocs preserves fenced code blocks and bullet lists`() {
+        val cleaned = SourceDocs.clean(
+            """
+            /**
+             * Intro with [link].
+             *
+             * - first [item]
+             *   continued;
+             * - second item.
+             *
+             * ```hocon
+             * matrix {
+             *     cells = ["#"]
+             * }
+             * ```
+             */
+            """.trimIndent(),
+        )
+        assertEquals(
+            "Intro with `link`.\n\n- first `item` continued;\n- second item.\n\n```hocon\nmatrix {\n    cells = [\"#\"]\n}\n```",
+            cleaned,
+        )
+    }
+
+    @Test
+    fun `SchemaBuilder rewrites camelCase field references to kebab-case outside fences`() {
+        val doc = "Set `maxLines` or `fallbackMenu`.\n\n```hocon\n# keep `maxLines` raw in code\n```"
+        assertEquals(
+            "Set `max-lines` or `fallback-menu`.\n\n```hocon\n# keep `maxLines` raw in code\n```",
+            SchemaBuilder.kebabDocRefs(doc, mapOf("maxLines" to "max-lines", "fallbackMenu" to "fallback-menu")),
+        )
     }
 }

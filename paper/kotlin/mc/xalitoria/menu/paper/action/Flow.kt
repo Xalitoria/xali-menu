@@ -48,10 +48,7 @@ object Flow {
         }
 
         override fun run(ctx: MenuContext) {
-            for (element in numbered(catalog.elements(ctx)).take(limit)) {
-                val scoped = (ctx as? Context)?.with(element) ?: ctx
-                scoped.run(actions)
-            }
+            for (element in numbered(catalog.elements(ctx)).take(limit)) ((ctx as? Context)?.with(element) ?: ctx).run(actions)
         }
     }
 
@@ -65,9 +62,9 @@ object Flow {
             val logger = XaliMenu.INSTANCE.logger
             val line = "[${ctx.menu ?: "-"}] ${ctx.player.name}: ${ctx.parse(text)}"
             when (level) {
-                Level.INFO -> logger.info(line)
-                Level.WARNING -> logger.warning(line)
-                Level.ERROR -> logger.severe(line)
+                INFO -> logger.info(line)
+                WARNING -> logger.warning(line)
+                ERROR -> logger.severe(line)
             }
         }
     }

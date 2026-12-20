@@ -5,6 +5,7 @@ import { bySlot } from './inventory.js'
 import { EMPTY, listedSlots } from './pages.js'
 import { slotCount } from './check.js'
 import { inventoryEntries } from './placement.js'
+import { isPlainObject, ownPlain, safeText } from './shared/util.js'
 
 /** Simulated client devices available in the editor's "View as" selector. */
 export const DEVICES = [
@@ -21,8 +22,8 @@ export function deviceById(id) {
 
 /** Whether [device] matches the `devices`, `inputs` and `ui` filters of a menu's `bedrock` block. */
 export function matchesBedrockFilter(device, cfg) {
-  if (!cfg || typeof cfg !== 'object') return false
-  const list = (v) => (Array.isArray(v) ? v.map((x) => String(x).toUpperCase()) : v ? [String(v).toUpperCase()] : [])
+  if (!isPlainObject(cfg)) return false
+  const list = (v) => (Array.isArray(v) ? v.map((x) => safeText(x).toUpperCase()).filter(Boolean) : safeText(v) ? [safeText(v).toUpperCase()] : [])
   const devices = list(cfg.devices)
   const inputs = list(cfg.inputs)
   const ui = list(cfg.ui)
@@ -34,9 +35,9 @@ export function matchesBedrockFilter(device, cfg) {
 
 /** Whether [menu] has any `accept` deposit slot (on regular items, paged element template, or paged matrix templates). */
 export function hasAcceptors(menu) {
-  if (Object.values(menu?.items ?? {}).some((it) => Boolean(it?.accept))) return true
+  if (isPlainObject(menu?.items) && Object.values(menu.items).some((it) => Boolean(it?.accept))) return true
   if (menu?.pages?.item?.accept) return true
-  if (Object.values(menu?.pages?.matrix?.templates ?? {}).some((it) => Boolean(it?.accept))) return true
+  if (isPlainObject(menu?.pages?.matrix?.templates) && Object.values(menu.pages.matrix.templates).some((it) => Boolean(it?.accept))) return true
   return false
 }
 
@@ -55,11 +56,11 @@ export function presentationFor(menu, device, defaultMode = 'inventory') {
     if (defaultMode === 'touch-form' && prefersForm) return { kind: 'simple' }
     return { kind: 'inventory' }
   }
-  if (cfg && typeof cfg === 'object') {
+  if (isPlainObject(cfg)) {
     const filtered = Boolean((cfg.devices?.length) || (cfg.inputs?.length) || (cfg.ui?.length))
     if (!matchesBedrockFilter(device, cfg)) return filtered ? { kind: 'inventory' } : fallback()
     if (typeof cfg.menu === 'string' && cfg.menu.trim()) return { kind: 'redirect', menu: cfg.menu.trim() }
-    const mode = String(cfg.mode ?? 'AUTO').toUpperCase()
+    const mode = safeText(cfg.mode, 'AUTO').toUpperCase()
     if (mode === 'INVENTORY') return { kind: 'inventory' }
     if (mode === 'SIMPLE') return { kind: 'simple' }
     if (mode === 'MODAL') return { kind: 'modal' }
@@ -74,28 +75,29 @@ export function presentationFor(menu, device, defaultMode = 'inventory') {
 
 /** Removes Unicode Private Use Area characters (`\uE000-\uF8FF`) used by Java resource-pack glyphs/shifts. */
 export function stripPrivateUse(text) {
-  return String(text ?? '').replace(/[\uE000-\uF8FF]/g, '').trim()
+  return safeText(text).replace(/[\uE000-\uF8FF]/g, '').trim()
 }
 
 /** Whether [text] contains Java-only custom glyph tags or Private Use Area characters. */
 export function hasJavaGlyphs(text) {
-  const s = String(text ?? '')
+  const s = safeText(text)
   return /[\uE000-\uF8FF]/.test(s) || /<(glyph|shift|font)[^>]*>/i.test(s)
 }
 
 /** Title shown to [device] for [menu]. */
 export function titleForDevice(menu, device) {
   if (device?.edition === 'BEDROCK') {
-    if (menu?.bedrock?.title) return menu.bedrock.title
-    return stripPrivateUse(menu?.title ?? '')
+    if (typeof menu?.bedrock?.title === 'string' && menu.bedrock.title) return menu.bedrock.title
+    return stripPrivateUse(menu?.title)
   }
-  return menu?.title ?? ''
+  return safeText(menu?.title)
 }
 
 /** Click choices of [item], mirroring `ClickChoices.choicesFor`. */
 export function clickChoices(item) {
-  const c = item?.click ?? {}
-  const b = item?.bedrock ?? {}
+  if (!isPlainObject(item)) return []
+  const c = isPlainObject(item.click) ? item.click : {}
+  const b = isPlainObject(item.bedrock) ? item.bedrock : {}
   const specific = []
   if (c.left) specific.push({ kind: 'left', label: b['left-label'] || 'Left click', handler: c.left })
   if (c.right) specific.push({ kind: 'right', label: b['right-label'] || 'Right click', handler: c.right })
@@ -108,17 +110,17 @@ export function clickChoices(item) {
 
 /** Whether [item] is treated as a decorative filler in auto-converted Bedrock forms. */
 export function isFiller(item) {
-  if (!item) return true
+  if (!isPlainObject(item)) return true
   if (item.bedrock?.hidden) return true
   if (item.accept || clickChoices(item).length > 0) return false
-  const name = String(item.name ?? '').trim()
+  const name = safeText(item.name).trim()
   const lore = Array.isArray(item.lore) ? item.lore : []
-  return !name && lore.length === 0 && !item.bedrock?.text
+  return !name && lore.length === 0 && !safeText(item.bedrock?.text)
 }
 
 /** Turns `diamond_sword` into `Diamond Sword`. */
 export function humanMaterial(spec) {
-  const base = String(spec ?? '').split(':').pop().trim()
+  const base = safeText(spec).split(':').pop().trim()
   if (!base) return 'Item'
   return base.split('_').filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ')
 }
@@ -128,14 +130,15 @@ export function humanMaterial(spec) {
  * Returns `{ explicit: boolean, buttons: Array<{ id: string|null, label: string, sub: string, item: object|null, image: string|null, choices: Array, paging?: number }> }`.
  */
 export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 } = {}) {
-  const cfg = menu?.bedrock ?? {}
+  const cfg = isPlainObject(menu?.bedrock) ? menu.bedrock : {}
   if (Array.isArray(cfg.buttons) && cfg.buttons.length) {
     return {
       explicit: true,
       buttons: cfg.buttons.map((b, i) => {
-        const lines = String(b.text ?? '').split('\n')
+        if (!isPlainObject(b)) return null
+        const lines = safeText(b.text).split('\n')
         return { id: null, buttonIndex: i, label: lines[0] ?? '', sub: lines.slice(1).join('\n'), item: null, image: b.image ?? null, choices: [] }
-      }),
+      }).filter(Boolean),
     }
   }
   const skipFillers = cfg['skip-fillers'] !== false
@@ -150,8 +153,8 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
     const names = slots.get(slot) ?? []
     const id = names[0]
     if (!id) continue
-    const item = shownMenu.items?.[id]
-    if (!item) continue
+    const item = ownPlain(shownMenu?.items, id)
+    if (!isPlainObject(item)) continue
     const isElement = id.startsWith('@element') || id === EMPTY
     if (!isElement && pagedSet.has(slot)) continue
     if (!isElement) {
@@ -160,17 +163,17 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
     }
     if (item.bedrock?.hidden) continue
     if (skipFillers && isFiller(item)) continue
-    const override = item.bedrock?.text
+    const override = typeof item.bedrock?.text === 'string' ? item.bedrock.text : ''
     let label = ''
     let sub = ''
     if (override) {
-      const parts = String(override).split('\n')
+      const parts = override.split('\n')
       label = parts[0] ?? ''
       sub = parts.slice(1).join('\n')
     } else {
-      label = item.name?.trim() ? item.name : humanMaterial(item.material)
+      label = typeof item.name === 'string' && item.name.trim() ? item.name : humanMaterial(item.material)
       const firstLore = (Array.isArray(item.lore) ? item.lore : []).find((l) => stripPrivateUse(l))
-      if (includeLore && firstLore) sub = String(firstLore)
+      if (includeLore && firstLore !== undefined) sub = safeText(firstLore)
     }
     buttons.push({
       id: isElement ? null : id,
@@ -189,20 +192,20 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
     const id = invMap.get(invSlot)?.[0]
     if (!id || seen.has(id)) continue
     seen.add(id)
-    const item = shownMenu.items?.[id]
-    if (!item || item.bedrock?.hidden) continue
+    const item = ownPlain(shownMenu?.items, id)
+    if (!isPlainObject(item) || item.bedrock?.hidden) continue
     if (skipFillers && isFiller(item)) continue
-    const override = item.bedrock?.text
+    const override = typeof item.bedrock?.text === 'string' ? item.bedrock.text : ''
     let label = ''
     let sub = ''
     if (override) {
-      const parts = String(override).split('\n')
+      const parts = override.split('\n')
       label = parts[0] ?? ''
       sub = parts.slice(1).join('\n')
     } else {
-      label = item.name?.trim() ? item.name : humanMaterial(item.material)
+      label = typeof item.name === 'string' && item.name.trim() ? item.name : humanMaterial(item.material)
       const firstLore = (Array.isArray(item.lore) ? item.lore : []).find((l) => stripPrivateUse(l))
-      if (includeLore && firstLore) sub = String(firstLore)
+      if (includeLore && firstLore !== undefined) sub = safeText(firstLore)
     }
     buttons.push({
       id,
@@ -227,14 +230,16 @@ export function simpleFormButtons(menu, shownMenu = menu, { page = 1, pages = 1 
  * scrollable grid side-by-side with the player's inventory instead of Java's 9-column stacked layout.
  */
 export function pocketGrid(menu, shownMenu = menu) {
-  const type = String(menu?.type ?? 'chest').toLowerCase()
+  const type = safeText(menu?.type, 'chest').toLowerCase()
   const total = slotCount(menu ?? {})
   const columns = type === 'hopper' ? 5 : (type === 'dispenser' || type === 'dropper' || type === 'crafter') ? 3 : 6
   const slotMap = bySlot(shownMenu ?? {})
+  const shownItems = isPlainObject(shownMenu?.items) ? shownMenu.items : {}
   const slots = []
   for (let slot = 0; slot < total; slot++) {
     const id = slotMap.get(slot)?.[0] ?? null
-    const item = id ? shownMenu?.items?.[id] ?? null : null
+    const rawItem = id && Object.hasOwn(shownItems, id) ? shownItems[id] : null
+    const item = isPlainObject(rawItem) ? rawItem : null
     const paged = Boolean(id && (id.startsWith('@element') || id === EMPTY))
     slots.push({
       slot,
@@ -257,14 +262,14 @@ export function pocketGrid(menu, shownMenu = menu) {
 export function compatibilityNotes(menu, device, defaultMode = 'inventory') {
   if (!device || device.edition !== 'BEDROCK') return []
   const notes = []
-  const cfg = menu?.bedrock ?? {}
+  const cfg = isPlainObject(menu?.bedrock) ? menu.bedrock : {}
   const pres = presentationFor(menu, device, defaultMode)
 
   if (hasJavaGlyphs(menu?.title) && !cfg.title) {
     notes.push({ level: 'warn', message: 'Title uses Java font/glyph tags; set bedrock.title so Bedrock players see clean text.' })
   }
 
-  const items = Object.entries(menu?.items ?? {})
+  const items = Object.entries(isPlainObject(menu?.items) ? menu.items : {}).filter(([, it]) => isPlainObject(it))
   const invItems = items.filter(([, it]) => Array.isArray(it['inventory-slots']) && it['inventory-slots'].length > 0)
   if (invItems.length > 0 && device.ui === 'POCKET' && pres.kind === 'inventory' && !cfg['inventory-overlay']) {
     notes.push({ level: 'info', message: `${invItems.length} item(s) use inventory-slots, which are skipped on Pocket UI unless bedrock.inventory-overlay is on.` })
@@ -281,14 +286,14 @@ export function compatibilityNotes(menu, device, defaultMode = 'inventory') {
     }
   }
 
-  const acceptorCount = items.filter(([, it]) => Boolean(it?.accept)).length
+  const acceptorCount = items.filter(([, it]) => Boolean(it.accept)).length
     + (menu?.pages?.item?.accept ? 1 : 0)
-    + Object.values(menu?.pages?.matrix?.templates ?? {}).filter((it) => Boolean(it?.accept)).length
+    + (isPlainObject(menu?.pages?.matrix?.templates) ? Object.values(menu.pages.matrix.templates).filter((it) => Boolean(it?.accept)).length : 0)
   const prefersForm = device.input === 'TOUCH' || device.input === 'CONTROLLER' || device.ui === 'POCKET'
   const wouldAutoForm = defaultMode === 'always-form' || (defaultMode === 'touch-form' && prefersForm)
   if (acceptorCount > 0 && pres.kind !== 'inventory') {
     notes.push({ level: 'warn', message: `${acceptorCount} item(s) accept deposited items, which only works in INVENTORY mode.` })
-  } else if (acceptorCount > 0 && pres.kind === 'inventory' && wouldAutoForm && String(cfg.mode ?? 'AUTO').toUpperCase() === 'AUTO') {
+  } else if (acceptorCount > 0 && pres.kind === 'inventory' && wouldAutoForm && safeText(cfg.mode, 'AUTO').toUpperCase() === 'AUTO') {
     notes.push({ level: 'info', message: `Kept in INVENTORY mode on ${device.label} because ${acceptorCount} item(s) accept deposited items.` })
   }
 

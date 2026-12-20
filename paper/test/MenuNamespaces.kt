@@ -34,14 +34,14 @@ class MenuNamespaces {
     private fun ids() = sources.all().map { it.id }
 
     @Test
-    fun aMenuInTheRootHasNoNamespace() {
+    fun `a menu in the root has no namespace`() {
         menu(menus.resolve("hub.conf"))
         assertEquals(listOf("hub"), ids())
         assertEquals("", sources.all().single().namespace)
     }
 
     @Test
-    fun aFolderOfMenusIsANamespace() {
+    fun `a folder of menus is a namespace`() {
         menu(menus.resolve("shop/food.conf"))
         menu(menus.resolve("shop/tools/pick.conf"))
         menu(menus.resolve("hub.conf"))
@@ -49,7 +49,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun hiddenFoldersAndOtherFilesAreNotMenus() {
+    fun `hidden folders and other files are not menus`() {
         menu(menus.resolve(".backup/old.conf"))
         menus.resolve("notes.txt").writeText("x")
         menus.resolve("hub.conf.bak").writeText("x")
@@ -58,7 +58,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aPluginsFolderIsItsNamespace() {
+    fun `a plugin's folder is its namespace`() {
         val owner = Any()
         val folder = server.resolve("XaliCrates/menus")
         menu(folder.resolve("history.conf"))
@@ -69,17 +69,16 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aRegisteredFileIsOneMenu() {
-        val owner = Any()
+    fun `a registered file is one menu`() {
         val file = server.resolve("Shop/gui.conf")
         menu(file)
         menu(server.resolve("Shop/other.conf"))
-        registrations.addFile(owner, "shop", file)
+        registrations.addFile(Any(), "shop", file)
         assertEquals(listOf("shop:gui"), ids())
     }
 
     @Test
-    fun whatAPluginRegisteredGoesWithIt() {
+    fun `what a plugin registered goes with it`() {
         val owner = Any()
         menu(server.resolve("A/m.conf"))
         registrations.addFolder(owner, "a", server.resolve("A"))
@@ -90,7 +89,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun theTypeRegistryTakesItAwayWithTheRest() {
+    fun `the type registry takes it away with the rest`() {
         val registry = TypeRegistry()
         val owner = Any()
         menu(server.resolve("A/m.conf"))
@@ -102,7 +101,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun twoPlacesWantingTheSameNamespaceAreCalledByTheirFolders() {
+    fun `two places wanting the same namespace are called by their folders`() {
         val first = Any()
         val second = Any()
         menu(server.resolve("One/menus/a.conf"))
@@ -116,12 +115,11 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aFolderOfMenusAndAPluginCanWantTheSameNamespace() {
-        val owner = Any()
+    fun `a folder of menus and a plugin can want the same namespace`() {
         menu(menus.resolve("crates/mine.conf"))
         menu(menus.resolve("crates/deep/x.conf"))
         menu(server.resolve("XaliCrates/menus/history.conf"))
-        registrations.addFolder(owner, "crates", server.resolve("XaliCrates/menus"))
+        registrations.addFolder(Any(), "crates", server.resolve("XaliCrates/menus"))
         // The folder of the menus folder goes by its path, and so do the folders below it, so that they still belong together.
         assertEquals(
             setOf("XaliMenu/menus/crates:mine", "XaliMenu/menus/crates/deep:x", "XaliCrates/menus:history"),
@@ -130,7 +128,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun theSameNamespaceInAnotherCaseIsTheSameNamespace() {
+    fun `the same namespace in another case is the same namespace`() {
         val first = Any()
         val second = Any()
         menu(server.resolve("A/m.conf"))
@@ -141,7 +139,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aPluginMayRegisterSeveralPlacesUnderOneNamespace() {
+    fun `a plugin may register several places under one namespace`() {
         val owner = Any()
         menu(server.resolve("P/menus/a.conf"))
         menu(server.resolve("P/extra.conf"))
@@ -151,7 +149,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun theFirstOfTwoMenusWithOneNameIsKept() {
+    fun `the first of two menus with one name is kept`() {
         val owner = Any()
         menu(server.resolve("P/a.conf"))
         menu(server.resolve("P/more/a.conf"))
@@ -162,7 +160,7 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aNamespaceIsLowerCaseLettersDigitsAndSomeSigns() {
+    fun `a namespace is lower case letters digits and some signs`() {
         assertFailsWith<IllegalArgumentException> { registrations.addFolder(Any(), "bad:name", server) }
         assertFailsWith<IllegalArgumentException> { registrations.addFolder(Any(), "", server) }
         assertFailsWith<IllegalArgumentException> { registrations.addFolder(Any(), "a b", server) }
@@ -170,8 +168,8 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aNameFindsTheMenuByItsIdOrByTheNameAloneWhenThatIsUnique() {
-        val ids = listOf("hub", "shop:food", "shop:tools", "xalicrates:history", "other:tools")
+    fun `a name finds the menu by its id or by the name alone when that is unique`() {
+        val ids = ["hub", "shop:food", "shop:tools", "xalicrates:history", "other:tools"]
         assertEquals("shop:food", MenuNames.resolve(ids, "shop:food"))
         assertEquals("shop:food", MenuNames.resolve(ids, "SHOP:Food"))
         assertEquals("shop:food", MenuNames.resolve(ids, "food"), "only one namespace has food")
@@ -183,12 +181,12 @@ class MenuNamespaces {
     }
 
     @Test
-    fun aRootMenuWinsAnExactNameOverNamespacedOnes() {
-        assertEquals("tools", MenuNames.resolve(listOf("tools", "shop:tools"), "tools"))
+    fun `a root menu wins an exact name over namespaced ones`() {
+        assertEquals("tools", MenuNames.resolve(["tools", "shop:tools"], "tools"))
     }
 
     @Test
-    fun aFolderThatCannotBeReadLeavesTheRestAlone() {
+    fun `a folder that cannot be read leaves the rest alone`() {
         menu(menus.resolve("hub.conf"))
         menu(menus.resolve("locked/inside.conf"))
         menu(menus.resolve("open/fine.conf"))

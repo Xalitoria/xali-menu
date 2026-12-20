@@ -18,8 +18,10 @@ import net.xalitoria.menu.Scope
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.SQLSyntaxErrorException
 import java.sql.SQLTransientConnectionException
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 import kotlin.concurrent.thread
@@ -30,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * Several servers on one database, as several stores on one file (and, when `XALIMENU_TEST_MYSQL` holds a JDBC url such as
@@ -39,7 +42,7 @@ class SharedVariables {
     private lateinit var directory: Path
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val logger = Logger.getLogger("test")
-    private val rules = StoreRules(StoreKind.NETWORK, emptyList())
+    private val rules = StoreRules(StoreKind.NETWORK, [])
     private val storages = mutableListOf<Storage>()
 
     @BeforeTest
@@ -83,7 +86,7 @@ class SharedVariables {
     private fun VariableStore.settle() = runBlocking { idle() }
 
     @Test
-    fun aChangeReachesTheOtherServer() {
+    fun `a change reaches the other server`() {
         val a = server()
         val b = server()
         a.set(Scope.Global, "motd", "hello")
@@ -99,7 +102,7 @@ class SharedVariables {
     }
 
     @Test
-    fun removalsReachTheOtherServer() {
+    fun `removals reach the other server`() {
         val a = server()
         val b = server()
         a.set(Scope.Global, "x", "1")
@@ -114,13 +117,12 @@ class SharedVariables {
     }
 
     @Test
-    fun numbersFromTwoServersAddUp() {
+    fun `numbers from two servers add up`() {
         val a = server()
         val b = server()
-        val threads = listOf(a, b).map { server ->
-            thread { repeat(40) { server.change(Scope.Global, "count") { it + BigDecimal.ONE } } }
-        }
-        threads.forEach(Thread::join)
+        listOf(a, b)
+            .map { server -> thread { repeat(40) { server.change(Scope.Global, "count") { it + BigDecimal.ONE } } } }
+            .forEach(Thread::join)
         a.settle()
         b.settle()
         a.poll()
@@ -130,7 +132,7 @@ class SharedVariables {
     }
 
     @Test
-    fun theDatabaseDecidesWhoseSetWins() {
+    fun `the database decides whose set wins`() {
         val a = server()
         val b = server()
         a.set(Scope.Global, "claimed", "a")
@@ -144,9 +146,9 @@ class SharedVariables {
     }
 
     @Test
-    fun aServerThatStartsLaterLoadsEverything() {
+    fun `a server that starts later loads everything`() {
         val a = server()
-        val player = Scope.Player(java.util.UUID.randomUUID())
+        val player = Scope.Player(UUID.randomUUID())
         a.set(Scope.Global, "g", "1")
         a.set(player, "p", "2", Instant.now().plusSeconds(600), true)
         a.set(Scope.Global, "gone", "x")
@@ -159,7 +161,7 @@ class SharedVariables {
     }
 
     @Test
-    fun nothingIsAvailableUntilItHasConnected() {
+    fun `nothing is available until it has connected`() {
         val storage = storage()
         val attempts = AtomicInteger()
         val network = Shard("network", scope, logger, connect = {
@@ -185,8 +187,8 @@ class SharedVariables {
     }
 
     @Test
-    fun theServerDoesNotWaitForADatabaseThatIsAway() {
-        for (type in listOf("mysql", "mariadb")) {
+    fun `the server does not wait for a database that is away`() {
+        for (type in ["mysql", "mariadb"]) {
             val config = MainConfig(
                 database = DatabaseConfig(type = type, mysql = DatabaseConfig.Mysql(host = "10.255.255.1")),
                 variables = MainConfig.Variables(default = StoreKind.NETWORK),
@@ -200,21 +202,21 @@ class SharedVariables {
             assertNull(store[Scope.Global, "x"])
 
             val closing = System.nanoTime()
-            runBlocking { store.close(kotlin.time.Duration.parse("2s")) }
+            runBlocking { store.close(Duration.parse("2s")) }
             val closed = (System.nanoTime() - closing) / 1_000_000
             assertTrue(closed < 6_000, "$type: closing took ${closed}ms")
         }
     }
 
     @Test
-    fun onlyAwayDatabasesAreWorthWaitingFor() {
+    fun `only away databases are worth waiting for`() {
         assertTrue(RuntimeException("wrapped", SQLTransientConnectionException("down")).isTransient())
-        assertFalse(RuntimeException("wrapped", java.sql.SQLSyntaxErrorException("bad")).isTransient())
+        assertFalse(RuntimeException("wrapped", SQLSyntaxErrorException("bad")).isTransient())
         assertFalse(IllegalStateException("x").isTransient())
     }
 
     @Test
-    fun theConfigsDefaultsAreWhatTheDocsSay() {
+    fun `the config's defaults are what the docs say`() {
         val defaults = MainConfig()
         assertEquals(StoreKind.LOCAL, defaults.variables.default)
         assertEquals(1000, defaults.variables.pollInterval)

@@ -1,10 +1,11 @@
 // Controls made for one kind of value, where a list of text boxes would not show what the value is: the patterns of a banner, the bursts of a firework,
 // a color. The form asks [editorFor] for a field and puts what it builds in place of the generic control; the control changes the store and nothing else.
 
-import { h } from './dom.js'
-import { icon } from './icons.js'
+import { h } from './shared/dom.js'
+import { isPlainObject, parseSafeNumber, safeText } from './shared/util.js'
+import { icon } from './shared/icons.js'
 import { registries } from './registry.js'
-import { numberOf } from './dynamic.js'
+import { numberOf } from './shared/dynamic.js'
 import { potionEffects, attributeModifiers, bookPages } from './listeditors.js'
 import { foodEditor, toolEditor, fishEditor, trimEditor } from './itemeditors.js'
 import { DYES, label, dyes } from './dyes.js'
@@ -16,12 +17,15 @@ export { DYES, label }
 export const SHAPES = [['BALL', 'Small ball'], ['BALL_LARGE', 'Large ball'], ['STAR', 'Star'], ['BURST', 'Burst'], ['CREEPER', 'Creeper']]
 
 /** `#rrggbb` for [value] when it is that, else [fallback]. */
-export const hexOf = (value, fallback = '#ff0000') => (/^#[0-9a-f]{6}$/i.test(String(value ?? '')) ? String(value).toLowerCase() : fallback)
+export const hexOf = (value, fallback = '#ff0000') => {
+  const text = safeText(value)
+  return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : fallback
+}
 
 /** A box for a color: the picker of the browser, and the text, which also takes what the picker cannot (`#RRGGBB` in any case, typed). */
 export function colorBox(value, change, { final = () => {}, placeholder = '#rrggbb' } = {}) {
   const picker = h('input', { type: 'color', class: 'color-picker', value: hexOf(value), 'aria-label': 'Pick a color' })
-  const text = h('input', { type: 'text', class: 'color-text', value: value ?? '', placeholder, spellcheck: false, 'aria-label': 'Color as #rrggbb' })
+  const text = h('input', { type: 'text', class: 'color-text', value: safeText(value), placeholder, spellcheck: false, 'aria-label': 'Color as #rrggbb' })
   picker.addEventListener('input', () => { text.value = picker.value; change(picker.value) })
   picker.addEventListener('change', () => final())
   text.addEventListener('input', () => { if (/^#[0-9a-f]{6}$/i.test(text.value)) picker.value = text.value.toLowerCase(); change(text.value.trim()) })
@@ -65,14 +69,15 @@ function banner(store, path, value, item) {
   const opened = banner.open ??= new Set()
   const key = path.join('/')
   const set = (next, quiet = false) => store.set(path, next, quiet)
-  const rows = layers.map((layer, index) => {
+  const rows = layers.map((rawLayer, index) => {
+    const layer = isPlainObject(rawLayer) ? rawLayer : {}
     const id = `${key}/${index}`
     // The gallery opens and shuts in place: it is the page's, not the menu's, so the form is not drawn again (and the other galleries stay as they are).
     const gallery = h('div', { class: 'gallery', hidden: !opened.has(id) })
     const fillGallery = () => {
       if (gallery.childElementCount) return
       gallery.append(...patterns().map(([pattern, name]) => h('button', {
-        class: `tile ${pattern === layer.pattern ? 'on' : ''}`, title: name, onclick: () => { opened.delete(id); set(layers.map((l, i) => (i === index ? { ...l, pattern } : l))) } },
+        class: `tile ${pattern === layer.pattern ? 'on' : ''}`, title: name, onclick: () => { opened.delete(id); set(layers.map((l, i) => (i === index ? { ...(isPlainObject(l) ? l : {}), pattern } : l))) } },
         swatch(pattern), h('small', null, name))))
     }
     if (opened.has(id)) fillGallery()
@@ -82,12 +87,12 @@ function banner(store, path, value, item) {
         h('button', { class: 'pattern-button', title: 'Choose the pattern', onclick: () => {
           gallery.hidden = !gallery.hidden
           if (gallery.hidden) opened.delete(id); else { opened.add(id); fillGallery() }
-        } }, swatch(layer.pattern), h('span', null, label(String(layer.pattern ?? 'choose a pattern')))),
+        } }, swatch(layer.pattern), h('span', null, label(safeText(layer.pattern, 'choose a pattern')))),
         h('span', { class: 'spacer' }),
         h('button', { class: 'icon small', title: 'Move it up, over the layers below', disabled: index === 0, onclick: () => store.move(path, index, -1) }, '↑'),
         h('button', { class: 'icon small', title: 'Move it down, under the layers above', disabled: index === layers.length - 1, onclick: () => store.move(path, index, 1) }, '↓'),
         h('button', { class: 'icon remove small', title: 'Remove this layer', 'aria-label': 'Remove this layer', onclick: () => set(layers.filter((_, i) => i !== index)) }, '×')),
-      dyes(layer.color, (color) => set(layers.map((l, i) => (i === index ? { ...l, color } : l)))),
+      dyes(layer.color, (color) => set(layers.map((l, i) => (i === index ? { ...(isPlainObject(l) ? l : {}), color } : l)))),
       gallery)
   })
   return h('div', { class: 'banner-editor' },
@@ -102,10 +107,11 @@ function banner(store, path, value, item) {
 function firework(store, path, value) {
   const effects = Array.isArray(value?.effects) ? value.effects : []
   const power = numberOf(value?.power, 1)
-  const liveEffects = () => store.get(path)?.effects ?? effects
-  const set = (next, quiet = false) => store.set(path, { ...store.get(path), ...next }, quiet)
-  const burst = (effect, index) => {
-    const put = (change, quiet = false) => set({ effects: liveEffects().map((e, i) => (i === index ? { ...e, ...change } : e)) }, quiet)
+  const liveEffects = () => { const cur = store.get(path)?.effects; return Array.isArray(cur) ? cur : effects }
+  const set = (next, quiet = false) => { const cur = store.get(path); store.set(path, { ...(isPlainObject(cur) ? cur : {}), ...next }, quiet) }
+  const burst = (rawEffect, index) => {
+    const effect = isPlainObject(rawEffect) ? rawEffect : {}
+    const put = (change, quiet = false) => set({ effects: liveEffects().map((e, i) => (i === index ? { ...(isPlainObject(e) ? e : {}), ...change } : e)) }, quiet)
     const colors = Array.isArray(effect.colors) ? effect.colors : []
     const fade = Array.isArray(effect.fade) ? effect.fade : []
     return h('div', { class: 'burst' },
@@ -123,7 +129,7 @@ function firework(store, path, value) {
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: effect.trail === true, onchange: (e) => put({ trail: e.target.checked }) }), 'Leaves a trail')))
   }
   const rocket = h('input', { type: 'number', min: 0, max: 127, step: 1, value: power, class: 'power', 'aria-label': 'Flight duration' })
-  rocket.addEventListener('input', () => { if (rocket.value !== '') set({ power: Number(rocket.value) }, true) })
+  rocket.addEventListener('input', () => { const n = parseSafeNumber(rocket.value, true); if (n !== null) set({ power: n }, true) })
   return h('div', { class: 'firework-editor' },
     h('div', { class: 'burst-row' }, h('label', { title: 'How long a rocket flies before it bursts, 1 to 3' }, h('span', { class: 'muted' }, 'Flight '), rocket), h('small', { class: 'muted' }, 'for a rocket; a star shows its first burst')),
     effects.map(burst),
@@ -145,7 +151,7 @@ const EDITORS = {
   'Item.fish': Object.assign((store, path, value, item) => fishEditor(store, path, value, item), { block: true }),
   'Item.trim': Object.assign((store, path, value, item) => trimEditor(store, path, value, item), { block: true }),
   'Menu.matrix': Object.assign((store, path, value, menu) => matrixEditor(store, path, value, menu), { block: true }),
-  'Item.color': (store, path, value) => colorBox(value, (v) => (v === '' ? store.remove(path) : store.set(path, v, true))),
+  'Item.color': (store, path, value) => colorBox(value, (v) => (v === '' ? store.remove(path, true) : store.set(path, v, true))),
 }
 
 /** The editor for [field] (a field of the schema with its `owner`), or null: a function `(store, path, value, item) => element`. */

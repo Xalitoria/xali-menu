@@ -1,6 +1,8 @@
 // A menu file may write a few things the easy way, and the plugin reads them as the one way: a single value where a list is expected (`slots = 5`), an enum in
 // any case (`rarity = epic`), a number or a switch as text (`slot = "3"`). The editor works with the one way only, so a menu is put into it as it comes in.
 
+import { parseSafeNumber } from './shared/util.js'
+
 /**
  * @param {import('./schema.js').Schema} schema
  * @param {*} menu
@@ -24,8 +26,8 @@ function walk(schema, type, value) {
       const found = typeof value === 'string' ? type.values.find((v) => v.toLowerCase() === value.toLowerCase()) : undefined
       return found ?? value
     }
-    case 'int': return typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? Number(value) : value
-    case 'number': return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value
+    case 'int': return typeof value === 'string' ? (parseSafeNumber(value, true) ?? value) : value
+    case 'number': return typeof value === 'string' ? (parseSafeNumber(value) ?? value) : value
     case 'boolean': return value === 'true' ? true : value === 'false' ? false : value
     default: return value
   }

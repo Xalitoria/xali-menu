@@ -81,13 +81,19 @@ class Storage private constructor(val source: HikariDataSource, prefix: String) 
         /** The SQLite file [config] names, under [folder]. */
         fun sqlite(folder: Path, config: DatabaseConfig): Storage {
             DatabaseConfig.checkPrefix(config.tablePrefix)
-            folder.createDirectories()
-            val hikari = HikariConfig()
-            hikari.jdbcUrl = "jdbc:sqlite:${folder.resolve(config.sqlite.filename).toAbsolutePath()}"
-            hikari.driverClassName = "org.sqlite.JDBC"
-            // SQLite takes one writer at a time.
-            hikari.maximumPoolSize = 1
-            hikari.poolName = "XaliMenu-SQLite"
+            val filename = config.sqlite.filename
+            require(filename.isNotBlank() && '?' !in filename) { "database.sqlite.filename must be a valid relative path without '?'" }
+            val base = folder.toAbsolutePath().normalize()
+            val dbPath = base.resolve(filename).normalize()
+            require(dbPath.startsWith(base) && dbPath != base) { "database.sqlite.filename must stay inside the plugin data folder" }
+            dbPath.parent?.createDirectories()
+            val hikari = HikariConfig().apply {
+                jdbcUrl = "jdbc:sqlite:$dbPath"
+                driverClassName = "org.sqlite.JDBC"
+                // SQLite takes one writer at a time.
+                maximumPoolSize = 1
+                poolName = "XaliMenu-SQLite"
+            }
             return Storage(HikariDataSource(hikari), config.tablePrefix)
         }
 
@@ -100,18 +106,19 @@ class Storage private constructor(val source: HikariDataSource, prefix: String) 
             DatabaseConfig.checkPrefix(config.tablePrefix)
             val mysql = config.mysql
             val type = config.databaseType
-            val hikari = HikariConfig()
-            hikari.jdbcUrl = mysql.jdbcUrl(type)
-            hikari.driverClassName = mysql.driverClass(type)
-            hikari.username = mysql.username
-            hikari.password = mysql.password
-            hikari.maximumPoolSize = mysql.poolSize.coerceAtLeast(1)
-            hikari.minimumIdle = hikari.maximumPoolSize.coerceAtMost(2)
-            // Not failing when the pool is made is what keeps the server from waiting on a database that is down.
-            hikari.initializationFailTimeout = -1
-            hikari.connectionTimeout = 5_000
-            hikari.keepaliveTime = 60_000
-            hikari.poolName = "XaliMenu-Database"
+            val hikari = HikariConfig().apply {
+                jdbcUrl = mysql.jdbcUrl(type)
+                driverClassName = mysql.driverClass(type)
+                username = mysql.username
+                password = mysql.password
+                maximumPoolSize = mysql.poolSize.coerceAtLeast(1)
+                minimumIdle = maximumPoolSize.coerceAtMost(2)
+                // Not failing when the pool is made is what keeps the server from waiting on a database that is down.
+                initializationFailTimeout = -1
+                connectionTimeout = 5_000
+                keepaliveTime = 60_000
+                poolName = "XaliMenu-Database"
+            }
             return Storage(HikariDataSource(hikari), config.tablePrefix)
         }
 

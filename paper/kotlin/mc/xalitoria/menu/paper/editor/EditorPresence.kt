@@ -45,12 +45,20 @@ internal class EditorPresence(
     /** Records a heartbeat for [beat] and returns every currently active collaborator (including self, marked with [PeerInfo.self]). */
     @Synchronized
     fun update(beat: Beat): List<PeerInfo> {
-        val id = cleanId(beat.clientId) ?: return emptyList()
+        val id = cleanId(beat.clientId) ?: return []
         val time = now()
         prune(time)
         val existing = entries[id]
-        val color = existing?.color ?: pickColor()
-        val displayName = resolveName(id, beat.name, beat.inGame)
+        val color = existing?.color ?: run {
+            val used = entries.values.mapTo(HashSet()) { it.color }
+            PALETTE.firstOrNull { it !in used } ?: PALETTE[entries.size % PALETTE.size]
+        }
+        val cleaned = beat.name?.filter { !it.isISOControl() && it != '§' && it != '&' }?.trim()?.take(32).orEmpty()
+        val displayName = when {
+            beat.inGame && cleaned.isNotEmpty() -> cleaned
+            cleaned.isNotEmpty() && !cleaned.equals("guest", ignoreCase = true) -> cleaned
+            else -> anonNames.computeIfAbsent(id) { "Anonymous #${anonCounter.incrementAndGet()}" }
+        }
         if (existing == null && entries.size >= MAX_PEERS) {
             val oldest = entries.entries.minByOrNull { it.value.seenAt }?.key
             if (oldest != null) {
@@ -101,18 +109,6 @@ internal class EditorPresence(
             entries.remove(key)
             anonNames.remove(key)
         }
-    }
-
-    private fun pickColor(): String {
-        val used = entries.values.map { it.color }.toSet()
-        return PALETTE.firstOrNull { it !in used } ?: PALETTE[entries.size % PALETTE.size]
-    }
-
-    private fun resolveName(id: String, raw: String?, inGame: Boolean): String {
-        val cleaned = raw?.filter { !it.isISOControl() && it != '§' && it != '&' }?.trim()?.take(32).orEmpty()
-        if (inGame && cleaned.isNotEmpty()) return cleaned
-        if (cleaned.isNotEmpty() && !cleaned.equals("guest", ignoreCase = true)) return cleaned
-        return anonNames.computeIfAbsent(id) { "Anonymous #${anonCounter.incrementAndGet()}" }
     }
 
     private fun snapshot(selfId: String): List<PeerInfo> = entries.values

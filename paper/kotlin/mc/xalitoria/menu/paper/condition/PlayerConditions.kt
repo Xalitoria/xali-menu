@@ -1,10 +1,8 @@
 package mc.xalitoria.menu.paper.condition
 
-import net.xalitoria.menu.model.Within
-import net.xalitoria.menu.model.WithinRange
+import com.xalitoria.util.paper.isVisibleTo
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import com.xalitoria.util.bukkit.isVisibleTo
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.XaliMenu.Companion.debug
 import mc.xalitoria.menu.paper.action.Inventory
@@ -13,11 +11,14 @@ import mc.xalitoria.menu.paper.runtime.Clients
 import net.xalitoria.menu.Condition
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.Scope
+import net.xalitoria.menu.Variable
 import net.xalitoria.menu.model.ClientEdition
 import net.xalitoria.menu.model.DeviceKind
 import net.xalitoria.menu.model.DeviceOs
 import net.xalitoria.menu.model.InputMode
 import net.xalitoria.menu.model.UiProfile
+import net.xalitoria.menu.model.Within
+import net.xalitoria.menu.model.WithinRange
 import org.bukkit.GameMode
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
@@ -49,7 +50,7 @@ object PlayerConditions {
      * limit. A limit that is not a number never lets anything through.
      */
     fun within(ctx: MenuContext, value: Double, min: String?, max: String?): Boolean {
-        fun limit(text: String?): BigDecimal? = text?.let { net.xalitoria.menu.Variable.parseNumber(ctx.parse(it)) }
+        fun limit(text: String?): BigDecimal? = text?.let { Variable.parseNumber(ctx.parse(it)) }
         val low = limit(min)
         val high = limit(max)
         if (min != null && low == null || max != null && high == null) return false

@@ -11,10 +11,17 @@ ws=$(cd "$here/../.." && pwd)
 dir=${XM_DIR:-/tmp/xm-live}
 port=${XM_PORT:-25599}
 # The java of this machine; JAVA_HOME is used when it points at a JDK.
-[ -x "${JAVA_HOME:-}/bin/java" ] || export JAVA_HOME=/opt/openjdk-bin-25
+if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
+  for cand in /opt/openjdk-bin-25 "$HOME"/.jdks/*25* "$HOME"/.jdks/*26* "$HOME"/.jdks/*; do
+    if [ -x "$cand/bin/java" ]; then
+      export JAVA_HOME="$cand"
+      break
+    fi
+  done
+fi
 
 echo "== building the plugin and the libraries it loads at start"
-(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:paper:jar :util:common:jar :util:color:jar :util:paper:generatePomFileForMavenJavaPublication :util:common:generatePomFileForMavenJavaPublication :util:color:generatePomFileForMavenJavaPublication)
+(cd "$ws" && ./gradlew --offline -q :menu:paper:shadowJar :util:paper:jar :util:common:jar :util:strings:jar :util:color:jar :util:paper:generatePomFileForMavenJavaPublication :util:common:generatePomFileForMavenJavaPublication :util:strings:generatePomFileForMavenJavaPublication :util:color:generatePomFileForMavenJavaPublication)
 # The newest jar: older versions may still be there from earlier builds.
 plugin=$(ls -t "$ws"/build/libs/menu/xali-menu-*-paper.jar | head -1)
 util_version=$(unzip -p "$plugin" loader.json | grep -o 'com.xalitoria.util:paper:[0-9.]*' | cut -d: -f3)
@@ -46,12 +53,20 @@ server="$dir/server"
 mkdir -p "$server/plugins/XaliMenu/menus"
 src="$ws/run/folia"
 [ -d "$src" ] || { echo "no dev server in $src to copy the Folia jar from" >&2; exit 1; }
+rm -f "$server"/folia-*.jar "$server"/paper-*.jar
 if [ -n "${XM_PAPER:-}" ]; then
   # A Paper jar instead (for plugins that don't run on Folia): it fetches its own libraries on the first start.
   cp "$XM_PAPER" "$server/"
 else
-  for item in folia-*.jar libraries versions cache config bukkit.yml spigot.yml; do
-    [ -e "$server/$item" ] || cp -r "$src"/$item "$server"/
+  if [ -n "${XM_VERSION:-}" ]; then
+    folia_jar=$(ls -v "$src"/folia-"${XM_VERSION}"*.jar 2>/dev/null | tail -1 || true)
+  else
+    folia_jar=$(ls -v "$src"/folia-26.*.jar "$src"/folia-*.jar 2>/dev/null | tail -1 || true)
+  fi
+  [ -n "$folia_jar" ] && [ -f "$folia_jar" ] || { echo "no matching Folia jar in $src (set XM_VERSION or XM_PAPER)" >&2; exit 1; }
+  cp "$folia_jar" "$server/"
+  for item in libraries versions cache config bukkit.yml spigot.yml; do
+    [ -e "$server/$item" ] || [ ! -e "$src/$item" ] || cp -r "$src/$item" "$server"/
   done
 fi
 cp "$src"/server.properties "$server/server.properties"
@@ -109,7 +124,7 @@ if [ -n "${XM_ESSENTIALS:-}" ]; then
 fi
 # XM_EDITOR=1 turns the web editor's endpoint on (port XM_EDITOR_PORT, default 8123; XM_EDITOR_PACK is the pack zip to show).
 # XM_PACK_URL=<url> sets editor.pack-url, the address the pack is hosted at.
-# XM_RELAY=<url> sets editor.relay.url, for /xmenu share (run the relay with `node menu/relay/relay.js`).
+# XM_RELAY=<url> sets editor.relay.url, for /xmenu share (run the relay with `node web/relay/relay.js`).
 # XM_GLYPHS=<folder> copies a glyphs folder of Nexo or Oraxen to the server, for the glyph names the editor lists.
 if [ -n "${XM_EDITOR:-}${XM_RELAY:-}" ]; then
   mkdir -p "$server/plugins/XaliMenu"
@@ -122,34 +137,47 @@ fi
 if [ -n "${XM_GLYPHS:-}" ]; then mkdir -p "$server/plugins/Nexo" && cp -r "$XM_GLYPHS" "$server/plugins/Nexo/glyphs"; fi
 cp -r "$here"/menus/. "$server/plugins/XaliMenu/menus/"
 
-# The plugin asks for util $util_version, which is only published once released; give the server the ones just built.
-for entry in "com/xalitoria/util:paper" "com/xalitoria/util:common" "com/xalitoria:color"; do
-  group_path=${entry%%:*}
-  module=${entry#*:}
-  if [ "$module" = color ]; then
-    # The version of color that util:common's own pom asks for.
-    version=$(python3 - "$ws/util/common/build/publications/mavenJava/pom-default.xml" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-print(re.search(r'<artifactId>color</artifactId>\s*<version>([^<]+)</version>', text).group(1))
+# The plugin asks for util $util_version, which is only published once released; give the server the ones just built: every
+# com.xalitoria.util artifact the plugin's loader.json names, and the ones their poms name in turn.
+python3 - "$ws" "$plugin" "$server/libraries" <<'PY'
+import json, os, re, shutil, sys, zipfile
+ws, plugin_jar, libs = sys.argv[1], sys.argv[2], sys.argv[3]
+with zipfile.ZipFile(plugin_jar) as zf:
+    loader = json.loads(zf.read('loader.json').decode('utf-8'))
+queue = []
+for dep in loader.get('dependencies', []):
+    parts = dep.split(':')
+    if len(parts) == 3 and parts[0] == 'com.xalitoria.util':
+        queue.append((parts[1], parts[2]))
+seen = set()
+staged = []
+while queue:
+    mod, ver = queue.pop(0)
+    if (mod, ver) in seen:
+        continue
+    seen.add((mod, ver))
+    # The jars of the modules are collected in build/libs/<repository> of the workspace, not in the module's own build folder.
+    jar = os.path.join(ws, 'build', 'libs', 'util', f'xali-util-{mod}-{ver}.jar')
+    pom = os.path.join(ws, 'util', mod, 'build', 'publications', 'mavenJava', 'pom-default.xml')
+    if not (os.path.isfile(jar) and os.path.isfile(pom)):
+        sys.exit(f'no {jar} or {pom}: the workspace did not build util {mod} {ver}')
+    target = os.path.join(libs, 'com', 'xalitoria', 'util', mod, ver)
+    os.makedirs(target, exist_ok=True)
+    shutil.copy2(jar, os.path.join(target, f'{mod}-{ver}.jar'))
+    with open(pom, encoding='utf-8') as fh:
+        pom_text = fh.read()
+    # Only the artifact's own <version> (the first one) is renamed; the dependencies keep theirs.
+    with open(os.path.join(target, f'{mod}-{ver}.pom'), 'w', encoding='utf-8') as fh:
+        fh.write(re.sub(r'<version>[^<]*</version>', f'<version>{ver}</version>', pom_text, count=1))
+    # Remove any negative Aether .lastUpdated markers so the staged artifact is picked up immediately.
+    for fn in os.listdir(target):
+        if fn.endswith('.lastUpdated'):
+            os.remove(os.path.join(target, fn))
+    with open(os.path.join(target, '_remote.repositories'), 'w', encoding='utf-8') as fh:
+        fh.write(f'{mod}-{ver}.jar>xalitoria-releases=\n{mod}-{ver}.pom>xalitoria-releases=\n')
+    staged.append(f'{mod}:{ver}')
+    for m in re.finditer(r'<groupId>com\.xalitoria\.util</groupId>\s*<artifactId>([^<]+)</artifactId>\s*<version>([^<]+)</version>', pom_text):
+        queue.append((m.group(1), m.group(2)))
+print('staged util libraries:', ', '.join(staged))
 PY
-)
-  else
-    version=$util_version
-  fi
-  project="util/$module"
-  jar="$ws/build/libs/util/xali-util-$module-$version.jar"
-  # The jars of the modules are collected in build/libs/<repository> of the workspace, not in the module's own build folder.
-  [ -f "$jar" ] || { echo "no $jar: the workspace did not build $module $version" >&2; exit 1; }
-  target="$server/libraries/$group_path/$module/$version"
-  mkdir -p "$target"
-  cp "$jar" "$target/$module-$version.jar"
-  # Only the artifact's own <version> (the first one) is renamed; the dependencies keep theirs.
-  python3 - "$ws/$project/build/publications/mavenJava/pom-default.xml" "$target/$module-$version.pom" "$version" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-open(sys.argv[2], 'w').write(re.sub(r'<version>[^<]*</version>', '<version>%s</version>' % sys.argv[3], text, count=1))
-PY
-  printf '%s-%s.jar>xalitoria-releases=\n%s-%s.pom>xalitoria-releases=\n' "$module" "$version" "$module" "$version" > "$target/_remote.repositories"
-done
 echo "done: $dir. Start the server with menu/live/server.sh start, run a bot with node $dir/bot/act.js"

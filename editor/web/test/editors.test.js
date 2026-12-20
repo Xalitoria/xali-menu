@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { hexOf, label, DYES, SHAPES, editorFor } from '../src/editors.js'
-import { fireworkColor } from '../src/itemrender.js'
+import { fireworkColor } from '../src/shared/itemrender.js'
 import { roman, levelOf, amplifierOf, secondsOf, ticksOf, clock, effectOf, OPERATIONS } from '../src/effects.js'
 import { shanks, TOOL_TAGS, isArmor } from '../src/itemeditors.js'
 

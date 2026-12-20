@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Zip } from '../src/zip.js'
-import { readFonts, flatten, spaces, shift, placed, key } from '../src/fonts.js'
+import { Zip } from '../src/shared/zip.js'
+import { readFonts, flatten, spaces, shift, placed, key } from '../src/shared/fonts.js'
 
 test('shift uses the biggest steps first and says what is left', () => {
   const advances = new Map([['a', -1], ['b', -2], ['c', -4], ['d', -8], ['e', -16], ['f', -32], ['p', 1], ['q', 8]])

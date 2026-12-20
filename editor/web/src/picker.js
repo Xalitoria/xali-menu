@@ -2,9 +2,9 @@
 // of the server, with their pictures. What is typed is the value whether or not it is in the list (a head, a texture, an item of a plugin the
 // editor cannot list); the list is only a shortcut.
 
-import { h, fill } from './dom.js'
+import { h, fill } from './shared/dom.js'
 import { search } from './catalog.js'
-import { icon } from './icons.js'
+import { icon } from './shared/icons.js'
 import { services, catalog } from './services.js'
 
 const MORE = 60
@@ -77,7 +77,7 @@ export function materialPicker({ value = '', placeholder = '', commit }) {
     if (e.key === 'ArrowDown') { e.preventDefault(); if (list.hidden) open(); active = Math.min(shown.length - 1, active + 1); mark() }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark() }
     else if (e.key === 'Enter' && !list.hidden && shown[active]) { e.preventDefault(); choose(shown[active].id) }
-    else if (e.key === 'Escape') close()
+    else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); close() }
   })
   return box
 }

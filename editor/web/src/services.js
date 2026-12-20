@@ -1,11 +1,11 @@
 // The things that draw with the files of the game, made together so that they all see the same resource pack: when the pack changes,
 // everything is made again.
 
-import { Assets, setMinecraftVersion } from './assets.js'
-import { Text } from './text.js'
-import { WindowView } from './window.js'
-import { ItemRenderer } from './itemrender.js'
-import { settings as iconSettings } from './icons.js'
+import { Assets, setMinecraftVersion } from './shared/assets.js'
+import { Text } from './shared/text.js'
+import { WindowView } from './shared/window.js'
+import { ItemRenderer } from './shared/itemrender.js'
+import { settings as iconSettings } from './shared/icons.js'
 import { loadCatalog } from './catalog.js'
 import { loadRegistries } from './registry.js'
 
@@ -51,7 +51,11 @@ export function configure(pack = null, version = services.version) {
     if (services.assets !== assets) return
     loadRegistries(lang ?? {})
     services.onRegistries?.()
-  }).catch(() => { loadRegistries({}); services.onRegistries?.() })
+  }).catch(() => {
+    if (services.assets !== assets) return
+    loadRegistries({})
+    services.onRegistries?.()
+  })
 }
 
 configure(null)

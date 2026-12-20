@@ -1,11 +1,15 @@
 package mc.xalitoria.menu.paper
 
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.localeOf
-import com.xalitoria.util.bukkit.coroutineScope
+import com.xalitoria.util.paper.coroutineScope
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.config.logConfigError
-import com.xalitoria.util.message.*
+import com.xalitoria.util.message.info
+import com.xalitoria.util.message.pass
+import com.xalitoria.util.message.warn
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.formatArgs
+import com.xalitoria.util.strings.localeOf
+import com.xalitoria.util.strings.verbatim
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -13,6 +17,8 @@ import kotlinx.coroutines.runBlocking
 import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.api.ApiImpl
 import mc.xalitoria.menu.paper.api.TypeRegistry
+import mc.xalitoria.menu.paper.bedrock.BedrockForms
+import mc.xalitoria.menu.paper.bedrock.ClientProfile
 import mc.xalitoria.menu.paper.catalog.Catalogs
 import mc.xalitoria.menu.paper.command.MenuCommand
 import mc.xalitoria.menu.paper.command.OpenCommands
@@ -23,18 +29,21 @@ import mc.xalitoria.menu.paper.config.MainConfig
 import mc.xalitoria.menu.paper.config.MessageConfig
 import mc.xalitoria.menu.paper.editor.EditorRelay
 import mc.xalitoria.menu.paper.editor.EditorServer
+import mc.xalitoria.menu.paper.editor.EditorSessions
 import mc.xalitoria.menu.paper.extension.Extensions
 import mc.xalitoria.menu.paper.extension.PluginHost
-import mc.xalitoria.menu.paper.editor.EditorSessions
-import mc.xalitoria.menu.paper.bedrock.BedrockForms
-import mc.xalitoria.menu.paper.bedrock.ClientProfile
 import mc.xalitoria.menu.paper.hook.BedrockHooks
 import mc.xalitoria.menu.paper.hook.Economy
 import mc.xalitoria.menu.paper.hook.FancyNpcs
 import mc.xalitoria.menu.paper.hook.HeadDatabaseSource
 import mc.xalitoria.menu.paper.hook.Heads
+import mc.xalitoria.menu.paper.hook.ItemsAdderAlias
+import mc.xalitoria.menu.paper.hook.ItemsAdderListener
 import mc.xalitoria.menu.paper.hook.ItemsAdderSource
+import mc.xalitoria.menu.paper.hook.ItemsAdderTags
+import mc.xalitoria.menu.paper.hook.NexoListener
 import mc.xalitoria.menu.paper.hook.NexoSource
+import mc.xalitoria.menu.paper.hook.NexoTags
 import mc.xalitoria.menu.paper.hook.Regions
 import mc.xalitoria.menu.paper.hook.Skins
 import mc.xalitoria.menu.paper.runtime.ActionRunner
@@ -48,6 +57,7 @@ import mc.xalitoria.menu.paper.runtime.Dialogs
 import mc.xalitoria.menu.paper.runtime.Inputs
 import mc.xalitoria.menu.paper.runtime.ItemFactory
 import mc.xalitoria.menu.paper.runtime.LoadedMenu
+import mc.xalitoria.menu.paper.runtime.MenuClicks
 import mc.xalitoria.menu.paper.runtime.MenuListener
 import mc.xalitoria.menu.paper.runtime.MenuManager
 import mc.xalitoria.menu.paper.runtime.PluginListener
@@ -164,7 +174,11 @@ class XaliMenu : JavaPlugin() {
             return
         }
         try {
-            loadMessages()
+            messageConfig = YamlFile(
+                languageFile(config.data.language),
+                MessageConfig.serializer(),
+                ::MessageConfig,
+            ).also { it.load() }
         } catch (e: Exception) {
             logger.logConfigError(
                 e,
@@ -198,13 +212,13 @@ class XaliMenu : JavaPlugin() {
         val hasItemsAdder = pm.isPluginEnabled("ItemsAdder")
         if (hasItemsAdder) {
             registry.addSource(null, ItemsAdderSource())
-            registry.addSource(null, mc.xalitoria.menu.paper.hook.ItemsAdderAlias())
-            mc.xalitoria.menu.paper.hook.ItemsAdderTags.enabled = true
+            registry.addSource(null, ItemsAdderAlias())
+            ItemsAdderTags.enabled = true
         }
         val hasNexo = pm.isPluginEnabled("Nexo")
         if (hasNexo) {
             registry.addSource(null, NexoSource())
-            mc.xalitoria.menu.paper.hook.NexoTags.enabled = true
+            NexoTags.enabled = true
         }
         val hdb = if (pm.isPluginEnabled("HeadDatabase")) HeadDatabaseSource().also { registry.addSource(null, it) } else null
         heads = Heads(this, pm.isPluginEnabled("SkinsRestorer"), { hdb?.texture(it) })
@@ -220,7 +234,13 @@ class XaliMenu : JavaPlugin() {
         server.messenger.registerOutgoingPluginChannel(this, "BungeeCord")
         server.servicesManager.register(XaliMenuApi::class.java, api, this, ServicePriority.Normal)
 
-        saveExampleMenu()
+        val menusDir = dataPath.resolve("menus")
+        if (!menusDir.exists()) {
+            menusDir.createDirectories()
+            for (example in ["example.conf", "example-pages.conf"]) {
+                getResource(example)?.use { Files.copy(it, menusDir.resolve(example)) }
+            }
+        }
         val viaNote = Clients.viaSummary()?.let { "; via: $it" }.orEmpty()
         logger info "Item sources: ${registry.sources.keys.ifEmpty { listOf("none") }.joinToString()}; economy: ${if (economyHook.available) "yes" else "no"}; skins: ${if (pm.isPluginEnabled("SkinsRestorer")) "SkinsRestorer" else "Mojang"}; player inventory: ${screens.name ?: "off (needs PacketEvents or ProtocolLib)"}; bedrock: ${bedrockForms.name ?: "off (needs Floodgate or Geyser)"}$viaNote"
         expansion = VariableExpansion(this).also { it.register() }
@@ -246,7 +266,7 @@ class XaliMenu : JavaPlugin() {
         server.onlinePlayers.forEach { player ->
             player.scheduler.run(this, {
                 anvils.sweep(player)
-                mc.xalitoria.menu.paper.runtime.MenuClicks.sweepDisplayItems(player)
+                MenuClicks.sweepDisplayItems(player)
                 heads.remember(player)
             }, null)
         }
@@ -292,8 +312,8 @@ class XaliMenu : JavaPlugin() {
         }
         startEditor()
         // Register async pack-reload listeners only after items, menus, and editor are initialized.
-        if (hasItemsAdder) pm.registerEvents(mc.xalitoria.menu.paper.hook.ItemsAdderListener(this), this)
-        if (hasNexo) pm.registerEvents(mc.xalitoria.menu.paper.hook.NexoListener(this), this)
+        if (hasItemsAdder) pm.registerEvents(ItemsAdderListener(this), this)
+        if (hasNexo) pm.registerEvents(NexoListener(this), this)
         server.globalRegionScheduler.runDelayed(this, { if (!menus.isLoaded) listener.start() }, 40)
 
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
@@ -331,17 +351,16 @@ class XaliMenu : JavaPlugin() {
         try {
             nextConfig.loadValidated(MainConfig::validate)
             nextMessages = YamlFile(
-                dataPath.resolve("language", nextConfig.data.language + ".yml"),
+                languageFile(nextConfig.data.language),
                 MessageConfig.serializer(),
                 ::MessageConfig,
             ).also { it.load() }
         } catch (e: Exception) {
-            val formatted = logger.logConfigError(
+            return logger.logConfigError(
                 e,
                 debug = config.data.debug,
                 hint = "Keeping previous configuration. Fix the file and run /xmenu reload (set `debug: true` in config.yml for stack traces).",
-            )
-            return formatted.summary
+            ).summary
         }
         config = nextConfig
         messageConfig = nextMessages
@@ -353,11 +372,24 @@ class XaliMenu : JavaPlugin() {
         startEditor()
         val before = OpenCommands.registered
         logger pass messageConfig.data.commands.menu.loaded(filler, menus.load())
-        val changed = menus.registered().keys.symmetricDifference(before)
+        val after = menus.registered().keys
+        val changed = (after - before) + (before - after)
         if (changed.isNotEmpty()) logger warn messageConfig.data.commands.menu.commandsChanged(filler, changed.joinToString { "/$it" })
         debug("Reloaded: language={0}", config.data.language)
         logger.pass(messageConfig.data.commands.reload.pass)
         return null
+    }
+
+    private fun languageFile(language: String): java.nio.file.Path {
+        require(language.isNotBlank() && '/' !in language && '\\' !in language && ".." !in language) {
+            "language must be a simple filename inside language/ (got '$language')"
+        }
+        val dir = dataPath.resolve("language").toAbsolutePath().normalize()
+        val file = dir.resolve("$language.yml").normalize()
+        require(file.startsWith(dir) && file.parent == dir) {
+            "language path must stay inside language/ (got '$language')"
+        }
+        return file
     }
 
     /** Starts or stops the editor endpoint to match `editor.enabled`; a changed address or port takes effect here too. */
@@ -370,33 +402,11 @@ class XaliMenu : JavaPlugin() {
         else logger info "The menu editor listens on ${settings.host}:${settings.port}; /xmenu edit prints a link for it."
     }
 
-    /** The first start has no menus, so two are written to show the format. */
-    private fun saveExampleMenu() {
-        val directory = dataPath.resolve("menus")
-        if (directory.exists()) return
-        directory.createDirectories()
-        for (example in listOf("example.conf", "example-pages.conf")) {
-            getResource(example)?.use { Files.copy(it, directory.resolve(example)) }
-        }
-    }
-
-    /** The messages file is named by the configuration, so a new language means a new file, not a reload of the old. */
-    private fun loadMessages() {
-        messageConfig = YamlFile(
-            dataPath.resolve("language", config.data.language + ".yml"),
-            MessageConfig.serializer(),
-            ::MessageConfig,
-        )
-        messageConfig.load()
-    }
-
     private fun applyDebug() {
         debugger =
             if (config.data.debug) { message: String, args: Array<out Any?> -> logger.info(message.formatArgs(*args)) }
             else { message: String, args: Array<out Any?> -> }
     }
-
-    private fun <T> Set<T>.symmetricDifference(other: Set<T>): Set<T> = (this - other) + (other - this)
 
     companion object {
         internal lateinit var INSTANCE: XaliMenu
@@ -407,6 +417,6 @@ class XaliMenu : JavaPlugin() {
         val economy: Economy? get() = if (::INSTANCE.isInitialized) INSTANCE.economyHook else null
 
         /** The menus the running plugin has loaded; none where there is no plugin, as in a unit test. */
-        fun loadedMenus(): Collection<LoadedMenu> = if (::INSTANCE.isInitialized && INSTANCE::menus.isInitialized) INSTANCE.menus.menus else emptyList()
+        fun loadedMenus(): Collection<LoadedMenu> = if (::INSTANCE.isInitialized && INSTANCE::menus.isInitialized) INSTANCE.menus.menus else []
     }
 }

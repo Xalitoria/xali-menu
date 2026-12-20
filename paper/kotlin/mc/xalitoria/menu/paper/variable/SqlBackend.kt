@@ -8,13 +8,13 @@ import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.plus
-import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 import java.math.BigDecimal
+import java.net.SocketException
 import java.sql.SQLNonTransientConnectionException
 import java.sql.SQLRecoverableException
 import java.sql.SQLTransientException
@@ -71,7 +71,8 @@ internal class SqlBackend(private val storage: Storage) {
     fun read(key: Key): Row? = transaction(storage.database) { find(key, lock = false) }
 
     fun execute(write: Write): Row? = transaction(storage.database) {
-        val rev = nextRevision()
+        revision.update({ revision.id eq Storage.ROW }) { it[rev] = rev + 1L }
+        val rev = revision.selectAll().where { revision.id eq Storage.ROW }.single()[revision.rev]
         val now = System.currentTimeMillis()
         val key = write.key
         val current = find(key, lock = true)
@@ -92,12 +93,6 @@ internal class SqlBackend(private val storage: Storage) {
                 if (next == null) live else store(Row(key, Variable.format(next), live?.expiry, false, rev), now)
             }
         }
-    }
-
-    /** Takes the turn, and with it the next revision. */
-    private fun JdbcTransaction.nextRevision(): Long {
-        revision.update({ revision.id eq Storage.ROW }) { it[rev] = rev + 1L }
-        return revision.selectAll().where { revision.id eq Storage.ROW }.single()[revision.rev]
     }
 
     private fun find(key: Key, lock: Boolean): Row? =
@@ -132,5 +127,5 @@ internal class SqlBackend(private val storage: Storage) {
 
 /** Whether trying again later could work: the database is away or busy, rather than the statement being wrong. */
 internal fun Throwable.isTransient(): Boolean = generateSequence(this) { it.cause }.any {
-    it is SQLTransientException || it is SQLRecoverableException || it is SQLNonTransientConnectionException || it is java.net.SocketException
+    it is SQLTransientException || it is SQLRecoverableException || it is SQLNonTransientConnectionException || it is SocketException
 }

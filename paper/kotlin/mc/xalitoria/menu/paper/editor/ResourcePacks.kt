@@ -1,13 +1,26 @@
 package mc.xalitoria.menu.paper.editor
 
 import io.papermc.paper.datacomponent.DataComponentTypes
+import io.papermc.paper.registry.RegistryAccess
+import io.papermc.paper.registry.RegistryKey
 import mc.xalitoria.menu.paper.XaliMenu
+import mc.xalitoria.menu.paper.hook.ItemsAdderHost
+import mc.xalitoria.menu.paper.hook.ListsItems
+import mc.xalitoria.menu.paper.hook.NexoPackHost
+import org.bukkit.Bukkit
+import org.bukkit.Keyed
+import org.bukkit.Material
+import org.bukkit.NamespacedKey
+import org.bukkit.Registry
+import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.configuration.file.YamlConfiguration
+import org.bukkit.inventory.ItemStack
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.extension
 
 /**
@@ -24,11 +37,10 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
      * Ids are what follows the prefix.
      */
     fun catalog(): ItemCatalog {
-        val vanilla = io.papermc.paper.registry.RegistryAccess.registryAccess().getRegistry(io.papermc.paper.registry.RegistryKey.ITEM)
-            .map { it.key().value() }.sorted()
-        val custom = plugin.registry.sources.entries.mapNotNull { entry ->
-            val ids = (entry.value as? mc.xalitoria.menu.paper.hook.ListsItems)?.let { runCatching { it.ids() }.getOrNull() } ?: return@mapNotNull null
-            entry.key to ids
+        val vanilla = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).map { it.key().value() }.sorted()
+        val custom = plugin.registry.sources.entries.mapNotNull { (key, value) ->
+            val ids = (value as? ListsItems)?.let { runCatching { it.ids() }.getOrNull() } ?: return@mapNotNull null
+            key to ids
         }.toMap()
         return ItemCatalog(vanilla, custom)
     }
@@ -36,28 +48,28 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     /** Live game registries directly from the running server (including datapack entries), for the editor's dropdowns. */
     fun registries(): Map<String, List<String>> {
         val staticBuilt = cachedRegistries ?: run {
-            val access = io.papermc.paper.registry.RegistryAccess.registryAccess()
-            fun <T : org.bukkit.Keyed> keys(key: io.papermc.paper.registry.RegistryKey<T>): List<String> =
+            val access = RegistryAccess.registryAccess()
+            fun <T : Keyed> keys(key: RegistryKey<T>): List<String> =
                 runCatching { access.getRegistry(key).map { it.key().value() }.sorted() }.getOrDefault(emptyList())
-            val particles = runCatching { org.bukkit.Registry.PARTICLE_TYPE.map { it.key.key }.sorted() }.getOrDefault(emptyList())
+            val particles = runCatching { Registry.PARTICLE_TYPE.map { it.key.key }.sorted() }.getOrDefault(emptyList())
             val blocks = runCatching {
-                org.bukkit.Material.entries.filter { it.isBlock && !it.isLegacy }.map { it.key.key }.sorted()
+                Material.entries.filter { it.isBlock && !it.isLegacy }.map { it.key.key }.sorted()
             }.getOrDefault(emptyList())
             mapOf(
-                "sound" to keys(io.papermc.paper.registry.RegistryKey.SOUND_EVENT),
-                "particle" to particles,
-                "enchantment" to keys(io.papermc.paper.registry.RegistryKey.ENCHANTMENT),
-                "effect" to keys(io.papermc.paper.registry.RegistryKey.MOB_EFFECT),
-                "attribute" to keys(io.papermc.paper.registry.RegistryKey.ATTRIBUTE),
-                "banner-pattern" to keys(io.papermc.paper.registry.RegistryKey.BANNER_PATTERN),
-                "potion-type" to keys(io.papermc.paper.registry.RegistryKey.POTION),
-                "trim-pattern" to keys(io.papermc.paper.registry.RegistryKey.TRIM_PATTERN),
-                "trim-material" to keys(io.papermc.paper.registry.RegistryKey.TRIM_MATERIAL),
-                "entity-type" to keys(io.papermc.paper.registry.RegistryKey.ENTITY_TYPE),
-                "block" to blocks,
+                "sound"          to keys(RegistryKey.SOUND_EVENT),
+                "particle"       to particles,
+                "enchantment"    to keys(RegistryKey.ENCHANTMENT),
+                "effect"         to keys(RegistryKey.MOB_EFFECT),
+                "attribute"      to keys(RegistryKey.ATTRIBUTE),
+                "banner-pattern" to keys(RegistryKey.BANNER_PATTERN),
+                "potion-type"    to keys(RegistryKey.POTION),
+                "trim-pattern"   to keys(RegistryKey.TRIM_PATTERN),
+                "trim-material"  to keys(RegistryKey.TRIM_MATERIAL),
+                "entity-type"    to keys(RegistryKey.ENTITY_TYPE),
+                "block"          to blocks,
             ).filterValues { it.isNotEmpty() }.also { cachedRegistries = it }
         }
-        val worlds = runCatching { org.bukkit.Bukkit.getWorlds().map { it.name }.sorted() }.getOrDefault(emptyList())
+        val worlds = runCatching { Bukkit.getWorlds().map { it.name }.sorted() }.getOrDefault(emptyList())
         return if (worlds.isNotEmpty()) staticBuilt + ("world" to worlds) else staticBuilt
     }
 
@@ -65,21 +77,15 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
      * The color a potion shows, for each of [specs] (a base potion type, and custom effects): the average of the colors of its effects, each
      * as often as its level, as the game works it out; the color of water when there are no effects. Null for a spec that names nothing.
      */
-    fun potionColors(specs: List<Pair<String?, List<Pair<String, Int>>>>): List<Int?> = specs.map { spec ->
-        val type = spec.first
-        val custom = spec.second
-        val registry = io.papermc.paper.registry.RegistryAccess.registryAccess()
-        val base = type?.let { name -> org.bukkit.NamespacedKey.fromString(name.lowercase())?.let { registry.getRegistry(io.papermc.paper.registry.RegistryKey.POTION).get(it) } }
-        val effects = (base?.potionEffects?.map { it.type to it.amplifier }.orEmpty()) + custom.mapNotNull { entry ->
-            val name = entry.first
-            val level = entry.second
-            org.bukkit.NamespacedKey.fromString(name.lowercase())?.let { registry.getRegistry(io.papermc.paper.registry.RegistryKey.MOB_EFFECT).get(it) }?.let { it to level }
+    fun potionColors(specs: List<Pair<String?, List<Pair<String, Int>>>>): List<Int?> = specs.map { [type, custom] ->
+        val registry = RegistryAccess.registryAccess()
+        val base = type?.let { name -> NamespacedKey.fromString(name.lowercase())?.let { registry.getRegistry(RegistryKey.POTION).get(it) } }
+        val effects = base?.potionEffects?.map { it.type to it.amplifier }.orEmpty() + custom.mapNotNull { [name, level] ->
+            NamespacedKey.fromString(name.lowercase())?.let { registry.getRegistry(RegistryKey.MOB_EFFECT).get(it) }?.let { it to level }
         }
         if (type != null && base == null && custom.isEmpty()) return@map null
         var red = 0L; var green = 0L; var blue = 0L; var weight = 0L
-        for (entry in effects) {
-            val effect = entry.first
-            val level = entry.second
+        for ([effect, level] in effects) {
             val color = effect.color
             val w = (level + 1).toLong()
             red += color.red * w; green += color.green * w; blue += color.blue * w; weight += w
@@ -98,7 +104,7 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     @Volatile
     private var cachedRegistries: Map<String, List<String>>? = null
 
-    private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
+    private val cacheGeneration = AtomicLong(0)
 
     @Volatile
     private var cachedHostPackUrl: HostPackUrl? = null
@@ -116,7 +122,15 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     fun pack(): Path? {
         val configured = plugin.config.data.editor.pack
         if (configured.isNotBlank()) return Path.of(configured).takeIf { Files.isRegularFile(it) }
-        return candidates().firstOrNull { Files.isRegularFile(it) }
+        val plugins = plugin.server.pluginsFolder.toPath()
+        val candidates: List<Path> = [
+            plugins.resolve("Nexo/pack/pack.zip"),
+            plugins.resolve("Oraxen/pack/pack.zip"),
+            plugins.resolve("ItemsAdder/output/generated.zip"),
+            plugins.resolve("ItemsAdder/output/pack.zip"),
+            plugins.resolve("ItemsAdder/data/resource_pack/generated.zip"),
+        ]
+        return candidates.firstOrNull { Files.isRegularFile(it) }
     }
 
     /**
@@ -128,7 +142,7 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         val stamp = runCatching { Files.getLastModifiedTime(file).toMillis() xor Files.size(file) }.getOrNull() ?: return null
         cachedHash?.let { if (it.first == file && it.second == stamp) return it.third }
         val digest = runCatching {
-            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val md = MessageDigest.getInstance("SHA-256")
             Files.newInputStream(file).use { input ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
@@ -154,29 +168,16 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         val configured = plugin.config.data.editor.packUrl.trim()
         if (configured.isNotEmpty()) return configured.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val gen = cacheGeneration.get()
-        if (allowCached) {
-            cachedHostPackUrl?.takeIf { it.generation == gen }?.let { return it.url }
-        }
+        if (allowCached) cachedHostPackUrl?.takeIf { it.generation == gen }?.let { return it.url }
         val resolved = when {
             plugin.server.pluginManager.isPluginEnabled("Nexo") ->
-                mc.xalitoria.menu.paper.hook.NexoPackHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                NexoPackHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             plugin.server.pluginManager.isPluginEnabled("ItemsAdder") ->
-                mc.xalitoria.menu.paper.hook.ItemsAdderHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ItemsAdderHost.url()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             else -> null
         }
         if (cacheGeneration.get() == gen) cachedHostPackUrl = HostPackUrl(resolved, gen)
         return resolved
-    }
-
-    private fun candidates(): List<Path> {
-        val plugins = plugin.server.pluginsFolder.toPath()
-        return listOf(
-            plugins.resolve("Nexo/pack/pack.zip"),
-            plugins.resolve("Oraxen/pack/pack.zip"),
-            plugins.resolve("ItemsAdder/output/generated.zip"),
-            plugins.resolve("ItemsAdder/output/pack.zip"),
-            plugins.resolve("ItemsAdder/data/resource_pack/generated.zip"),
-        )
     }
 
     /** The glyphs the plugins define, as `{name, char, plugin}`. Cached until [invalidateCache]. */
@@ -184,13 +185,14 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         cachedGlyphs?.let { return it }
         val plugins = plugin.server.pluginsFolder.toPath()
         val found = mutableListOf<Glyph>()
-        for (name in listOf("Nexo", "Oraxen")) {
+        val glyphPlugins: List<String> = ["Nexo", "Oraxen"]
+        for (name in glyphPlugins) {
             val folder = plugins.resolve("$name/glyphs")
             if (!Files.isDirectory(folder)) continue
-            runCatching {
+            try {
                 Files.walk(folder).use { files ->
                     files.filter { it.extension == "yml" }.forEach { file ->
-                        runCatching {
+                        try {
                             val yaml = YamlConfiguration.loadConfiguration(file.toFile())
                             for (key in yaml.getKeys(false)) {
                                 val character = yaml.getString("$key.char")?.takeIf { it.isNotEmpty() }
@@ -199,10 +201,10 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
                                 val font = yaml.getString("$key.font")?.takeIf { it.isNotBlank() }
                                 found += Glyph(key, character, name, font)
                             }
-                        }
+                        } catch (_: Exception) {}
                     }
                 }
-            }
+            } catch (_: Exception) {}
         }
         if (plugin.server.pluginManager.isPluginEnabled("ItemsAdder")) found += itemsAdder()
         cachedGlyphs = found
@@ -212,7 +214,7 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
     /** The ids of the font images a plugin's content files declare, `namespace:id`, found by [fontImageIds]. */
     private fun itemsAdder(): List<Glyph> {
         val contents = plugin.server.pluginsFolder.toPath().resolve("ItemsAdder/contents")
-        if (!Files.isDirectory(contents)) return emptyList()
+        if (!Files.isDirectory(contents)) return []
         val ids = runCatching {
             Files.walk(contents).use { files ->
                 files.filter { it.extension == "yml" }.toList().flatMap { file ->
@@ -221,7 +223,7 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
             }
         }.getOrDefault(emptyList())
         return ids.distinct().mapNotNull { id ->
-            val text = mc.xalitoria.menu.paper.hook.ItemsAdderHost.glyph(id) ?: return@mapNotNull null
+            val text = ItemsAdderHost.glyph(id) ?: return@mapNotNull null
             Glyph(id, text, "ItemsAdder")
         }
     }
@@ -242,13 +244,13 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
                     val stack = when {
                         source != null -> runCatching { source.item(material.substringAfter(':')) }.getOrNull()
                         // A vanilla item is only asked about for what the pack cannot say: how much it wears.
-                        ':' !in material || prefix == "minecraft" -> org.bukkit.Material.matchMaterial(material)?.takeIf { it.isItem && !it.isLegacy }?.let { org.bukkit.inventory.ItemStack(it) }
+                        ':' !in material || prefix == "minecraft" -> Material.matchMaterial(material)?.takeIf { it.isItem && !it.isLegacy }?.let(::ItemStack)
                         else -> null
                     } ?: return@mapNotNull null
                     material to ItemInfo(
                         material = stack.type.key.key,
                         itemModel = (stack.getData(DataComponentTypes.ITEM_MODEL)?.asString()
-                            ?: if (prefix.equals("itemsadder", true) || prefix.equals("ia", true)) mc.xalitoria.menu.paper.hook.ItemsAdderHost.model(material.substringAfter(':')) else null)
+                            ?: if (prefix.equals("itemsadder", true) || prefix.equals("ia", true)) ItemsAdderHost.model(material.substringAfter(':')) else null)
                             .takeIf { source != null },
                         customModelData = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.map { it.toDouble() },
                         maxDamage = stack.getData(DataComponentTypes.MAX_DAMAGE) ?: 0,
@@ -261,15 +263,15 @@ internal class ResourcePacks(private val plugin: XaliMenu) {
         }
         return try {
             done.get(3, TimeUnit.SECONDS)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyMap()
         }
     }
 }
 
 /** The font images a ItemsAdder content file declares, as `namespace:id`: the ids under `font_images`, in the `info.namespace` of the file. */
-internal fun fontImageIds(yaml: org.bukkit.configuration.ConfigurationSection): List<String> {
-    val namespace = yaml.getString("info.namespace")?.takeIf { it.isNotBlank() } ?: return emptyList()
-    val images = yaml.getConfigurationSection("font_images") ?: return emptyList()
+internal fun fontImageIds(yaml: ConfigurationSection): List<String> {
+    val namespace = yaml.getString("info.namespace")?.takeIf { it.isNotBlank() } ?: return []
+    val images = yaml.getConfigurationSection("font_images") ?: return []
     return images.getKeys(false).map { "$namespace:$it" }
 }

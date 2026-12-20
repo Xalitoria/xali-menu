@@ -11,6 +11,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSe
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems
 import io.github.retrooper.packetevents.util.SpigotConversionUtil
 import mc.xalitoria.menu.paper.XaliMenu
+import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import com.github.retrooper.packetevents.protocol.item.ItemStack as PacketStack
 
@@ -47,8 +48,7 @@ class PacketEventsBackend(plugin: XaliMenu, private val screens: Screens) : Scre
                         val packet = WrapperPlayServerSetSlot(event)
                         val overlay = screens.overlay(id, packet.windowId) ?: return
                         overlay.stateId = packet.stateId
-                        val replacement = overlay.replacement<PacketStack>(packet.slot) ?: return
-                        packet.item = replacement
+                        packet.item = overlay.replacement<PacketStack>(packet.slot) ?: return
                         event.markForReEncode(true)
                     }
                 }
@@ -60,7 +60,7 @@ class PacketEventsBackend(plugin: XaliMenu, private val screens: Screens) : Scre
 
     override fun pack(stack: ItemStack): Any = SpigotConversionUtil.fromBukkitItemStack(stack)
 
-    override fun sendSlot(player: org.bukkit.entity.Player, windowId: Int, stateId: Int, slot: Int, packed: Any): Boolean {
+    override fun sendSlot(player: Player, windowId: Int, stateId: Int, slot: Int, packed: Any): Boolean {
         val user = PacketEvents.getAPI().playerManager.getUser(player) ?: return false
         user.sendPacketSilently(WrapperPlayServerSetSlot(windowId, stateId, slot, packed as PacketStack))
         return true

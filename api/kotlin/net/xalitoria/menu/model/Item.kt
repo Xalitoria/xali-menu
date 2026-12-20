@@ -126,9 +126,9 @@ data class Item(
 
 /**
  * What an item that [Item.accept]s takes. The offered item is the one the server has (on the player's cursor, or in the
- * slot they shift-clicked), never what the client says. It is taken only once [then] has run to its end: an action that
- * aborts or fails leaves it where it was, so put what can refuse (a check, a payment) first. In [then] `{item}` is the
- * material of what was offered and `{amount}` how many are taken.
+ * slot they shift-clicked), never what the client says. The item is taken before [then] runs and restored if [then]
+ * aborts or fails before side effects finish, so put checks and payments first. Menus opened by [then] open once the
+ * deposit settles. In [then] `{item}` is the material of what was offered and `{amount}` how many are taken.
  */
 @Serializable
 data class Accept(

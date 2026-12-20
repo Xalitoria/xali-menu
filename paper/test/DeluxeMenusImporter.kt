@@ -2,8 +2,16 @@ import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.condition.Logic
 import mc.xalitoria.menu.paper.condition.PlayerConditions
-import mc.xalitoria.menu.paper.deluxemenus.*
-import net.xalitoria.menu.model.*
+import mc.xalitoria.menu.paper.deluxemenus.DeluxeMenusImporter
+import mc.xalitoria.menu.paper.deluxemenus.ImportReport
+import mc.xalitoria.menu.paper.deluxemenus.Materials
+import net.xalitoria.menu.model.BannerLayer
+import net.xalitoria.menu.model.Check
+import net.xalitoria.menu.model.DynamicBoolean
+import net.xalitoria.menu.model.DynamicInt
+import net.xalitoria.menu.model.PotionEffect
+import net.xalitoria.menu.model.Rarity
+import net.xalitoria.menu.model.Trim
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -37,13 +45,13 @@ class DeluxeMenusImporter {
     private fun menu(name: String) = report.menus.first { it.name == name }.menu
 
     @Test
-    fun readsEveryListedMenu() {
+    fun `reads every listed menu`() {
         assertEquals(["Jobs", "Shop", "help"], report.menus.map { it.name })
         assertEquals(["Gone: gui_menus/nope.yml not found"], report.failures)
     }
 
     @Test
-    fun menuOptions() {
+    fun `menu options`() {
         val jobs = menu("Jobs")
         assertEquals("&8Jobs", jobs.title)
         assertEquals(27, jobs.size)
@@ -64,7 +72,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun legacyMaterials() {
+    fun `legacy materials`() {
         val jobs = menu("Jobs").items
         assertEquals("diamond_pickaxe", jobs.getValue("1").material)
         assertEquals("red_wool", jobs.getValue("2").material)
@@ -73,7 +81,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun dataOfARealMaterialIsItsDamageAsInDeluxeMenus114() {
+    fun `data of a real material is its damage as in DeluxeMenus 1_14`() {
         val items = menu("Shop").items
         assertEquals("stone" to DynamicInt(1), items.getValue("old_data").let { it.material to it.damage })
         assertEquals(DynamicInt(9), items.getValue("data_and_damage").damage, "damage wins over data")
@@ -81,7 +89,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun theOtherNamesOfRequirementsAreRead() {
+    fun `the other names of requirements are read`() {
         val checks = menu("Shop").items.getValue("aliases").view!!.require.map { it.condition }
         assertEquals(Conditions.Permission("x.y"), checks[0])
         assertEquals(Conditions.Text("abc", Conditions.Text.Op.CONTAINS, "b"), checks[1])
@@ -95,7 +103,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun itemOptions() {
+    fun `item options`() {
         val sword = menu("Shop").items.getValue("sword")
         assertEquals([0, 2, 3, 4], sword.slots)
         assertEquals(DynamicInt("%player_level%"), sword.amount, "dynamic_amount is the amount")
@@ -110,15 +118,13 @@ class DeluxeMenusImporter {
         assertEquals("mypack:crown", sword.itemModel)
         assertEquals([PotionEffect("haste", 200, 1)], sword.potion)
         assertEquals([BannerLayer("red", "base")], sword.banner)
-        assertNotNull(sword.nbt).let {
-            assertTrue("owner" in it && "tier:3" in it, it)
-        }
+        assertNotNull(sword.nbt).let { assertTrue("owner" in it && "tier:3" in it, it) }
         assertEquals(mapOf("sharpness" to 2), menu("Jobs").items.getValue("2").enchants - "silk_touch")
         assertEquals(["enchantments"], menu("Jobs").items.getValue("2").hide)
     }
 
     @Test
-    fun conditions() {
+    fun `imports item conditions`() {
         val checks = menu("Shop").items.getValue("sword").view!!.require.map { it.condition }
         assertEquals(
             [
@@ -127,8 +133,8 @@ class DeluxeMenusImporter {
                 Conditions.Text("%vault_rank%", Conditions.Text.Op.EQUALS_IGNORE_CASE, "vip"),
                 Conditions.Compare("%player_level%", Conditions.Compare.Op.GTE, "10"),
                 Conditions.Regex("%player_name%", "[A-Z].*"),
-                mc.xalitoria.menu.paper.condition.PlayerConditions.Experience(min = "100"),
-                mc.xalitoria.menu.paper.condition.PlayerConditions.Level(min = "5"),
+                PlayerConditions.Experience(min = "100"),
+                PlayerConditions.Level(min = "5"),
                 Conditions.Never,
             ],
             checks,
@@ -136,7 +142,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun clicks() {
+    fun `imports click actions`() {
         val sword = menu("Shop").items.getValue("sword")
         assertEquals(
             [
@@ -158,7 +164,7 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun warnsAboutWhatDidNotComeAcross() {
+    fun `warns about what did not come across`() {
         val shop = report.menus.first { it.name == "Shop" }.warnings
         assertTrue(shop.any { "[meta]" in it }, shop.toString())
         assertTrue(shop.any { "javascript" in it && "never pass" in it }, shop.toString())
@@ -168,15 +174,14 @@ class DeluxeMenusImporter {
     }
 
     @Test
-    fun writtenFilesReadBack() {
+    fun `written files read back`() {
         val importer = DeluxeMenusImporter(Registry.format, materials)
         val target = Files.createTempDirectory("menus")
         try {
             val first = importer.write(report, target)
             assertEquals(["Jobs.conf", "Shop.conf", "help.conf"], first.written.map { it.fileName.toString() }.sorted())
-            for (imported in report.menus) {
+            for (imported in report.menus)
                 assertEquals(imported.menu, Registry.format.read(target.resolve("${imported.fileName}.conf")))
-            }
 
             val again = importer.write(report, target)
             assertContentEquals(first.written, again.skipped)

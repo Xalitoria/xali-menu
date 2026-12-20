@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { slotOf, equipmentOf, armorLayers, trimPath, compose, FIGURE } from '../src/armor.js'
-import { Texture } from '../src/assets.js'
+import { slotOf, equipmentOf, armorLayers, trimPath, compose, FIGURE } from '../src/shared/armor.js'
+import { Texture } from '../src/shared/assets.js'
 
 test('the slot, the equipment, the layers and the trim texture of armor are named as the game names them', () => {
   assert.deepEqual(['iron_chestplate', 'minecraft:golden_boots', 'leather_helmet', 'turtle_helmet', 'netherite_leggings', 'stone', 'elytra'].map(slotOf), ['chest', 'feet', 'head', 'head', 'legs', null, null])

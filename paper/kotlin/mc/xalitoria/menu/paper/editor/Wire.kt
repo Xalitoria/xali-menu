@@ -23,7 +23,7 @@ internal object Wire {
     inline fun <reified T> write(value: T): String = json.encodeToString(value)
 
     /** [text] read as a [T], or null when it is not one. */
-    inline fun <reified T> read(text: String): T? = try { json.decodeFromString<T>(text) } catch (e: Exception) { null }
+    inline fun <reified T> read(text: String): T? = try { json.decodeFromString<T>(text) } catch (_: Exception) { null }
 
     /** A menu (or a part of one) as the config object the plugin reads it through (strict JSON: no HOCON includes or substitutions). */
     fun config(value: JsonObject): ConfigObject = ConfigFactory.parseString(value.toString(), JSON_PARSE).root()
@@ -69,10 +69,10 @@ internal object Wire {
     val serverVersion: String? = null, val packRevision: Long = 0,
     val ipVerified: Boolean = true, val ipNotice: String? = null, val clientName: String? = null,
     val itemProperties: Map<String, Map<String, String>> = emptyMap(),
-    val actions: List<String> = emptyList(),
-    val conditions: List<String> = emptyList(),
-    val activators: List<String> = emptyList(),
-    val completers: List<String> = emptyList(),
+    val actions: List<String> = [],
+    val conditions: List<String> = [],
+    val activators: List<String> = [],
+    val completers: List<String> = [],
 )
 
 /** Collaborator heartbeat sent by an open web-editor tab (`POST /v1/presence`). */

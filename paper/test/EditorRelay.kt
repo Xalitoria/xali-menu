@@ -1,7 +1,11 @@
-import mc.xalitoria.menu.paper.editor.EditorRelay
 import com.typesafe.config.ConfigFactory
+import mc.xalitoria.menu.paper.config.MainConfig
+import mc.xalitoria.menu.paper.editor.EditorRelay
 import mc.xalitoria.menu.paper.editor.PendingEdits
 import mc.xalitoria.menu.paper.editor.RelayCrypto
+import mc.xalitoria.menu.paper.editor.RelaySession
+import mc.xalitoria.menu.paper.editor.Wire
+import java.io.ByteArrayInputStream
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,7 +19,7 @@ class EditorRelayTest {
     private val derived = RelayCrypto.derive("Ab9-_xK2pQ7m")
 
     @Test
-    fun whatIsSealedIsOpenedOnlyWithTheSameKeySessionAndDirection() {
+    fun `what is sealed is opened only with the same key session and direction`() {
         val sealed = RelayCrypto.seal(derived.key, "s1", "a", "plain".toByteArray())
         assertEquals("plain", RelayCrypto.open(derived.key, "s1", "a", sealed)?.decodeToString())
         assertNull(RelayCrypto.open(derived.key, "s2", "a", sealed))
@@ -27,7 +31,7 @@ class EditorRelayTest {
     }
 
     @Test
-    fun everyMessageHasItsOwnIvAndEveryCodeIsNew() {
+    fun `every message has its own IV and every code is new`() {
         val a = RelayCrypto.seal(derived.key, "s", "q", ByteArray(1))
         val b = RelayCrypto.seal(derived.key, "s", "q", ByteArray(1))
         assertFalse(a.copyOfRange(0, 12).contentEquals(b.copyOfRange(0, 12)))
@@ -35,7 +39,7 @@ class EditorRelayTest {
     }
 
     @Test
-    fun aShortCodeIsTwelveBase64UrlCharsAndDerivesTheSameSessionAndKeyAsJs() {
+    fun `a short code is twelve base64url chars and derives the same session and key as JS`() {
         val code = RelayCrypto.newCode()
         assertEquals(RelayCrypto.CODE_LENGTH, code.length)
         assertTrue(RelayCrypto.CODE_PATTERN.matches(code), code)
@@ -48,7 +52,7 @@ class EditorRelayTest {
     }
 
     @Test
-    fun theShortLinkOmitsTheRelayWhenUsingTheSitesDefaultRelay() {
+    fun `the short link omits the relay when using the site's default relay`() {
         assertEquals("https://menu.xali.to/#Ab9-_xK2pQ7m", EditorRelay.shortLink("https://menu.xali.to/", "https://menu.xali.to/relay/", "Ab9-_xK2pQ7m"))
         assertEquals(
             "https://menu.xali.to/#Ab9-_xK2pQ7m&relay=https%3A%2F%2Frelay.example.com",
@@ -56,12 +60,12 @@ class EditorRelayTest {
         )
         assertEquals("wss://menu.xali.to/relay/s/abc/ws", EditorRelay.wsUri("https://menu.xali.to/relay/", "abc").toString())
         assertEquals("ws://127.0.0.1:8787/relay/s/abc/ws", EditorRelay.wsUri("http://127.0.0.1:8787/relay", "abc").toString())
-        assertEquals(true, mc.xalitoria.menu.paper.editor.Wire.read<mc.xalitoria.menu.paper.editor.RelaySession>("""{"id":"a","secret":"b","ws":true}""")?.ws)
-        assertEquals(false, mc.xalitoria.menu.paper.editor.Wire.read<mc.xalitoria.menu.paper.editor.RelaySession>("""{"id":"a","secret":"b"}""")?.ws)
+        assertEquals(true, Wire.read<RelaySession>("""{"id":"a","secret":"b","ws":true}""")?.ws)
+        assertEquals(false, Wire.read<RelaySession>("""{"id":"a","secret":"b"}""")?.ws)
     }
 
     @Test
-    fun aNameFromALinkIsPlainText() {
+    fun `a name from a link is plain text`() {
         assertEquals("guest", EditorRelay.clean(null))
         assertEquals("guest", EditorRelay.clean("  "))
         assertEquals("Alex", EditorRelay.clean("  Alex "))
@@ -73,10 +77,10 @@ class EditorRelayTest {
     private fun menu() = ConfigFactory.parseString("""{"title": "x"}""").root()
 
     @Test
-    fun heldEditsKeepTheirOrderAndAreTakenOnce() {
+    fun `held edits keep their order and are taken once`() {
         val pending = PendingEdits()
-        val a = pending.add("Alex", "shop", menu(), emptyList())
-        val b = pending.add("Sam", "kits", menu(), listOf("problem"))
+        val a = pending.add("Alex", "shop", menu(), [])
+        val b = pending.add("Sam", "kits", menu(), ["problem"])
         assertEquals(listOf(a.id, b.id), pending.list().map { it.id })
         assertEquals("Sam", pending.take(b.id)?.from)
         assertNull(pending.take(b.id), "an edit is applied or dropped once")
@@ -84,28 +88,28 @@ class EditorRelayTest {
     }
 
     @Test
-    fun aLaterSaveOfTheSameMenuBySameSenderReplacesTheEarlierOne() {
+    fun `a later save of the same menu by same sender replaces the earlier one`() {
         val pending = PendingEdits()
-        pending.add("Alex", "shop", menu(), emptyList())
-        pending.add("Sam", "shop", menu(), emptyList())
-        val last = pending.add("Alex", "shop", menu(), emptyList())
+        pending.add("Alex", "shop", menu(), [])
+        pending.add("Sam", "shop", menu(), [])
+        val last = pending.add("Alex", "shop", menu(), [])
         assertEquals(listOf("Sam", "Alex"), pending.list().map { it.from })
         assertEquals(last.id, pending.list().last().id)
     }
 
     @Test
-    fun tooManyHeldEditsDropTheOldest() {
+    fun `too many held edits drop the oldest`() {
         val pending = PendingEdits(limit = 3)
-        val ids = (1..5).map { pending.add("p$it", "m", menu(), emptyList()).id }
+        val ids = (1..5).map { pending.add("p$it", "m", menu(), []).id }
         assertEquals(ids.takeLast(3), pending.list().map { it.id })
     }
 
     @Test
-    fun perIpCapPreventsOneCollaboratorFromEvictingOthersAndStoresMetadata() {
+    fun `per IP cap prevents one collaborator from evicting others and stores metadata`() {
         val pending = PendingEdits(limit = 10, perSourceLimit = 2)
-        val legit = pending.add("Admin", "shop", menu(), emptyList(), clientIp = "1.2.3.4", reason = "IP mismatch (1.2.3.4)", privileged = listOf("console: say hi"))
+        val legit = pending.add("Admin", "shop", menu(), [], clientIp = "1.2.3.4", reason = "IP mismatch (1.2.3.4)", privileged = ["console: say hi"])
         // Attacker rotates `from` names from one IP to try to evict `legit`.
-        for (i in 1..6) pending.add("fake$i", "m$i", menu(), emptyList(), clientIp = "9.9.9.9")
+        for (i in 1..6) pending.add("fake$i", "m$i", menu(), [], clientIp = "9.9.9.9")
         val list = pending.list()
         assertEquals(3, list.size)
         assertEquals(legit.id, list.first().id, "other IPs' pending edits are not evicted")
@@ -115,29 +119,24 @@ class EditorRelayTest {
     }
 
     @Test
-    fun callIdsRejectPathTraversal() {
+    fun `call ids reject path traversal`() {
         assertTrue(EditorRelay.CALL_ID.matches("abc_123-XYZ"))
-        for (bad in listOf("", "../secret", "a/b", "id?x=1", "id#frag", "x".repeat(65))) {
+        for (bad in ["", "../secret", "a/b", "id?x=1", "id#frag", "x".repeat(65)])
             assertFalse(EditorRelay.CALL_ID.matches(bad), bad)
-        }
     }
 
     @Test
-    fun oversizedPollAndCallPayloadsAreDroppedBeforeParsing() {
-        val small = java.io.ByteArrayInputStream(ByteArray(10) { 1 })
-        assertEquals(10, EditorRelay.readBounded(small, 10)?.size)
-        val tooBig = java.io.ByteArrayInputStream(ByteArray(11) { 1 })
-        assertNull(EditorRelay.readBounded(tooBig, 10))
+    fun `oversized poll and call payloads are dropped before parsing`() {
+        assertEquals(10, EditorRelay.readBounded(ByteArrayInputStream(ByteArray(10) { 1 }), 10)?.size)
+        assertNull(EditorRelay.readBounded(ByteArrayInputStream(ByteArray(11) { 1 }), 10))
 
-        val okEncoded = Base64.getUrlEncoder().withoutPadding().encodeToString("hello".toByteArray())
-        assertEquals("hello", EditorRelay.decodeCallData(okEncoded)?.decodeToString())
-        val oversizedEncoded = "A".repeat(((EditorRelay.MAX_RELAY_BODY + 2) / 3) * 4 + 4)
-        assertNull(EditorRelay.decodeCallData(oversizedEncoded))
+        assertEquals("hello", EditorRelay.decodeCallData(Base64.getUrlEncoder().withoutPadding().encodeToString("hello".toByteArray()))?.decodeToString())
+        assertNull(EditorRelay.decodeCallData("A".repeat(((EditorRelay.MAX_RELAY_BODY + 2) / 3) * 4 + 4)))
     }
 
     @Test
-    fun unauthenticatedRelayIpMetadataRequiresExplicitTrustAndSafeTransport() {
-        assertTrue(mc.xalitoria.menu.paper.config.MainConfig.Editor.Relay().trustIp)
+    fun `unauthenticated relay IP metadata requires explicit trust and safe transport`() {
+        assertTrue(MainConfig.Editor.Relay().trustIp)
         assertNull(EditorRelay.trustedRelayIp("https://menu.xali.to/relay", trustIp = false, rawIp = "203.0.113.5"))
         assertNull(EditorRelay.trustedRelayIp("http://relay.example.com", trustIp = true, rawIp = "203.0.113.5"))
         assertEquals("203.0.113.5", EditorRelay.trustedRelayIp("https://menu.xali.to/relay", trustIp = true, rawIp = "203.0.113.5"))

@@ -22,12 +22,8 @@ class Dialogs(private val plugin: XaliMenu) : Listener {
         val initialValue = (if (parseInitial) ctx.parse(initial) else initial).take(prompt.maxLength)
         val field = DialogInput.text(FIELD, ctx.component(prompt.title))
             .width(WIDTH).labelVisible(false).initial(initialValue).maxLength(prompt.maxLength).build()
-        val confirm = ActionButton.builder(ctx.component(prompt.submit)).width(BUTTON).action(
-            DialogAction.customClick(CONFIRM, null),
-        ).build()
-        val cancel = ActionButton.builder(ctx.component(prompt.cancelWord)).width(BUTTON).action(
-            DialogAction.customClick(CANCEL, null),
-        ).build()
+        val confirm = ActionButton.builder(ctx.component(prompt.submit)).width(BUTTON).action(DialogAction.customClick(CONFIRM, null)).build()
+        val cancel = ActionButton.builder(ctx.component(prompt.cancelWord)).width(BUTTON).action(DialogAction.customClick(CANCEL, null)).build()
         val body = listOfNotNull(error?.let { DialogBody.plainMessage(ctx.component(it)) })
         val dialog = Dialog.create { factory ->
             factory.empty()

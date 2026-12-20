@@ -32,8 +32,8 @@ object ItemsAdderTags {
     fun expand(text: String): String = try {
         expand(
             text = text,
-            resolveOffset = ::offsetString,
-            resolveGlyph = ::glyphString,
+            resolveOffset = { pixels -> runCatching { FontImageWrapper.applyPixelsOffsetToString("", pixels)?.takeIf { it.isNotEmpty() } }.getOrNull() },
+            resolveGlyph = { id -> runCatching { FontImageWrapper(id).takeIf { it.exists() }?.string?.takeIf { it.isNotEmpty() } }.getOrNull() },
             replaceInline = { input -> FontImageWrapper.replaceFontImages(input) },
         )
     } catch (_: LinkageError) {
@@ -51,36 +51,14 @@ object ItemsAdderTags {
     ): String {
         var result = text
         val replaceShift: (MatchResult) -> CharSequence = { match ->
-            val pixels = match.groupValues[1].toIntOrNull()
-            if (pixels != null) resolveOffset(pixels) ?: match.value else match.value
+            match.groupValues[1].toIntOrNull()?.let(resolveOffset) ?: match.value
         }
         if ('<' in result) result = SHIFT_TAG.replace(result, replaceShift)
         if ('%' in result) result = IMG_OFFSET.replace(result, replaceShift)
         if (':' in result) result = COLON_OFFSET.replace(result, replaceShift)
-        if ('<' in result) {
-            result = GLYPH_TAG.replace(result) { match ->
-                val raw = match.groupValues[1].trim()
-                resolveGlyph(raw) ?: match.value
-            }
-        }
-        if ('%' in result) {
-            result = IMG_PLACEHOLDER.replace(result) { match ->
-                val raw = match.groupValues[1].trim()
-                resolveGlyph(raw) ?: match.value
-            }
-        }
-        if (':' in result && COLON_GLYPH.containsMatchIn(result)) {
-            result = replaceInline(result)
-        }
+        if ('<' in result) result = GLYPH_TAG.replace(result) { resolveGlyph(it.groupValues[1].trim()) ?: it.value }
+        if ('%' in result) result = IMG_PLACEHOLDER.replace(result) { resolveGlyph(it.groupValues[1].trim()) ?: it.value }
+        if (':' in result && COLON_GLYPH.containsMatchIn(result)) result = replaceInline(result)
         return result
     }
-
-    private fun offsetString(pixels: Int): String? = runCatching {
-        FontImageWrapper.applyPixelsOffsetToString("", pixels)?.takeIf { it.isNotEmpty() }
-    }.getOrNull()
-
-    private fun glyphString(id: String): String? = runCatching {
-        val wrapper = FontImageWrapper(id)
-        if (wrapper.exists()) wrapper.string?.takeIf { it.isNotEmpty() } else null
-    }.getOrNull()
 }

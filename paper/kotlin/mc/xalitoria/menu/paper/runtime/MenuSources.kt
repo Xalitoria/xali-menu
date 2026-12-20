@@ -88,7 +88,7 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
 
     /** What was wrong with the last listing: a menu two places gave the same name. */
     @Volatile
-    var problems: List<String> = emptyList()
+    var problems: List<String> = []
         private set
 
     /** The namespace in effect for [owner]'s menus that asked for [namespace], or null if it registered none. */
@@ -118,7 +118,7 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
      * (permissions, or gone while walking) is left out and the rest is still read; so are folders that start with `.`.
      */
     private fun walk(root: Path): List<Pair<String, Path>> {
-        if (!root.isDirectory()) return emptyList()
+        if (!root.isDirectory()) return []
         val files = ArrayList<Path>()
         val visitor = object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attributes: BasicFileAttributes): FileVisitResult =
@@ -133,13 +133,13 @@ class MenuSources(private val folder: () -> Path, private val plugins: () -> Pat
         }
         try {
             Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption::class.java), MAX_DEPTH, visitor)
-        } catch (e: IOException) {
-            return emptyList()
+        } catch (_: IOException) {
+            return []
         }
         return files
             .map { file -> root.relativize(file) to file }
-            .sortedBy { pair -> pair.second.toString() }
-            .map { pair -> (pair.first.parent?.joinToString("/") { it.toString() } ?: "") to pair.second }
+            .sortedBy { it.second.toString() }
+            .map { [rel, file] -> (rel.parent?.joinToString("/") { it.toString() } ?: "") to file }
     }
 
     private fun gather(): List<Found> {

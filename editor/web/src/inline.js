@@ -68,7 +68,7 @@ export const TEMPLATES = {
 }
 
 /** The sentence of [type] of [base] (`Action`, `Condition`), or null. */
-export const templateOf = (base, type) => TEMPLATES[base]?.[type] ?? null
+export const templateOf = (base, type) => (Object.hasOwn(TEMPLATES, base) && Object.hasOwn(TEMPLATES[base], type) ? TEMPLATES[base][type] : null)
 
 /** A sentence as its parts: `{text}` (words) and `{key, off, on}` (a control; off and on name the two states of a switch). */
 export function tokens(template) {

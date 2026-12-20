@@ -93,7 +93,7 @@ which comes from the plugin's classes and their comments, so it lists what the p
 the key, then run \`./gradlew :menu:editor:schema\` and the command above.
 
 A file is HOCON, \`menus/<name>.conf\`, with keys in kebab-case (\`max-stack-size\`) and enum values in upper case (\`SLOT\`).
-The plugin warns about a key it does not read and names the one it thinks you meant; see "What the plugin says about a file" in the [README](README.md).
+The plugin warns about a key it does not read and names the one it thinks you meant; see [Validation and Shorthand](wiki/Menu-Format.md#validation-and-shorthand).
 A value that is a list may be written as the one value, and an enum in any case is read.
 
 ## Contents

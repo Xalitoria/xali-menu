@@ -3,7 +3,10 @@ import mc.xalitoria.menu.paper.action.Actions
 import mc.xalitoria.menu.paper.api.TypeRegistry
 import mc.xalitoria.menu.paper.condition.Conditions
 import mc.xalitoria.menu.paper.extension.Extensions
+import mc.xalitoria.menu.paper.extension.Extensions.State
 import mc.xalitoria.menu.paper.format.MenuFormat
+import net.xalitoria.menu.ExtensionContext
+import net.xalitoria.menu.MenuExtension
 import org.bukkit.entity.Player
 import org.bukkit.event.Listener
 import org.bukkit.plugin.Plugin
@@ -134,7 +137,7 @@ class ExtensionLoading {
     private fun decodes(): Boolean = runCatching { MenuFormat(registry.module, registry.externalNames, registry.activatorNames, registry.propertyNames).decode(menu) }.isSuccess
 
     @Test
-    fun theFolderIsMadeWhenItIsNotThere() {
+    fun `the folder is made when it is not there`() {
         folder.toFile().deleteRecursively()
         assertEquals(0, extensions.load())
         assertTrue(folder.exists())
@@ -142,12 +145,12 @@ class ExtensionLoading {
     }
 
     @Test
-    fun aJarIsReadAndWhatItAddsIsNamedAfterIt() {
+    fun `a jar is read and what it adds is named after it`() {
         jar("plain", "fixture/ext/plain")
         assertFalse(decodes(), "the menu needs the extension")
         assertEquals(1, extensions.load())
         val entry = assertNotNull(extensions.find("plain"))
-        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals(State.Registered, entry.state)
         assertEquals("1.2.3", entry.version)
         assertEquals("tests", entry.author)
         assertEquals(setOf("plain:ping", "plain:yes", "plain:rows"), registry.externalNames)
@@ -168,27 +171,26 @@ class ExtensionLoading {
     }
 
     @Test
-    fun theClassesComeFromTheJarAndTheAPIFromThePlugin() {
+    fun `the classes come from the jar and the API from the plugin`() {
         jar("plain", "fixture/ext/plain")
         extensions.load()
         val extension = assertNotNull(extensions.find("plain")?.extension)
         assertTrue(extension.javaClass.classLoader is URLClassLoader, "loaded from the jar")
-        assertEquals(net.xalitoria.menu.MenuExtension::class.java.name, extension.javaClass.superclass.name)
-        assertTrue(net.xalitoria.menu.MenuExtension::class.java === extension.javaClass.superclass, "the API is the plugin's, not a copy")
+        assertEquals(MenuExtension::class.java.name, extension.javaClass.superclass.name)
+        assertTrue(MenuExtension::class.java === extension.javaClass.superclass, "the API is the plugin's, not a copy")
     }
 
     @Test
-    fun anActivatorOfAnExtensionFiresUnderItsFullName() {
+    fun `an activator of an extension fires under its full name`() {
         jar("plain", "fixture/ext/plain")
         extensions.load()
-        Seen.activator!!.fire(proxyPlayer(), emptyMap())
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, _, _ -> null } as Player
+        Seen.activator!!.fire(player, emptyMap())
         assertEquals(listOf("plain:emote"), host.fired)
     }
 
-    private fun proxyPlayer(): Player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, _, _ -> null } as Player
-
     @Test
-    fun unloadingTakesEverythingAwayAndLetsGoOfTheJar() {
+    fun `unloading takes everything away and lets go of the jar`() {
         jar("plain", "fixture/ext/plain")
         extensions.load()
         extensions.unload()
@@ -210,7 +212,7 @@ class ExtensionLoading {
     }
 
     @Test
-    fun loadingTwiceWithoutUnloadingIsAMistake() {
+    fun `loading twice without unloading is a mistake`() {
         jar("plain", "fixture/ext/plain")
         assertFalse(extensions.isLoaded)
         extensions.load()
@@ -222,11 +224,11 @@ class ExtensionLoading {
     }
 
     @Test
-    fun anExtensionWaitsForItsPluginsAndGoesWithThem() {
+    fun `an extension waits for its plugins and goes with them`() {
         jar("needy", "fixture/ext/needy")
         assertEquals(0, extensions.load())
         val entry = assertNotNull(extensions.find("needy"))
-        assertEquals(Extensions.State.Waiting(listOf("Needed")), entry.state)
+        assertEquals(State.Waiting(["Needed"]), entry.state)
         assertEquals(emptySet(), registry.externalNames)
 
         // Another plugin comes; the extension is not for it.
@@ -234,16 +236,21 @@ class ExtensionLoading {
         assertFalse(extensions.pluginEnabled("Other"))
 
         // The plugin it is for has classes that only its own loader has.
-        val dependency = dependencyJar()
+        val dependency = Files.createTempDirectory("dependency").also { it.toFile().deleteOnExit() }.resolve("dependency.jar")
+        JarOutputStream(Files.newOutputStream(dependency)).use { out ->
+            out.putNextEntry(JarEntry("fixture/dep/Dep.class"))
+            out.write(File(classes, "fixture/dep/Dep.class").readBytes())
+            out.closeEntry()
+        }
         val loader = URLClassLoader(arrayOf(dependency.toUri().toURL()), Hiding)
         host.enabled["needed"] = loader
         assertTrue(extensions.pluginEnabled("Needed"), "the name is not case sensitive")
-        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals(State.Registered, entry.state)
         assertEquals(setOf("needy:go"), registry.externalNames)
         assertSame(loader, Seen.depLoader, "the class of the plugin was found through the plugin's loader")
 
         assertTrue(extensions.pluginDisabled("needed"))
-        assertEquals(Extensions.State.Waiting(listOf("needed")), entry.state)
+        assertEquals(State.Waiting(["needed"]), entry.state)
         assertEquals(emptySet(), registry.externalNames)
         assertTrue("needy unregistered" in Seen.log)
         assertFalse(extensions.pluginDisabled("needed"), "nothing left to take away")
@@ -253,81 +260,70 @@ class ExtensionLoading {
         loader.close()
     }
 
-    private fun dependencyJar(): Path {
-        val dir = Files.createTempDirectory("dependency").also { it.toFile().deleteOnExit() }
-        val file = dir.resolve("dependency.jar")
-        JarOutputStream(Files.newOutputStream(file)).use { out ->
-            out.putNextEntry(JarEntry("fixture/dep/Dep.class"))
-            out.write(File(classes, "fixture/dep/Dep.class").readBytes())
-            out.closeEntry()
-        }
-        return file
-    }
-
     @Test
-    fun aRegistrationThatFailsIsTakenBack() {
+    fun `a registration that fails is taken back`() {
         jar("broken", "fixture/ext/broken")
         assertEquals(0, extensions.load())
-        assertEquals(Extensions.State.Failed("boom"), extensions.find("broken")?.state)
+        assertEquals(State.Failed("boom"), extensions.find("broken")?.state)
         assertEquals(emptySet(), registry.externalNames, "the action it added before it failed is gone")
         assertEquals(emptyList(), host.listening)
         assertTrue("broken unregistered" in Seen.log, "it is told, so that it can stop what it started")
     }
 
     @Test
-    fun aClassOfAPluginThatIsNotThereIsExplained() {
+    fun `a class of a plugin that is not there is explained`() {
         jar("linkage", "fixture/ext/linkage")
         extensions.load()
-        val state = extensions.find("linkage")?.state as Extensions.State.Failed
+        val state = extensions.find("linkage")?.state as State.Failed
         assertTrue("towny.object.Town" in state.reason && "not there" in state.reason, state.reason)
     }
 
     @Test
-    fun anIdentifierCanBeUsedOnlyOnce() {
+    fun `an identifier can be used only once`() {
         jar("a-plain", "fixture/ext/plain")
         jar("b-clash", "fixture/ext/clash")
         assertEquals(1, extensions.load())
         val states = extensions.entries.map { it.source.label to it.state }
         assertEquals("a-plain.jar", states[0].first)
-        assertEquals(Extensions.State.Registered, states[0].second)
-        assertTrue((states[1].second as Extensions.State.Failed).reason.contains("also used"))
+        assertEquals(State.Registered, states[0].second)
+        assertTrue((states[1].second as State.Failed).reason.contains("also used"))
         assertEquals("1.2.3", extensions.find("plain")?.version, "the first one keeps the name")
     }
 
     @Test
-    fun anIdentifierMustBeLowerCaseWords() {
+    fun `an identifier must be lower case words`() {
         jar("badid", "fixture/ext/badid")
         extensions.load()
-        val state = extensions.entries.single().state as Extensions.State.Failed
+        val state = extensions.entries.single().state as State.Failed
         assertTrue("not an identifier" in state.reason, state.reason)
     }
 
     @Test
-    fun aPathTraversalIdentifierIsRefused() {
+    fun `a path traversal identifier is refused`() {
         jar("traversal", "fixture/ext/traversal")
         assertEquals(0, extensions.load())
-        val state = extensions.entries.single().state as Extensions.State.Failed
+        val state = extensions.entries.single().state as State.Failed
         assertTrue("not an identifier" in state.reason, state.reason)
     }
 
     @Test
-    fun aNameCannotCarryAnotherIdentifier() {
+    fun `a name cannot carry another identifier`() {
         jar("badname", "fixture/ext/badname")
         extensions.load()
-        val state = extensions.find("badname")?.state as Extensions.State.Failed
+        val state = extensions.find("badname")?.state as State.Failed
         assertTrue("isn't a name" in state.reason, state.reason)
         assertEquals(emptySet(), registry.externalNames)
     }
 
     @Test
-    fun anExtensionThatCannotRegisterIsSkipped() {
+    fun `an extension that cannot register is skipped`() {
         jar("skip", "fixture/ext/skip")
         assertEquals(0, extensions.load())
-        assertEquals(Extensions.State.Skipped, extensions.find("skipped")?.state)
+        assertEquals(State.Skipped, extensions.find("skipped")?.state)
     }
 
     @Test
-    fun aJarWithNoExtensionIsReported() {
+    fun `a jar with no extension is reported`() {
         jar("empty", "fixture/ext/empty")
         Files.writeString(folder.resolve("broken.jar"), "this is not a jar")
         Files.writeString(folder.resolve("notes.txt"), "not a jar either")
@@ -338,38 +334,36 @@ class ExtensionLoading {
     }
 
     @Test
-    fun theServicesFileNamesTheExtensions() {
+    fun `the services file names the extensions`() {
         jar("twin", "fixture/ext/twin")
         extensions.load()
         assertEquals(setOf("first", "second"), extensions.entries.map { it.identifier }.toSet(), "without the file every class that is one is used")
         extensions.unload()
 
-        jar("twin", "fixture/ext/twin", services = listOf("# the one we want", "fixture.ext.twin.Second", ""))
+        jar("twin", "fixture/ext/twin", services = ["# the one we want", "fixture.ext.twin.Second", ""])
         extensions.load()
         assertEquals(listOf("second"), extensions.entries.map { it.identifier })
         extensions.unload()
 
-        jar("twin", "fixture/ext/twin", services = listOf("fixture.ext.twin.Nope"))
+        jar("twin", "fixture/ext/twin", services = ["fixture.ext.twin.Nope"])
         extensions.load()
         assertEquals(emptyList(), extensions.entries)
         assertTrue("Nope" in extensions.problems.getValue("twin.jar"))
     }
 
     @Test
-    fun theLoaderOfAJarDoesNotSeeTheJarsOfOthers() {
+    fun `the loader of a jar does not see the jars of others`() {
         jar("plain", "fixture/ext/plain")
         jar("needy", "fixture/ext/needy")
         extensions.load()
-        val loaders = extensions.entries.map { it.extension!!.javaClass.classLoader }
-        assertEquals(2, loaders.distinct().size)
+        assertEquals(2, extensions.entries.map { it.extension!!.javaClass.classLoader }.distinct().size)
         assertFailsWith<ClassNotFoundException> {
-            val plainLoader = extensions.find("plain")!!.extension!!.javaClass.classLoader
-            Class.forName("fixture.ext.needy.Go", false, plainLoader)
+            Class.forName("fixture.ext.needy.Go", false, extensions.find("plain")!!.extension!!.javaClass.classLoader)
         }
     }
 
     @Test
-    fun aJarThatIsGoneIsNotLoadedAgain() {
+    fun `a jar that is gone is not loaded again`() {
         jar("plain", "fixture/ext/plain")
         extensions.load()
         extensions.unload()
@@ -380,11 +374,11 @@ class ExtensionLoading {
     }
 
     @Test
-    fun aKotlinObjectExtensionLoadsAndUsesSamTypes() {
+    fun `a Kotlin object extension loads and uses SAM types`() {
         jar("ktobj", "fixture/ext/kotlinobj")
         assertEquals(1, extensions.load())
         val entry = assertNotNull(extensions.find("ktobj"))
-        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals(State.Registered, entry.state)
         assertEquals(setOf("ktobj:wave", "ktobj:ok", "ktobj:items"), registry.externalNames)
         assertTrue("ktobj registered" in Seen.log)
         extensions.unload()
@@ -393,16 +387,16 @@ class ExtensionLoading {
     }
 
     @Test
-    fun anObjectWhoseInitializerThrowsAnErrorIsAFailedEntry() {
+    fun `an object whose initializer throws an error is a failed entry`() {
         jar("ktfail", "fixture/ext/kotlinfail")
         assertEquals(0, extensions.load())
         val entry = extensions.entries.single()
-        assertTrue(entry.state is Extensions.State.Failed, "the error is contained, not thrown out of load()")
-        assertTrue("could not be created" in (entry.state as Extensions.State.Failed).reason)
+        assertTrue(entry.state is State.Failed, "the error is contained, not thrown out of load()")
+        assertTrue("could not be created" in (entry.state as State.Failed).reason)
     }
 
     @Test
-    fun anExtensionsMenusAreRegisteredInItsNamespaceAndGoWithIt() {
+    fun `an extension's menus are registered in its namespace and go with it`() {
         jar("menusext", "fixture/ext/menusext")
         namespaces = { _, namespace -> "path/to/$namespace" }
         assertEquals(1, extensions.load())
@@ -417,7 +411,7 @@ class ExtensionLoading {
     }
 
     @Test
-    fun withoutAnswerFromTheMenusTheNamespaceIsTheIdentifier() {
+    fun `without answer from the menus the namespace is the identifier`() {
         jar("menusext", "fixture/ext/menusext")
         assertEquals(1, extensions.load())
         assertTrue("folder -> menusext" in Seen.log && "file -> menusext" in Seen.log, "${Seen.log}")
@@ -440,19 +434,19 @@ class ExtensionLoading {
     }
 
     @Test
-    fun pluginExtensionsShareLifecycleWithJarExtensions() {
+    fun `plugin extensions share lifecycle with jar extensions`() {
         val extPlugin = fakePlugin("DemoPlugin")
         val otherPlugin = fakePlugin("OtherPlugin")
         val reloads = ArrayList<String>()
-        var registeredCtx: net.xalitoria.menu.ExtensionContext? = null
+        var registeredCtx: ExtensionContext? = null
         val listener = object : Listener {}
 
-        class DemoExt(override val version: String = "1.0.0", override val requiredPlugins: List<String> = emptyList()) : net.xalitoria.menu.MenuExtension() {
+        class DemoExt(override val version: String = "1.0.0", override val requiredPlugins: List<String> = []) : MenuExtension() {
             override val identifier = "demo"
             override val author = "tests"
             override val description = "Demo plugin extension"
             var unregistered = 0
-            override fun register(context: net.xalitoria.menu.ExtensionContext) {
+            override fun register(context: ExtensionContext) {
                 registeredCtx = context
                 context.registerAction("ping") { Actions.Close }
                 context.registerMenuFolder(File(context.dataFolder, "menus"))
@@ -465,11 +459,11 @@ class ExtensionLoading {
         val ext1 = DemoExt("1.0.0")
         assertTrue(extensions.registerPlugin(extPlugin, ext1))
         val entry = assertNotNull(extensions.find("demo"))
-        assertEquals(Extensions.State.Registered, entry.state)
+        assertEquals(State.Registered, entry.state)
         assertEquals("plugin DemoPlugin", entry.source.label)
         assertEquals("Demo plugin extension", entry.description)
         assertSame(extPlugin, registeredCtx!!.plugin)
-        assertEquals(extPlugin.dataFolder, registeredCtx!!.dataFolder)
+        assertEquals(extPlugin.dataFolder, registeredCtx.dataFolder)
         assertTrue("action demo:ping" in extensions.added(entry))
         assertTrue("menu folder demo:" in extensions.added(entry))
         assertEquals(1, host.listening.size)
@@ -493,7 +487,7 @@ class ExtensionLoading {
         assertEquals(1, ext2.unregistered)
         assertEquals(emptySet(), registry.externalActionNames)
         assertEquals(1, extensions.load())
-        assertEquals(Extensions.State.Registered, extensions.find("demo")?.state)
+        assertEquals(State.Registered, extensions.find("demo")?.state)
         assertEquals(setOf("demo:ping"), registry.externalActionNames)
 
         // Disabling the owning plugin removes its extension cleanly.
@@ -505,40 +499,40 @@ class ExtensionLoading {
     }
 
     @Test
-    fun pluginExtensionWaitsForRequiredPluginsAndTracksMultipleMissingDependencies() {
+    fun `plugin extension waits for required plugins and tracks multiple missing dependencies`() {
         val extPlugin = fakePlugin("HostPlugin")
-        val ext = object : net.xalitoria.menu.MenuExtension() {
+        val ext = object : MenuExtension() {
             override val identifier = "multi"
             override val author = "tests"
             override val version = "1.0"
-            override val requiredPlugins = listOf("DepA", "DepB")
-            override fun register(context: net.xalitoria.menu.ExtensionContext) {
+            override val requiredPlugins = ["DepA", "DepB"]
+            override fun register(context: ExtensionContext) {
                 context.registerAction("run") { Actions.Close }
             }
         }
         host.enabled["depa"] = Hiding
         host.enabled["depb"] = Hiding
         assertTrue(extensions.registerPlugin(extPlugin, ext))
-        assertEquals(Extensions.State.Registered, extensions.find("multi")?.state)
+        assertEquals(State.Registered, extensions.find("multi")?.state)
 
         // Disabling DepA moves it to Waiting([DepA]); disabling DepB too adds DepB to the waiting list.
         host.enabled.remove("depa")
         assertTrue(extensions.pluginDisabled("DepA"))
-        assertEquals(Extensions.State.Waiting(listOf("DepA")), extensions.find("multi")?.state)
+        assertEquals(State.Waiting(["DepA"]), extensions.find("multi")?.state)
 
         host.enabled.remove("depb")
         extensions.pluginDisabled("DepB")
-        assertEquals(Extensions.State.Waiting(listOf("DepA", "DepB")), extensions.find("multi")?.state)
+        assertEquals(State.Waiting(["DepA", "DepB"]), extensions.find("multi")?.state)
 
         // Re-enabling only DepA still leaves it waiting for DepB.
         host.enabled["depa"] = Hiding
         assertFalse(extensions.pluginEnabled("DepA"))
-        assertEquals(Extensions.State.Waiting(listOf("DepB")), extensions.find("multi")?.state)
+        assertEquals(State.Waiting(["DepB"]), extensions.find("multi")?.state)
 
         // Re-enabling DepB registers it again.
         host.enabled["depb"] = Hiding
         assertTrue(extensions.pluginEnabled("DepB"))
-        assertEquals(Extensions.State.Registered, extensions.find("multi")?.state)
+        assertEquals(State.Registered, extensions.find("multi")?.state)
 
         // Explicit unregister removes it cleanly.
         assertTrue(extensions.unregisterPlugin(extPlugin, "multi"))

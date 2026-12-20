@@ -17,9 +17,8 @@ class Activators {
     private val name: (String) -> String = { it.removePrefix("&a") }
 
     @Test
-    fun anItemMatchesByMaterialNameAndModel() {
-        val any = Activator.HeldItem()
-        assertTrue(any.matches("stick", null, null, left = false, sneaking = false, name))
+    fun `an item matches by material name and model`() {
+        assertTrue(Activator.HeldItem().matches("stick", null, null, left = false, sneaking = false, name))
 
         val compass = Activator.HeldItem(material = "minecraft:Compass", name = "&aMenu", model = 7)
         assertTrue(compass.matches("compass", "Menu", 7, left = false, sneaking = false, name))
@@ -30,7 +29,7 @@ class Activators {
     }
 
     @Test
-    fun anItemMatchesTheClickAndSneaking() {
+    fun `an item matches the click and sneaking`() {
         val right = Activator.HeldItem(click = Click.RIGHT, sneaking = true)
         assertTrue(right.matches("stick", null, null, left = false, sneaking = true, name))
         assertFalse(right.matches("stick", null, null, left = true, sneaking = true, name))
@@ -39,7 +38,7 @@ class Activators {
     }
 
     @Test
-    fun chatMatchesAsTheMatchSays() {
+    fun `chat matches as the match says`() {
         fun hit(match: TextMatch, text: String, said: String) = Activator.Chat(text, match).matches(said)
         assertTrue(hit(TextMatch.EQUALS, "menu", "menu"))
         assertFalse(hit(TextMatch.EQUALS, "menu", "Menu"))
@@ -59,7 +58,7 @@ class Activators {
     ) = activator.matches(type, click, world, x, y, z, sneaking) { it in tags }
 
     @Test
-    fun aBlockMatchesTypesAndTags() {
+    fun `a block matches types and tags`() {
         assertTrue(block(Activator.Block()), "no types means any block")
         val buttons = Activator.Block(types = ["minecraft:Stone_Button", "oak_button"])
         assertTrue(block(buttons))
@@ -71,7 +70,7 @@ class Activators {
     }
 
     @Test
-    fun aBlockMatchesThePlaceAndTheClick() {
+    fun `a block matches the place and the click`() {
         val at = Activator.Block(at = BlockAt(1, 2, 3, "world"))
         assertTrue(block(at))
         assertFalse(block(at, x = 9))
@@ -87,7 +86,7 @@ class Activators {
     }
 
     @Test
-    fun anEntityMatchesTypeAndName() {
+    fun `an entity matches type and name`() {
         val named = Activator.Entity(types = ["villager"], name = "&aShop")
         assertTrue(named.matches("villager", "Shop", false, name))
         assertFalse(named.matches("pig", "Shop", false, name))
@@ -97,9 +96,8 @@ class Activators {
     }
 
     @Test
-    fun anNpcMatchesByNameOrIdAndClick() {
-        val anyone = Activator.Npc()
-        assertTrue(anyone.matches("Banker", "id-1", left = true, sneaking = false))
+    fun `an NPC matches by name or id and click`() {
+        assertTrue(Activator.Npc().matches("Banker", "id-1", left = true, sneaking = false))
 
         val banker = Activator.Npc(npcs = ["banker", "OTHER"], click = Click.RIGHT, sneaking = false)
         assertTrue(banker.matches("Banker", "id-1", left = false, sneaking = false))
@@ -111,7 +109,7 @@ class Activators {
     }
 
     @Test
-    fun aRegionMatchesByIdOrAny() {
+    fun `a region matches by id or any`() {
         assertTrue(Activator.RegionEnter().matches("spawn"))
         assertTrue(Activator.RegionEnter(["Spawn", "shop"]).matches("spawn"))
         assertFalse(Activator.RegionEnter(["shop"]).matches("spawn"))
@@ -119,7 +117,7 @@ class Activators {
     }
 
     @Test
-    fun movingBetweenRegionsEntersAndLeavesTheDifference() {
+    fun `moving between regions enters and leaves the difference`() {
         val inside = RegionChange.within(["a", "b"], ["b", "c", "d"])
         assertEquals(["c", "d"], inside.entered)
         assertEquals(["a"], inside.left)
@@ -130,13 +128,11 @@ class Activators {
     }
 
     @Test
-    fun theIndexKeepsKindsApartAndInOrder() {
-        val index = ActivatorIndex(
-            mapOf(
-                "b" to [Activator.Join(), Activator.Chat("x")],
-                "a" to [Activator.Chat("y"), Activator.SwapHands()],
-            ),
-        )
+    fun `the index keeps kinds apart and in order`() {
+        val index = ActivatorIndex(mapOf(
+            "b" to [Activator.Join(), Activator.Chat("x")],
+            "a" to [Activator.Chat("y"), Activator.SwapHands()],
+        ))
         assertEquals(listOf("a" to "y", "b" to "x"), index.chats.map { it.menu to it.activator.text })
         assertEquals(listOf("b"), index.joins.map { it.menu })
         assertEquals(listOf("a"), index.swaps.map { it.menu })
@@ -146,9 +142,8 @@ class Activators {
     }
 
     @Test
-    fun openWithIsRead() {
-        val menu = Registry.format.decode(
-            """
+    fun `open with is read`() {
+        val read = Registry.format.decode("""
             title = "Shop"
             args = ["what"]
             open-with = [
@@ -163,9 +158,7 @@ class Activators {
               { type = region-enter, regions = [spawn], args = ["{region}"] },
               { type = region-leave }
             ]
-            """.trimIndent()
-        )
-        val read = menu.openWith
+        """.trimIndent()).openWith
         assertEquals(Activator.HeldItem(material = "compass", click = Click.RIGHT, sneaking = false, args = ["compass"]), read[0])
         assertEquals(Activator.Join(delay = 40), read[1])
         val chat = read[2] as Activator.Chat
@@ -181,7 +174,7 @@ class Activators {
     }
 
     @Test
-    fun openWithIsWrittenAndReadBack() {
+    fun `open with is written and read back`() {
         val menu = Menu(
             title = "x",
             openWith = [Activator.HeldItem(material = "clock"), Activator.Chat("hi", TextMatch.CONTAINS), Activator.Block(["stone"], click = BlockClick.PHYSICAL)],
@@ -190,7 +183,7 @@ class Activators {
     }
 
     @Test
-    fun anUnknownActivatorIsAnError() {
+    fun `an unknown activator is an error`() {
         assertFailsWith<Exception> { Registry.format.decode("title = x\nopen-with = [{ type = teleport }]") }
         assertFailsWith<Exception> { Registry.format.decode("title = x\nopen-with = [{ type = chat, text = \"(\", match = REGEX }]") }
     }

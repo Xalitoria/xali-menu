@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseHex, measure, pixels, readOverrides, UnihexSet } from '../src/unihex.js'
+import { parseHex, measure, pixels, readOverrides, UnihexSet } from '../src/shared/unihex.js'
 
 // A narrow glyph (8 bits) whose bits are set in columns 1 to 3 of every row, and a wide one (16 bits) with one pixel at column 15.
 const narrow = '70'.repeat(16)
@@ -80,7 +80,7 @@ function crc32(buffer) {
 }
 
 test('JSON with a comma before a closing bracket is read, other errors stay', async () => {
-  const { lenient } = await import('../src/assets.js')
+  const { lenient } = await import('../src/shared/assets.js')
   assert.deepEqual(lenient('{"a": [1, 2,], "b": {"c": 1,},}'), { a: [1, 2], b: { c: 1 } })
   assert.throws(() => lenient('{"a": }'))
 })

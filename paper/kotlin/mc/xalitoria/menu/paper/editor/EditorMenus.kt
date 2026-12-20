@@ -3,6 +3,7 @@ package mc.xalitoria.menu.paper.editor
 import com.typesafe.config.ConfigFactory
 import com.typesafe.config.ConfigObject
 import com.typesafe.config.ConfigRenderOptions
+import com.xalitoria.util.paper.runTask
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.format.HoconWriter
 import mc.xalitoria.menu.paper.format.MenuFormat
@@ -13,6 +14,8 @@ import mc.xalitoria.menu.paper.runtime.MenuSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 
 /**
@@ -81,7 +84,8 @@ internal class EditorMenus(private val plugin: XaliMenu) {
     fun check(name: String, menu: ConfigObject): Result {
         if (findExact(name) == null && !valid(name)) return Result.Refused(notAName(name))
         return try {
-            val read = format().decodeChecked(menu.render(ConfigRenderOptions.concise()))
+            val format = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
+            val read = format.decodeChecked(menu.render(ConfigRenderOptions.concise()))
             Result.Ok(plugin.menus.problemsOf(LoadedMenu(name, read.menu, warnings = read.warnings.map { it.toString() })))
         } catch (e: Exception) {
             Result.Refused(generateSequence<Throwable>(e) { it.cause }.last().message ?: e::class.simpleName.orEmpty())
@@ -97,7 +101,8 @@ internal class EditorMenus(private val plugin: XaliMenu) {
         val checked = check(name, menu)
         if (checked is Result.Refused) return@synchronized checked
         val existing = findExact(name)
-        val target = existing?.file ?: file(name) ?: return@synchronized Result.Refused(notAName(name))
+        val target = existing?.file ?: (if (valid(name)) folder.resolve("$name.conf") else null)
+            ?: return@synchronized Result.Refused(notAName(name))
         val key = existing?.id ?: name
         Files.createDirectories(target.parent)
         val heading = if (target.exists()) heading(Files.readString(target)) else ""
@@ -111,24 +116,46 @@ internal class EditorMenus(private val plugin: XaliMenu) {
             Files.deleteIfExists(temporary)
         }
         if (!reload) return@synchronized Result.Ok((checked as Result.Ok).problems, reloaded = false)
-        when (val loaded = plugin.menus.reload(key)) {
+        val future = CompletableFuture<MenuManager.Reread>()
+        val scheduled = runCatching {
+            plugin.runTask {
+                try {
+                    future.complete(plugin.menus.reload(key))
+                } catch (t: Throwable) {
+                    future.completeExceptionally(t)
+                }
+            }
+        }.isSuccess
+        val loaded = if (scheduled) {
+            runCatching { future.get(10L, TimeUnit.SECONDS) }
+                .getOrElse { return@synchronized Result.Refused("Timed out reloading menu on global thread") }
+        } else {
+            plugin.menus.reload(key)
+        }
+        when (loaded) {
             is MenuManager.Reread.Done -> Result.Ok(loaded.problems, reloaded = true)
             is MenuManager.Reread.Failed -> Result.Refused(loaded.reason)
             MenuManager.Reread.NoFile -> Result.Refused("The file was written but could not be found again")
         }
     }
 
-    private fun format() = MenuFormat(plugin.registry.module, plugin.registry.externalNames, plugin.registry.activatorNames, plugin.registry.propertyNames)
-
-    private fun file(name: String): Path? = if (valid(name)) folder.resolve("$name.conf") else null
-
-    private fun valid(name: String) = NAME.matches(name)
+    private fun valid(name: String) = isValidName(name)
 
     private fun notAName(name: String) = "'$name' is not a menu and not a name for a new one: a new menu is made in the menus folder, with letters, digits, - and _"
 
     companion object {
         /** Menu names are file names, so they are kept to what cannot leave the folder. */
         val NAME = Regex("[A-Za-z0-9_-]{1,64}")
+
+        /** Windows reserved device names that cannot safely be created as `<name>.conf`. */
+        private val RESERVED_NAMES = setOf(
+            "con", "prn", "aux", "nul",
+            "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+            "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+        )
+
+        /** Whether [name] is a safe, portable file name for a new menu in the `menus/` folder. */
+        fun isValidName(name: String): Boolean = NAME.matches(name) && name.lowercase() !in RESERVED_NAMES
 
         /** The comment lines at the top of the file [text], up to the first line that is anything else: the editor holds no comments, and a save puts these back. */
         fun heading(text: String): String {

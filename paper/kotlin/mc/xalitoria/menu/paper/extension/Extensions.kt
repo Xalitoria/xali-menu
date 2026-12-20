@@ -16,6 +16,7 @@ import org.bukkit.entity.Player
 import org.bukkit.event.Listener
 import org.bukkit.plugin.Plugin
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
@@ -117,7 +118,7 @@ class Extensions(
         val file: Path? get() = (source as? Source.Jar)?.file
 
         @Volatile
-        var state: State = State.Waiting(emptyList())
+        var state: State = State.Waiting([])
             internal set
 
         /** The extension's version, or `?` when it cannot say. */
@@ -140,10 +141,10 @@ class Extensions(
     private var loaded = false
 
     @Volatile
-    private var jarEntries: List<Entry> = emptyList()
+    private var jarEntries: List<Entry> = []
 
     @Volatile
-    private var pluginEntries: List<Entry> = emptyList()
+    private var pluginEntries: List<Entry> = []
 
     @Volatile
     private var broken: Map<String, String> = emptyMap()
@@ -214,9 +215,7 @@ class Extensions(
     fun unregisterByOwner(owner: Plugin): Boolean = synchronized(lock) {
         val owned = pluginEntries.filter { it.ownerPlugin === owner }
         if (owned.isEmpty()) return false
-        for (entry in owned.asReversed()) {
-            if (entry.state == State.Registered) retire(entry) else registry.removeAll(entry.owner)
-        }
+        for (entry in owned.asReversed()) if (entry.state == State.Registered) retire(entry) else registry.removeAll(entry.owner)
         pluginEntries = pluginEntries.filter { it.ownerPlugin !== owner }
         true
     }
@@ -246,16 +245,16 @@ class Extensions(
         val scanned = ArrayList<Entry>()
         val problems = LinkedHashMap<String, String>()
         if (!host.folder.isDirectory()) {
-            runCatching { Files.createDirectories(host.folder) }
+            try { Files.createDirectories(host.folder) } catch (_: Throwable) {}
         } else {
             val jars = Files.list(host.folder).use { stream -> stream.filter { it.extension == "jar" && !it.isDirectory() }.sorted().toList() }
             for (jar in jars) {
                 val loader = ExtensionClassLoader(jar, host.parent) { host.enabledPlugins().values }
-                val read = try {
+                val read: List<Candidate> = try {
                     read(jar, loader)
                 } catch (e: Exception) {
                     problems[jar.name] = e.message ?: e::class.java.simpleName
-                    emptyList()
+                    []
                 }
                 if (read.isEmpty()) {
                     loader.close()
@@ -274,9 +273,7 @@ class Extensions(
         broken = problems
         jarEntries = scanned
         scanned.forEach(::attempt)
-        for (entry in pluginEntries) {
-            if (entry.state != State.Registered) attempt(entry)
-        }
+        for (entry in pluginEntries) if (entry.state != State.Registered) attempt(entry)
         entries.count { it.state == State.Registered }
     }
 
@@ -287,19 +284,17 @@ class Extensions(
      */
     fun unload(closing: Boolean = false) = synchronized(lock) {
         for (entry in jarEntries.asReversed()) {
-            if (entry.state == State.Registered) retire(entry)
-            else registry.removeAll(entry.owner)
+            if (entry.state == State.Registered) retire(entry) else registry.removeAll(entry.owner)
         }
         for (entry in pluginEntries.asReversed()) {
-            if (entry.state == State.Registered) retire(entry)
-            else registry.removeAll(entry.owner)
-            entry.state = State.Waiting(emptyList())
+            if (entry.state == State.Registered) retire(entry) else registry.removeAll(entry.owner)
+            entry.state = State.Waiting([])
         }
         val loaders = jarEntries.mapNotNull { it.loader }.distinct()
         loaded = false
-        jarEntries = emptyList()
+        jarEntries = []
         broken = emptyMap()
-        if (closing) pluginEntries = emptyList()
+        if (closing) pluginEntries = []
         loaders.forEach(host::release)
         if (closing) host.closePending()
     }
@@ -330,11 +325,18 @@ class Extensions(
     fun pluginDisabled(plugin: String): Boolean = synchronized(lock) {
         var changed = false
         for (entry in entries) {
-            if (!requires(entry, plugin)) continue
+            val needsPlugin = try {
+                entry.extension?.requiredPlugins.orEmpty().any { it.equals(plugin, ignoreCase = true) }
+            } catch (_: Exception) {
+                false
+            } catch (_: LinkageError) {
+                false
+            }
+            if (!needsPlugin) continue
             when (val current = entry.state) {
                 State.Registered -> {
                     retire(entry)
-                    entry.state = State.Waiting(listOf(plugin))
+                    entry.state = State.Waiting([plugin])
                     changed = true
                 }
                 is State.Waiting -> {
@@ -346,14 +348,6 @@ class Extensions(
             }
         }
         changed
-    }
-
-    private fun requires(entry: Entry, plugin: String): Boolean = try {
-        entry.extension?.requiredPlugins.orEmpty().any { it.equals(plugin, ignoreCase = true) }
-    } catch (_: Exception) {
-        false
-    } catch (_: LinkageError) {
-        false
     }
 
     /** What the jar holds that [MenuExtension] is the parent of: those named in `META-INF/services`, or else every class that is one. */
@@ -393,7 +387,12 @@ class Extensions(
         /** The entry for the instance; one that cannot be made is an entry that failed, so it is listed. */
         fun build(jar: Path, loader: ExtensionClassLoader): Entry {
             val instance = try {
-                instantiate(type)
+                // Uses Kotlin's `INSTANCE` field for `object` extensions, or else the public no-arg constructor.
+                val field = runCatching { type.getDeclaredField("INSTANCE") }.getOrNull()
+                val obj = if (field != null && Modifier.isPublic(field.modifiers) && Modifier.isStatic(field.modifiers) && type.isAssignableFrom(field.type)) {
+                    field.get(null) as? MenuExtension
+                } else null
+                obj ?: type.getDeclaredConstructor().newInstance()
             } catch (e: Exception) {
                 return failed(jar, loader, "${type.name} could not be created: ${cause(e)}")
             } catch (e: LinkageError) {
@@ -420,15 +419,6 @@ class Extensions(
 
         private fun failed(jar: Path, loader: ExtensionClassLoader, reason: String): Entry =
             Entry(Source.Jar(jar), null, type.name, loader).also { it.state = State.Failed(reason) }
-
-        /** Uses Kotlin's `INSTANCE` field for `object` extensions, or else the public no-arg constructor. */
-        private fun instantiate(type: Class<out MenuExtension>): MenuExtension {
-            val field = runCatching { type.getDeclaredField("INSTANCE") }.getOrNull()
-            if (field != null && Modifier.isPublic(field.modifiers) && Modifier.isStatic(field.modifiers) && type.isAssignableFrom(field.type)) {
-                (field.get(null) as? MenuExtension)?.let { return it }
-            }
-            return type.getDeclaredConstructor().newInstance()
-        }
     }
 
     /** Moves [entry] to the state its requirements allow, registering it when they are met. */
@@ -480,11 +470,11 @@ class Extensions(
             host.logger.log(Level.WARNING, "Extension ${entry.identifier} threw while it was taken away", e)
         }
         registry.removeAll(entry.owner)
-        entry.listeners.forEach { runCatching { host.unlisten(it) } }
+        entry.listeners.forEach { try { host.unlisten(it) } catch (_: Throwable) {} }
         entry.listeners.clear()
     }
 
-    private fun cause(e: Exception): String = (e.cause?.takeIf { e is java.lang.reflect.InvocationTargetException } ?: e).let { it.message ?: it::class.java.simpleName }
+    private fun cause(e: Exception): String = (e.cause?.takeIf { e is InvocationTargetException } ?: e).let { it.message ?: it::class.java.simpleName }
 
     private fun linkage(e: LinkageError): String = when (e) {
         is NoClassDefFoundError -> "it uses ${e.message?.replace('/', '.')}, which is not there (is the plugin it is for installed?)"

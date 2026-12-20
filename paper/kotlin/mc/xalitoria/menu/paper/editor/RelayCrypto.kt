@@ -55,7 +55,7 @@ internal object RelayCrypto {
         if (bytes.size < IV + 16) return null
         return try {
             cipher(Cipher.DECRYPT_MODE, key, bytes.copyOfRange(0, IV), session, direction).doFinal(bytes, IV, bytes.size - IV)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

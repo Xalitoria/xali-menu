@@ -1,12 +1,14 @@
 package mc.xalitoria.menu.paper.config
 
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import com.charleskorn.kaml.YamlComment
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.xalitoria.util.strings.CommandMessages
+import com.xalitoria.util.strings.Heading
 
 /** What every heading starts with: the same colors in every Xali plugin. */
-private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lMENU &7>"
+private const val HEAD = "${Heading.PREFIX}MENU${Heading.SUFFIX}"
 
 /**
  * Every message the plugin sends. Text is colored like in XaliChat: `&` codes, `&#RRGGBB`, CMI gradients such as
@@ -34,7 +36,7 @@ data class MessageConfig(
     @Serializable
     data class Commands(
         @SerialName("no-permission")
-        val noPermission: String = "You don't have permission to use this command.",
+        val noPermission: String = CommandMessages.NO_PERMISSION,
         @YamlComment("Placeholders: {label}")
         private val help: String = """
             $HEAD &dHELP
@@ -92,13 +94,13 @@ data class MessageConfig(
             private val changed: String = "{variable} is now {value}.",
             @YamlComment("Placeholders: {input}")
             @SerialName("not-a-number")
-            private val notANumber: String = "{input} is not a number.",
+            private val notANumber: String = CommandMessages.NOT_A_NUMBER,
             @YamlComment("Placeholders: {input}")
             @SerialName("invalid-time")
             private val invalidTime: String = "'{input}' is not a time like 30m, 1h or 2d.",
             @YamlComment("Placeholders: {player}")
             @SerialName("unknown-player")
-            private val unknownPlayer: String = "No player called {player} has joined.",
+            private val unknownPlayer: String = CommandMessages.PLAYER_NOT_FOUND,
         ) {
             fun help(): String = help
             fun unavailable(filler: SafeFiller, name: String): String = filler.fill(unavailable, "variable" to name)
@@ -120,14 +122,14 @@ data class MessageConfig(
             @YamlComment("Placeholders: {menu}")
             private val unknown: String = "No menu named '{menu}'.",
             @SerialName("player-only")
-            val playerOnly: String = "You must be a player to use this command.",
+            val playerOnly: String = CommandMessages.PLAYER_ONLY,
             @YamlComment("Placeholders: {label}, {args}")
             private val usage: String = "Usage: &d/{label} &r{args}",
             @YamlComment("Placeholders: {menu}, {player}")
             private val opened: String = "Opened '{menu}' for {player}.",
             @YamlComment("Placeholders: {player}")
             @SerialName("target-invalid")
-            private val targetInvalid: String = "No player called {player} has joined.",
+            private val targetInvalid: String = CommandMessages.PLAYER_NOT_FOUND,
             @YamlComment("Placeholders: {count}")
             private val loaded: String = "Loaded {count|number} {count|plural:menu,menus}.",
             @YamlComment("Placeholders: {count}, {menus}")
@@ -181,16 +183,30 @@ data class MessageConfig(
             val addedNone: String = "nothing",
         ) {
             fun header(filler: SafeFiller, count: Int): String = filler.fill(header, "count" to count)
-            fun line(filler: SafeFiller, id: String, version: String, author: String, state: String): String =
-                filler.fillExcept(line, setOf("state"), "extension" to id, "version" to version, "author" to author, "state" to state)
+            fun line(filler: SafeFiller, id: String, version: String, author: String, state: String): String = filler.fillExcept(
+                line,
+                setOf("state"),
+                "extension" to id,
+                "version"   to version,
+                "author"    to author,
+                "state"     to state,
+            )
             fun problem(filler: SafeFiller, file: String, reason: String): String = filler.fill(problem, "file" to file, "reason" to reason)
             fun unknown(filler: SafeFiller, id: String): String = filler.fill(unknown, "extension" to id)
-            fun infoHeader(filler: SafeFiller, id: String, version: String, author: String): String =
-                filler.fill(infoHeader, "extension" to id, "version" to version, "author" to author)
+            fun infoHeader(filler: SafeFiller, id: String, version: String, author: String): String = filler.fill(
+                infoHeader,
+                "extension" to id,
+                "version"   to version,
+                "author"    to author,
+            )
             fun infoLine(filler: SafeFiller, label: String, value: String): String =
                 filler.fillExcept(infoLine, setOf("value"), "label" to label, "value" to value)
-            fun reloaded(filler: SafeFiller, registered: Int, found: Int, broken: Int): String =
-                filler.fill(reloaded, "registered" to registered, "found" to found, "broken" to broken)
+            fun reloaded(filler: SafeFiller, registered: Int, found: Int, broken: Int): String = filler.fill(
+                reloaded,
+                "registered" to registered,
+                "found"      to found,
+                "broken"     to broken,
+            )
             fun stateWaiting(filler: SafeFiller, plugins: String): String = filler.fill(stateWaiting, "plugins" to plugins)
             fun stateFailed(filler: SafeFiller, reason: String): String = filler.fill(stateFailed, "reason" to reason)
         }
@@ -251,8 +267,15 @@ data class MessageConfig(
             fun inspectHeader(filler: SafeFiller, player: String, menu: String): String =
                 filler.fill(inspectHeader, "player" to player, "menu" to menu)
             fun inspectMore(filler: SafeFiller, count: Int): String = filler.fill(inspectMore, "count" to count)
-            fun clientInfo(filler: SafeFiller, player: String, edition: String, os: String, input: String, ui: String, dialogs: String): String =
-                filler.fill(clientInfo, "player" to player, "edition" to edition, "os" to os, "input" to input, "ui" to ui, "dialogs" to dialogs)
+            fun clientInfo(filler: SafeFiller, player: String, edition: String, os: String, input: String, ui: String, dialogs: String): String = filler.fill(
+                clientInfo,
+                "player"  to player,
+                "edition" to edition,
+                "os"      to os,
+                "input"   to input,
+                "ui"      to ui,
+                "dialogs" to dialogs,
+            )
         }
 
         /** `/xmenu edit`, `share`, `edits`, and `push` web-editor templates. */
@@ -358,28 +381,64 @@ data class MessageConfig(
             fun shareFailed(filler: SafeFiller, reason: String): String = filler.fill(shareFailed, "reason" to reason)
             fun shareStopped(filler: SafeFiller, count: Int): String = filler.fill(shareStopped, "count" to count)
             fun editsHeader(filler: SafeFiller, count: Int): String = filler.fill(editsHeader, "count" to count)
-            fun editsLine(filler: SafeFiller, id: Int, from: String, menu: String, problems: Int, minutes: Long): String =
-                filler.fill(editsLine, "id" to id, "player" to from, "menu" to menu, "problems" to problems, "minutes" to minutes)
-            fun editsLineReason(filler: SafeFiller, id: Int, from: String, menu: String, problems: Int, minutes: Long, reason: String): String =
-                filler.fill(editsLineReason, "id" to id, "player" to from, "menu" to menu, "problems" to problems, "minutes" to minutes, "reason" to reason)
+            fun editsLine(filler: SafeFiller, id: Int, from: String, menu: String, problems: Int, minutes: Long): String = filler.fill(
+                editsLine,
+                "id"       to id,
+                "player"   to from,
+                "menu"     to menu,
+                "problems" to problems,
+                "minutes"  to minutes,
+            )
+            fun editsLineReason(filler: SafeFiller, id: Int, from: String, menu: String, problems: Int, minutes: Long, reason: String): String = filler.fill(
+                editsLineReason,
+                "id"       to id,
+                "player"   to from,
+                "menu"     to menu,
+                "problems" to problems,
+                "minutes"  to minutes,
+                "reason"   to reason,
+            )
             fun editsPrivileged(filler: SafeFiller, count: Int, actions: String): String =
                 filler.fill(editsPrivileged, "count" to count, "actions" to actions)
-            fun editsInspectHeader(filler: SafeFiller, id: Int, menu: String, from: String, reason: String, minutes: Long): String =
-                filler.fill(editsInspectHeader, "id" to id, "menu" to menu, "player" to from, "reason" to reason, "minutes" to minutes)
+            fun editsInspectHeader(filler: SafeFiller, id: Int, menu: String, from: String, reason: String, minutes: Long): String = filler.fill(
+                editsInspectHeader,
+                "id"      to id,
+                "menu"    to menu,
+                "player"  to from,
+                "reason"  to reason,
+                "minutes" to minutes,
+            )
             fun editsInspectIp(filler: SafeFiller, ip: String): String = filler.fill(editsInspectIp, "ip" to ip)
-            fun editsApplied(filler: SafeFiller, id: Int, menu: String, problems: String): String =
-                filler.fill(editsApplied, "id" to id, "menu" to menu, "problems" to problems)
+            fun editsApplied(filler: SafeFiller, id: Int, menu: String, problems: String): String = filler.fill(
+                editsApplied,
+                "id"       to id,
+                "menu"     to menu,
+                "problems" to problems,
+            )
             fun editsDropped(filler: SafeFiller, id: Int): String = filler.fill(editsDropped, "id" to id)
             fun editsUnknown(filler: SafeFiller, id: Int): String = filler.fill(editsUnknown, "id" to id)
             fun editsRefused(filler: SafeFiller, id: Int, reason: String): String = filler.fill(editsRefused, "id" to id, "reason" to reason)
-            fun heldNotice(filler: SafeFiller, from: String, menu: String, id: Int): String =
-                filler.fill(heldNotice, "player" to from, "menu" to menu, "id" to id)
-            fun heldIpNotice(filler: SafeFiller, from: String, menu: String, id: Int, reason: String): String =
-                filler.fill(heldIpNotice, "player" to from, "menu" to menu, "id" to id, "reason" to reason)
+            fun heldNotice(filler: SafeFiller, from: String, menu: String, id: Int): String = filler.fill(
+                heldNotice,
+                "player" to from,
+                "menu"   to menu,
+                "id"     to id,
+            )
+            fun heldIpNotice(filler: SafeFiller, from: String, menu: String, id: Int, reason: String): String = filler.fill(
+                heldIpNotice,
+                "player" to from,
+                "menu"   to menu,
+                "id"     to id,
+                "reason" to reason,
+            )
             fun pushSaved(filler: SafeFiller, menu: String): String = filler.fill(pushSaved, "menu" to menu)
             fun pushSavedReloaded(filler: SafeFiller, menu: String): String = filler.fill(pushSavedReloaded, "menu" to menu)
-            fun pushHeld(filler: SafeFiller, menu: String, id: Int, reason: String): String =
-                filler.fill(pushHeld, "menu" to menu, "id" to id, "reason" to reason)
+            fun pushHeld(filler: SafeFiller, menu: String, id: Int, reason: String): String = filler.fill(
+                pushHeld,
+                "menu"   to menu,
+                "id"     to id,
+                "reason" to reason,
+            )
             fun pushFailed(filler: SafeFiller, menu: String, reason: String): String = filler.fill(pushFailed, "menu" to menu, "reason" to reason)
             fun tooBig(filler: SafeFiller, menu: String): String = filler.fill(tooBig, "menu" to menu)
             fun notListening(filler: SafeFiller, address: String, reason: String): String =
@@ -389,7 +448,7 @@ data class MessageConfig(
         /** `/xmenu reload` feedback templates. */
         @Serializable
         data class Reload(
-            val pass: String = "Configuration reloaded.",
+            val pass: String = CommandMessages.RELOAD_PASS,
             @YamlComment("Placeholders: {reason}")
             private val fail: String = "Reload failed (keeping previous configuration): {reason}",
         ) {
@@ -421,8 +480,12 @@ data class MessageConfig(
             fun notAFolder(filler: SafeFiller, path: String): String = filler.fill(notAFolder, "folder" to path)
             fun failed(filler: SafeFiller, reason: String): String = filler.fill(failed, "reason" to reason)
             fun nothing(filler: SafeFiller, path: String): String = filler.fill(nothing, "folder" to path)
-            fun imported(filler: SafeFiller, written: Int, total: Int, path: String): String =
-                filler.fill(imported, "written" to written, "total" to total, "folder" to path)
+            fun imported(filler: SafeFiller, written: Int, total: Int, path: String): String = filler.fill(
+                imported,
+                "written" to written,
+                "total"   to total,
+                "folder"  to path,
+            )
             fun kept(filler: SafeFiller, count: Int, files: String): String = filler.fill(kept, "count" to count, "files" to files)
             fun notes(filler: SafeFiller, count: Int): String = filler.fill(notes, "count" to count)
             fun more(filler: SafeFiller, count: Int): String = filler.fill(more, "count" to count)

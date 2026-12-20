@@ -12,6 +12,6 @@ object KotlinFailExtension : MenuExtension() {
     override val version = "1.0.0"
 
     override fun register(context: ExtensionContext) {
-        unfinished.length
+        unfinished.length.run {}
     }
 }

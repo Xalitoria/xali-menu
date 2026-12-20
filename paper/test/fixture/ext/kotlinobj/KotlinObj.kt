@@ -16,7 +16,7 @@ object KotlinObjExtension : MenuExtension() {
     override fun register(context: ExtensionContext) {
         context.registerAction("wave") { Action { Seen.log += "ktobj wave" } }
         context.registerCondition("ok") { Condition { true } }
-        context.registerCatalog("items", mapOf("name" to "a")) { Catalog { listOf(mapOf("name" to "a")) } }
+        context.registerCatalog("items", mapOf("name" to "a")) { Catalog { [mapOf("name" to "a")] } }
         Seen.log += "ktobj registered"
     }
 

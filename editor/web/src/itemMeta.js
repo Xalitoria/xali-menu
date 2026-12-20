@@ -2,7 +2,8 @@
 // Pure data logic: never mutates the item; toggling Unsafe mode off hides inapplicable fields
 // while reporting any already-set keys so they are preserved untouched on save.
 
-import { parts } from './icons.js'
+import { parts } from './shared/icons.js'
+import { isPlainObject, safeText } from './shared/util.js'
 
 const DYEABLE = new Set([
   'leather_helmet', 'leather_chestplate', 'leather_leggings', 'leather_boots',
@@ -48,7 +49,7 @@ export const MATERIAL_SPECIFIC_KEYS = new Set([
  * @returns {{ baseMaterial: string|null, source: string, maxDamage: number }}
  */
 export function resolveItemBase(material, resolved = null) {
-  const raw = String(material ?? '').trim()
+  const raw = safeText(material).trim()
   if (!raw || raw.includes('%') || raw.includes('{')) {
     return { baseMaterial: null, source: 'dynamic', maxDamage: 0 }
   }
@@ -58,8 +59,8 @@ export function resolveItemBase(material, resolved = null) {
     if (HEAD_PREFIXES.has(prefix)) {
       return { baseMaterial: 'player_head', source: prefix, maxDamage: 0 }
     }
-    if (info?.material) {
-      return { baseMaterial: String(info.material).toLowerCase(), source: prefix, maxDamage: info.maxDamage ?? 0 }
+    if (typeof info?.material === 'string' && info.material) {
+      return { baseMaterial: info.material.toLowerCase(), source: prefix, maxDamage: info.maxDamage ?? 0 }
     }
     return { baseMaterial: null, source: prefix, maxDamage: 0 }
   }
@@ -111,7 +112,8 @@ export function isKeyApplicable(key, base) {
  * @param {{ unsafe?: boolean, resolved?: Map<string, object>|null, alwaysHidden?: string[] }} [options]
  */
 export function evaluateItemMeta(item, schemaKeys, { unsafe = false, resolved = null, alwaysHidden = [] } = {}) {
-  const base = resolveItemBase(item?.material, resolved)
+  const safeItem = isPlainObject(item) ? item : {}
+  const base = resolveItemBase(safeItem.material, resolved)
   const blocked = new Set(alwaysHidden)
   const allowed = new Set()
   const hidden = []
@@ -126,12 +128,12 @@ export function evaluateItemMeta(item, schemaKeys, { unsafe = false, resolved = 
     const ok = unsafe || isKeyApplicable(key, base)
     if (ok) {
       allowed.add(key)
-      if (MATERIAL_SPECIFIC_KEYS.has(key) && isKeyApplicable(key, base) && !(key in (item ?? {}))) {
+      if (MATERIAL_SPECIFIC_KEYS.has(key) && isKeyApplicable(key, base) && !(key in safeItem)) {
         recommended.push(key)
       }
     } else {
       hidden.push(key)
-      if (item && key in item) hiddenPresent.push(key)
+      if (key in safeItem) hiddenPresent.push(key)
     }
   }
 
@@ -206,5 +208,5 @@ export const GROUP_ORDER = [
 
 export function itemPropertyGroup(key) {
   if (key.includes(':')) return 'Extensions'
-  return KEY_GROUPS[key] ?? 'Other'
+  return Object.hasOwn(KEY_GROUPS, key) ? KEY_GROUPS[key] : 'Other'
 }

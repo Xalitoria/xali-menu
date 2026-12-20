@@ -15,7 +15,6 @@ import net.xalitoria.menu.Action
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.Item
 import org.bukkit.Bukkit
-import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 
 /** The actions that put items into the viewer's inventory and take them out. */
@@ -59,37 +58,24 @@ object Inventory {
             val player = ctx.player
             if (!player.isOnline || player.isDead) ctx.abort()
             val stack = XaliMenu.INSTANCE.items.build(item, ctx as Context)
-            val stacks = splitLegal(stack)
-            if (overflow == Overflow.ABORT && !fits(player, stacks)) {
-                debug("{0} has no room for {1}", player.name, stack.type)
-                ctx.abort()
-            }
-            for (part in stacks) {
-                player.inventory.addItem(part).values.forEach { player.world.dropItem(player.location, it) }
-            }
-        }
-
-        private fun splitLegal(stack: ItemStack): List<ItemStack> {
             val max = stack.maxStackSize.coerceAtLeast(1)
-            if (stack.amount <= max) return listOf(stack)
-            val out = ArrayList<ItemStack>((stack.amount + max - 1) / max)
-            var remaining = stack.amount
-            while (remaining > 0) {
-                val part = minOf(remaining, max)
-                out.add(stack.clone().also { it.amount = part })
-                remaining -= part
+            val stacks: List<ItemStack> = if (stack.amount <= max) [stack] else buildList((stack.amount + max - 1) / max) {
+                var remaining = stack.amount
+                while (remaining > 0) {
+                    val part = minOf(remaining, max)
+                    add(stack.clone().also { it.amount = part })
+                    remaining -= part
+                }
             }
-            return out
-        }
-
-        /** Whether all [stacks] fit whole, tried on a copy of the inventory so the real one is left alone. */
-        private fun fits(player: Player, stacks: List<ItemStack>): Boolean {
-            val copy = Bukkit.createInventory(null, 36)
-            copy.contents = player.inventory.storageContents.map { it?.clone() }.toTypedArray()
-            for (part in stacks) {
-                if (copy.addItem(part.clone()).isNotEmpty()) return false
+            if (overflow == Overflow.ABORT) {
+                val copy = Bukkit.createInventory(null, 36)
+                copy.contents = player.inventory.storageContents.map { it?.clone() }.toTypedArray()
+                if (stacks.any { copy.addItem(it.clone()).isNotEmpty() }) {
+                    debug("{0} has no room for {1}", player.name, stack.type)
+                    ctx.abort()
+                }
             }
-            return true
+            for (part in stacks) player.inventory.addItem(part).values.forEach { player.world.dropItem(player.location, it) }
         }
     }
 
@@ -115,8 +101,7 @@ object Inventory {
             val contents = inventory.contents
             val filter = Filter(material, name, model)
             val found = contents.indices.filter { filter.matches(contents[it], ctx) }
-            val removals = removals(found.map { contents[it]!!.amount }, amount)
-            if (removals == null) {
+            val removals = removals(found.map { contents[it]!!.amount }, amount) ?: run {
                 debug("{0} has fewer than {1} of what is to be taken", ctx.player.name, amount)
                 ctx.abort()
             }

@@ -1,9 +1,10 @@
 package mc.xalitoria.menu.paper.runtime
 
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import mc.xalitoria.menu.paper.bedrock.ClientProfile
 import mc.xalitoria.menu.paper.bedrock.Presentation
 import mc.xalitoria.menu.paper.config.MessageConfig
+import net.xalitoria.menu.Variable
 import net.xalitoria.menu.model.DialogButton
 import net.xalitoria.menu.model.DialogInputField
 import net.xalitoria.menu.model.DialogMenu
@@ -45,9 +46,8 @@ object DialogPlanner {
     /** Effective [DialogMenu] for [menu], synthesizing a default `MULTI_ACTION` or `NOTICE` dialog when `type = dialog` omits `dialog`. */
     fun effectiveDialog(menu: Menu): DialogMenu? = when {
         menu.dialog != null -> menu.dialog
-        menu.type.equals("dialog", ignoreCase = true) -> DialogMenu(
-            kind = if (menu.items.isNotEmpty() || menu.pages != null) DialogMenu.Kind.MULTI_ACTION else DialogMenu.Kind.NOTICE,
-        )
+        menu.type.equals("dialog", ignoreCase = true) ->
+            DialogMenu(kind = if (menu.items.isNotEmpty() || menu.pages != null) DialogMenu.Kind.MULTI_ACTION else DialogMenu.Kind.NOTICE)
         else -> null
     }
 
@@ -106,9 +106,7 @@ object DialogPlanner {
         if (profile.isBedrock) {
             // An explicit `bedrock` section always overrides automatic dialog-to-Bedrock mapping.
             if (menu.bedrock != null) return null
-            if (dialog.bedrockMapping && bedrockFormsAvailable) {
-                return DialogRoute.BedrockMapped(dialog, bedrockPresentation(dialog, hasItemsOrPages))
-            }
+            if (dialog.bedrockMapping && bedrockFormsAvailable) return DialogRoute.BedrockMapped(dialog, bedrockPresentation(dialog, hasItemsOrPages))
             return planFallback(dialog, hasItemsOrPages)
         }
         if (supportsDialogs) return DialogRoute.NativeDialog(dialog)
@@ -157,7 +155,7 @@ object DialogValues {
             out[field.id] = when (field) {
                 is DialogInputField.Text -> parse(field.initial).take(field.maxLength)
                 is DialogInputField.Toggle -> if (field.initial) field.onTrue else field.onFalse
-                is DialogInputField.NumberRange -> formatNumber(field, defaultNumber(field))
+                is DialogInputField.NumberRange -> normalizeNumber(field, defaultNumber(field).toString())
                 is DialogInputField.SingleOption -> initialOption(field).id
             }
         }
@@ -165,10 +163,7 @@ object DialogValues {
     }
 
     /** Default numeric value for a [DialogInputField.NumberRange]: its `initial`, or the midpoint snapped to `step`. */
-    fun defaultNumber(field: DialogInputField.NumberRange): Float {
-        val raw = field.initial ?: ((field.start + field.end) / 2f)
-        return raw.coerceIn(field.start, field.end)
-    }
+    fun defaultNumber(field: DialogInputField.NumberRange): Float = (field.initial ?: ((field.start + field.end) / 2f)).coerceIn(field.start, field.end)
 
     /** Initial [DialogOption] of [field]: the entry marked `initial = true`, or the first entry. */
     fun initialOption(field: DialogInputField.SingleOption): DialogOption =
@@ -204,14 +199,16 @@ object DialogValues {
                     val value = raw.orEmpty()
                     val trimmed = value.trim()
                     drafts[field.id] = value
+                    val withinLength = trimmed.length <= field.maxLength
+                    val matchesPattern = field.match == null || Regex(field.match!!).matches(trimmed)
                     if (validate) {
-                        if (trimmed.length > field.maxLength) {
+                        if (!withinLength) {
                             if (firstError == null) firstError = messages.tooLong(filler, field.maxLength)
-                        } else if (field.match != null && !Regex(field.match!!).matches(trimmed)) {
+                        } else if (!matchesPattern) {
                             if (firstError == null) firstError = field.invalid ?: messages.notAccepted
                         }
                     }
-                    scope[field.id] = trimmed.take(field.maxLength)
+                    if (validate || (withinLength && matchesPattern)) scope[field.id] = trimmed.take(field.maxLength)
                 }
                 is DialogInputField.Toggle -> {
                     val checked = parseToggle(field, raw)
@@ -247,23 +244,33 @@ object DialogValues {
         return field.initial
     }
 
+    /** Parses [raw] into a bounded [BigDecimal], guarding against scientific-notation underflow OOMs (e.g. `1e-2147483647`). */
+    fun parseBoundedNumber(raw: String?): BigDecimal? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        Variable.parseNumber(trimmed)?.let { return it }
+        val parsed = trimmed.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val bd = BigDecimal.valueOf(parsed)
+        return if (bd.scale() > MAX_DECIMAL_SCALE) bd.setScale(MAX_DECIMAL_SCALE, RoundingMode.HALF_UP) else bd
+    }
+
+    private const val MAX_DECIMAL_SCALE = 12
+
     /** Clamps and snaps [raw] to [field]'s `[start, end]` range and optional `step`, returning a clean decimal string. */
     fun normalizeNumber(field: DialogInputField.NumberRange, raw: String?): String {
         val start = BigDecimal(field.start.toString())
         val end = BigDecimal(field.end.toString())
         val fallback = BigDecimal(defaultNumber(field).toString())
-        val parsed = raw?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
-            ?.let { runCatching { BigDecimal(raw.trim()) }.getOrNull() }
-            ?: fallback
+        val parsed = parseBoundedNumber(raw) ?: fallback
         val clamped = parsed.coerceIn(start, end)
         val step = field.step?.let { BigDecimal(it.toString()) }
         val final = if (step != null && step.signum() > 0) {
             val steps = clamped.subtract(start).divide(step, 0, RoundingMode.HALF_UP)
             start.add(steps.multiply(step)).coerceIn(start, end)
         } else {
-            clamped
+            if (clamped.scale() > MAX_DECIMAL_SCALE) clamped.setScale(MAX_DECIMAL_SCALE, RoundingMode.HALF_UP) else clamped
         }
-        return plainDecimal(final)
+        val normalized = final.stripTrailingZeros()
+        return (if (normalized.scale() < 0) normalized.setScale(0) else normalized).toPlainString()
     }
 
     /** Steps a [DialogInputField.NumberRange] value by [deltaSteps] (positive or negative) and returns the formatted result. */
@@ -271,33 +278,17 @@ object DialogValues {
         val start = BigDecimal(field.start.toString())
         val end = BigDecimal(field.end.toString())
         val step = BigDecimal((field.step ?: ((field.end - field.start) / 20f).coerceAtLeast(1f)).toString())
-        val base = current?.trim()?.let { runCatching { BigDecimal(it) }.getOrNull() } ?: BigDecimal(defaultNumber(field).toString())
+        val base = parseBoundedNumber(current) ?: BigDecimal(defaultNumber(field).toString())
         val moved = base.add(step.multiply(BigDecimal(deltaSteps))).coerceIn(start, end)
         return normalizeNumber(field, moved.toPlainString())
     }
 
-    private fun formatNumber(field: DialogInputField.NumberRange, value: Float): String =
-        normalizeNumber(field, value.toString())
-
-    private fun plainDecimal(value: BigDecimal): String {
-        val normalized = value.stripTrailingZeros()
-        return (if (normalized.scale() < 0) normalized.setScale(0) else normalized).toPlainString()
-    }
-
     private fun resolveOptionIndex(field: DialogInputField.SingleOption, raw: String?, byIndex: Boolean): Int {
         if (raw == null) return initialOptionIndex(field)
-        if (byIndex) {
-            raw.trim().toIntOrNull()?.let { idx ->
-                if (idx in field.options.indices) return idx
-            }
-        }
+        if (byIndex) raw.trim().toIntOrNull()?.takeIf { it in field.options.indices }?.let { return it }
         val exact = field.options.indexOfFirst { it.id == raw }
         if (exact >= 0) return exact
-        if (!byIndex) {
-            raw.trim().toIntOrNull()?.let { idx ->
-                if (idx in field.options.indices) return idx
-            }
-        }
+        if (!byIndex) raw.trim().toIntOrNull()?.takeIf { it in field.options.indices }?.let { return it }
         return initialOptionIndex(field)
     }
 }

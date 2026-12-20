@@ -16,10 +16,10 @@ class FrameCursor(private val count: Int, private val loop: Boolean) {
     fun advance(): Step {
         if (index + 1 < count) {
             index++
-            return Step.NEXT
+            return NEXT
         }
-        if (!loop) return Step.ENDED
+        if (!loop) return ENDED
         index = 0
-        return Step.WRAPPED
+        return WRAPPED
     }
 }

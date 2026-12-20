@@ -12,7 +12,13 @@ import org.bukkit.inventory.ItemStack
 class ProtocolLibBackend(private val plugin: XaliMenu, private val screens: Screens) : ScreenBackend {
     override val name = "ProtocolLib"
 
-    private val adapter = object : PacketAdapter(plugin, ListenerPriority.NORMAL, PacketType.Play.Server.OPEN_WINDOW, PacketType.Play.Server.WINDOW_ITEMS, PacketType.Play.Server.SET_SLOT) {
+    private val adapter = object : PacketAdapter(
+        plugin,
+        ListenerPriority.NORMAL,
+        PacketType.Play.Server.OPEN_WINDOW,
+        PacketType.Play.Server.WINDOW_ITEMS,
+        PacketType.Play.Server.SET_SLOT,
+    ) {
         override fun onPacketSending(event: PacketEvent) {
             try {
                 val id = event.player?.uniqueId ?: return

@@ -6,7 +6,7 @@ import org.bukkit.plugin.Plugin
 import java.io.File
 
 /**
- * The way into XaliMenu for other plugins, found in the services manager. List XaliMenu as a dependency of your plugin
+ * The way into XaliMenu for other plugins, found in the service manager. List XaliMenu as a dependency of your plugin,
  * so it is enabled first, and register what you add in `onEnable`: menus are read after every plugin has enabled, so
  * what you register is there to parse them. What a plugin registered goes when it is disabled.
  *

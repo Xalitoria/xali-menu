@@ -5,6 +5,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -17,6 +18,7 @@ import mc.xalitoria.menu.paper.variable.Shard
 import mc.xalitoria.menu.paper.variable.StoreRules
 import mc.xalitoria.menu.paper.variable.VariableStore
 import net.xalitoria.menu.Scope
+import java.math.BigDecimal
 import java.util.UUID
 import java.util.logging.Logger
 import kotlin.test.AfterTest
@@ -33,7 +35,7 @@ class LiveVariables {
 
     private fun store(): VariableStore {
         val logger = Logger.getLogger("test")
-        return VariableStore(StoreRules(StoreKind.LOCAL, emptyList()), Shard("memory", scope, logger), Shard("local", scope, logger), null)
+        return VariableStore(StoreRules(StoreKind.LOCAL, []), Shard("memory", scope, logger), Shard("local", scope, logger), null)
     }
 
     /** What [store] announces while [block] runs, in order. */
@@ -50,19 +52,19 @@ class LiveVariables {
     }
 
     @Test
-    fun aChangeIsAnnouncedWithWhoseAndWhich() {
+    fun `a change is announced with whose and which`() {
         val store = store()
         val keys = heard(store) {
             store.set(Scope.Global, "Coins", "5")
             store.set(player, "coins", "9")
-            store.change(Scope.Global, "coins") { it + java.math.BigDecimal.ONE }
+            store.change(Scope.Global, "coins") { it + BigDecimal.ONE }
             store.remove(Scope.Global, "coins")
         }
         assertEquals(listOf(Key("#global", "coins"), Key("00000000-0000-0000-0000-000000000042", "coins"), Key("#global", "coins"), Key("#global", "coins")), keys)
     }
 
     @Test
-    fun whatChangedNothingIsNotAnnounced() {
+    fun `what changed nothing is not announced`() {
         val store = store()
         store.set(Scope.Global, "a", "1")
         val keys = heard(store) {
@@ -74,13 +76,13 @@ class LiveVariables {
     }
 
     @Test
-    fun aBurstIsOneBatchWithEachKeyOnce() = runBlocking {
+    fun `a burst is one batch with each key once`() = runBlocking<Unit> {
         val source = MutableSharedFlow<String>(extraBufferCapacity = 64)
         val batches = mutableListOf<Set<String>>()
         val job = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             source.batched(60.milliseconds).collect { synchronized(batches) { batches += it } }
         }
-        for (key in listOf("a", "b", "a", "c", "b")) source.emit(key)
+        for (key in ["a", "b", "a", "c", "b"]) source.emit(key)
         delay(200)
         source.emit("d")
         delay(200)
@@ -89,13 +91,12 @@ class LiveVariables {
     }
 
     @Test
-    fun theLastBatchIsSentWhenTheFlowEnds() = runBlocking {
-        val all = withTimeout(2000) { kotlinx.coroutines.flow.flowOf(1, 2, 3).batched(50.milliseconds).toList() }
-        assertEquals(listOf(setOf(1, 2, 3)), all)
+    fun `the last batch is sent when the flow ends`() = runBlocking<Unit> {
+        assertEquals(listOf(setOf(1, 2, 3)), withTimeout(2000) { flowOf(1, 2, 3).batched(50.milliseconds).toList() })
     }
 
     @Test
-    fun aMenuShowsVariablesWhenItNamesAPlaceholderOfThem() {
+    fun `a menu shows variables when it names a placeholder of them`() {
         assertTrue(showsVariables("""name = "Coins: %xmenu_var_coins:0%""""))
         assertTrue(showsVariables("%xmenu_varp_kills%"))
         assertTrue(showsVariables("%XMenu_vart_boost%"))

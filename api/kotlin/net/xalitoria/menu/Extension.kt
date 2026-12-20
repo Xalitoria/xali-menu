@@ -51,7 +51,7 @@ abstract class MenuExtension {
      * The plugins that must be enabled for [register] to run, by name. The extension waits for them, is taken away when one of
      * them is disabled, and is registered again when it is enabled. The default is none.
      */
-    open val requiredPlugins: List<String> get() = emptyList()
+    open val requiredPlugins: List<String> get() = []
 
     /**
      * Whether the extension can register now, for a reason [requiredPlugins] cannot say (a setting, a version of the other

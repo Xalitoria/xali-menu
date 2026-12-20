@@ -51,29 +51,25 @@ class ClickHardening {
     }
 
     @Test
-    fun clickAnyOnlyMatchesTheFiveButtonClicksAndNeverDoubleClickOrStrayKeys() {
-        val anyHandler = Handler(actions = listOf(Actions.Close))
-        val leftHandler = Handler(actions = listOf(Actions.Refresh))
+    fun `click any only matches the five button clicks and never double click or stray keys`() {
+        val anyHandler = Handler(actions = [Actions.Close])
+        val leftHandler = Handler(actions = [Actions.Refresh])
         val clicks = Clicks(any = anyHandler, left = leftHandler)
 
         // The five schema button clicks resolve cleanly.
         assertSame(leftHandler, MenuClicks.resolveHandler(clicks, ClickType.LEFT))
-        for (button in listOf(ClickType.RIGHT, ClickType.SHIFT_LEFT, ClickType.SHIFT_RIGHT, ClickType.MIDDLE)) {
+        for (button in [ClickType.RIGHT, ClickType.SHIFT_LEFT, ClickType.SHIFT_RIGHT, ClickType.MIDDLE])
             assertSame(anyHandler, MenuClicks.resolveHandler(clicks, button), "button $button should fall back to any")
-        }
 
         // Non-button click types (double-click, number keys, drops, offhand, creative, border, unknown) never trigger any.
         for (click in ClickType.entries) {
-            if (click in MenuClicks.HANDLED_CLICKS) {
-                assertNotNull(MenuClicks.resolveHandler(clicks, click), "handled click $click")
-            } else {
-                assertNull(MenuClicks.resolveHandler(clicks, click), "non-button click $click must not trigger click.any")
-            }
+            if (click in MenuClicks.HANDLED_CLICKS) assertNotNull(MenuClicks.resolveHandler(clicks, click), "handled click $click")
+            else assertNull(MenuClicks.resolveHandler(clicks, click), "non-button click $click must not trigger click.any")
         }
     }
 
     @Test
-    fun resyncPolicyCoversLegacyClientsCreativeModeAndSwapDropDoubleClicks() {
+    fun `resync policy covers legacy clients creative mode and swap drop double clicks`() {
         // Pre-1.17 legacy clients (1.8.9..1.16.5 via ViaVersion) resync on every cancelled click.
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = false, legacyClient = true))
         assertTrue(MenuClicks.needsResyncAfterCancel(ClickType.RIGHT, creative = false, legacyClient = true))
@@ -96,13 +92,12 @@ class ClickHardening {
         assertFalse(MenuClicks.needsResyncAfterCancel(ClickType.LEFT, creative = false, legacyClient = false))
         assertFalse(MenuClicks.needsResyncAfterCancel(ClickType.RIGHT, creative = false, legacyClient = false))
         assertFalse(MenuClicks.needsResyncAfterCancel(ClickType.SHIFT_LEFT, creative = false, legacyClient = false))
-        for (risky in listOf(ClickType.NUMBER_KEY, ClickType.SWAP_OFFHAND, ClickType.DROP, ClickType.CONTROL_DROP, ClickType.DOUBLE_CLICK, ClickType.CREATIVE, ClickType.MIDDLE, ClickType.UNKNOWN)) {
+        for (risky in [ClickType.NUMBER_KEY, ClickType.SWAP_OFFHAND, ClickType.DROP, ClickType.CONTROL_DROP, ClickType.DOUBLE_CLICK, ClickType.CREATIVE, ClickType.MIDDLE, ClickType.UNKNOWN])
             assertTrue(MenuClicks.needsResyncAfterCancel(risky, creative = false, legacyClient = false), "expected resync for $risky")
-        }
     }
 
     @Test
-    fun legacyAndPreHashedClientDetectionCovers113Through263Bands() {
+    fun `legacy and pre-hashed client detection covers 1_13 through 26_3 bands`() {
         val player = proxyPlayer()
         Clients.versionOf = { 393 } // 1.13 (oldest supported ViaBackwards version)
         assertTrue(Clients.isLegacyInventoryClient(player))
@@ -128,8 +123,8 @@ class ClickHardening {
     }
 
     @Test
-    fun bottomDepositActionsAllowOnlyLocalInventoryMovesAndBlockCrossInventoryActions() {
-        for (allowed in listOf(
+    fun `bottom deposit actions allow only local inventory moves and block cross inventory actions`() {
+        for (allowed in [
             InventoryAction.PICKUP_ALL,
             InventoryAction.PICKUP_HALF,
             InventoryAction.PLACE_ALL,
@@ -138,10 +133,8 @@ class ClickHardening {
             InventoryAction.PICKUP_FROM_BUNDLE,
             InventoryAction.PLACE_ALL_INTO_BUNDLE,
             InventoryAction.NOTHING,
-        )) {
-            assertTrue(allowed in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$allowed should be allowed in bottom deposit area")
-        }
-        for (blocked in listOf(
+        ]) assertTrue(allowed in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$allowed should be allowed in bottom deposit area")
+        for (blocked in [
             InventoryAction.MOVE_TO_OTHER_INVENTORY,
             InventoryAction.COLLECT_TO_CURSOR,
             InventoryAction.HOTBAR_SWAP,
@@ -151,13 +144,11 @@ class ClickHardening {
             InventoryAction.DROP_ALL_SLOT,
             InventoryAction.DROP_ONE_SLOT,
             InventoryAction.UNKNOWN,
-        )) {
-            assertFalse(blocked in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$blocked must never pass through in deposit menus")
-        }
+        ]) assertFalse(blocked in MenuClicks.BOTTOM_DEPOSIT_ACTIONS, "$blocked must never pass through in deposit menus")
     }
 
     @Test
-    fun positiveNumericParsersAndActionsRejectNegativeZeroScientificAndNonFiniteAmounts() {
+    fun `positive numeric parsers and actions reject negative zero scientific and non-finite amounts`() {
         assertEquals(10, MenuClicks.positiveInt(" 10 "))
         assertNull(MenuClicks.positiveInt("0"))
         assertNull(MenuClicks.positiveInt("-50"))
@@ -192,12 +183,10 @@ class ClickHardening {
     }
 
     @Test
-    fun safeContainerTypesExcludeVanillaCraftingAndResultWindows() {
-        for (safe in listOf("chest", "HOPPER", "dispenser", "dropper", "shulker_box", "barrel")) {
+    fun `safe container types exclude vanilla crafting and result windows`() {
+        for (safe in ["chest", "HOPPER", "dispenser", "dropper", "shulker_box", "barrel"])
             assertTrue(MenuClicks.isSafeContainerType(safe), "$safe should be allowed")
-        }
-        for (unsafe in listOf("workbench", "crafting", "anvil", "smithing", "grindstone", "stonecutter", "cartography", "loom")) {
+        for (unsafe in ["workbench", "crafting", "anvil", "smithing", "grindstone", "stonecutter", "cartography", "loom"])
             assertFalse(MenuClicks.isSafeContainerType(unsafe), "$unsafe has vanilla slot logic and should warn")
-        }
     }
 }

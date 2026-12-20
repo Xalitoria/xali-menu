@@ -10,10 +10,13 @@ export class Schema {
     this.root = data.root
   }
 
-  static async load(url = 'schema.json') {
-    const file = String(url ?? '').replace(/^\.\//, '')
-    if (!/^[A-Za-z0-9_-]+\.json$/.test(file)) throw new Error('Invalid schema path')
-    const response = await fetch(`./${encodeURIComponent(file)}`)
+  static async load(url = './schema.json') {
+    const raw = String(url ?? '').replace(/^\.\//, '')
+    const match = /^([A-Za-z0-9_-]+\.json)(?:\?v=([A-Za-z0-9._-]+))?$/.exec(raw)
+    if (!match) throw new Error('Invalid schema path')
+    const [, file, version] = match
+    const query = version ? `?v=${encodeURIComponent(version)}` : ''
+    const response = await fetch(`./${encodeURIComponent(file)}${query}`)
     if (!response.ok) throw new Error(`The schema could not be loaded (${response.status})`)
     return new Schema(await response.json())
   }

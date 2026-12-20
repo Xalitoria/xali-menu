@@ -16,6 +16,10 @@ import kotlinx.serialization.descriptors.elementDescriptors
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.descriptors.getPolymorphicDescriptors
 import kotlinx.serialization.modules.SerializersModule
+import net.xalitoria.menu.Action
+import net.xalitoria.menu.Catalog
+import net.xalitoria.menu.Condition
+import net.xalitoria.menu.model.Activator
 import net.xalitoria.menu.model.Menu
 import net.xalitoria.menu.model.Within
 import net.xalitoria.menu.model.WithinRange
@@ -39,7 +43,7 @@ class Checked(val config: ConfigObject, val errors: List<ConfigProblem>, val war
  */
 class MenuFormatException(val problems: List<ConfigProblem>, val warnings: List<ConfigProblem> = []) : RuntimeException(
     (if (problems.size == 1) problems.single().toString() else "${problems.size} problems:" + problems.joinToString("") { "\n  - $it" }) +
-        (if (warnings.isEmpty()) "" else "\nand, which would not stop it loading:" + warnings.joinToString("") { "\n  - $it" }),
+        (if (warnings.isEmpty()) "" else "\nand, which would not stop it loading:" + warnings.joinToString("") { "\n  - $it" })
 )
 
 /**
@@ -149,18 +153,18 @@ class ConfigChecker(
 
     private fun enumValue(descriptor: SerialDescriptor, value: ConfigValue, path: String): Any? {
         val names = descriptor.elementNames.toList()
-        val written = (scalar(value, path, "one of ${names.joinToString(", ")}") { true } ?: return null).toString()
+        val written = (scalar(value, path, "one of ${names.joinToString()}") { true } ?: return null).toString()
         if (written in names) return written
         // The model has the names in upper case, and a file may write them as it likes.
         names.firstOrNull { it.equals(written, ignoreCase = true) }?.let { return it }
-        error(path, value, "'$written' is not one of ${names.joinToString(", ")}${Suggest.hint(written, names)}")
+        error(path, value, "'$written' is not one of ${names.joinToString()}${Suggest.hint(written, names)}")
         return written
     }
 
     private fun list(descriptor: SerialDescriptor, value: ConfigValue, path: String, bounds: Bounds?): Any? {
         val element = descriptor.getElementDescriptor(0)
         // One entry may be written without the brackets: `slots = 5`, `actions = { type = close }`.
-        val entries = if (value is ConfigList) value.toList() else listOf(value)
+        val entries: List<ConfigValue> = if (value is ConfigList) value.toList() else [value]
         return entries.mapIndexed { index, entry -> walk(element, entry, "$path[$index]", bounds) }
     }
 
@@ -170,7 +174,9 @@ class ConfigChecker(
             return null
         }
         val element = descriptor.getElementDescriptor(1)
-        return LinkedHashMap<String, Any?>().also { out -> for (entry in value.entries) out[entry.key] = walk(element, entry.value, join(path, entry.key)) }
+        return LinkedHashMap<String, Any?>().also { out ->
+            for ([key, entry] in value.entries) out[key] = walk(element, entry, join(path, key))
+        }
     }
 
     private fun polymorphic(descriptor: SerialDescriptor, value: ConfigValue, path: String): Any? {
@@ -178,7 +184,7 @@ class ConfigChecker(
             error(path, value, "should be an object with a 'type'")
             return null
         }
-        val base = baseName(descriptor)
+        val base = descriptor.serialName.substringAfter('<').substringBefore('>').substringAfterLast('.').lowercase()
         val typeValue = value["type"]
         val type = typeValue?.takeIf { it.valueType() == ConfigValueType.STRING }?.unwrapped() as? String
         if (type == null) {
@@ -187,12 +193,12 @@ class ConfigChecker(
         }
         // What another plugin added is packed in context here so activators, actions, conditions and catalogs never collide.
         if (base == "activator" && type in activators) {
-            val addonDesc = net.xalitoria.menu.model.Activator.Addon.serializer().descriptor
+            val addonDesc = Activator.Addon.serializer().descriptor
             val out = LinkedHashMap<String, Any?>()
             out["type"] = "addon"
             out["name"] = type
             var rest: ConfigObject = value.withoutKey("type")
-            for (key in listOf("require", "cancel", "args")) {
+            for (key in ACTIVATOR_KEYS) {
                 val entry = value[key] ?: continue
                 rest = rest.withoutKey(key)
                 val idx = addonDesc.getElementIndex(key)
@@ -203,41 +209,32 @@ class ConfigChecker(
         }
         if (base != "activator" && type in externals) {
             val baseClass = when (base) {
-                "action" -> net.xalitoria.menu.Action::class
-                "condition" -> net.xalitoria.menu.Condition::class
-                "catalog" -> net.xalitoria.menu.Catalog::class
+                "action" -> Action::class
+                "condition" -> Condition::class
+                "catalog" -> Catalog::class
                 else -> null
             }
             if (baseClass == null || module.getPolymorphic(baseClass, type) != null) {
-                return linkedMapOf(
-                    "type" to type,
-                    "values" to value.withoutKey("type").render(ConfigRenderOptions.concise()),
-                )
+                return linkedMapOf("type" to type, "values" to value.withoutKey("type").render(ConfigRenderOptions.concise()))
             }
         }
-        val variants = variantsOf(descriptor)
+        val variants = when (descriptor.kind) {
+            PolymorphicKind.SEALED -> descriptor.getElementDescriptor(1).elementDescriptors.toList()
+            else -> module.getPolymorphicDescriptors(descriptor)
+        }
         val variant = variants.firstOrNull { it.serialName == type }
         if (variant == null) {
-            val names = variants.map { it.serialName }
-            val hint = Suggest.hint(type, names)
+            val hint = Suggest.hint(type, variants.map { it.serialName })
             error(join(path, "type"), typeValue, "'$type' is not ${if (base.first() in "aeiou") "an" else "a"} $base${if (type.contains(':')) " (is the plugin that adds it installed?)" else ""}${hint.ifEmpty { " (see the list in the README)" }}")
             return value.unwrapped()
         }
         return structure(variant, value, path, skip = "type")?.also { out -> out["type"] = type }
     }
 
-    private fun variantsOf(descriptor: SerialDescriptor): List<SerialDescriptor> = when (descriptor.kind) {
-        PolymorphicKind.SEALED -> descriptor.getElementDescriptor(1).elementDescriptors.toList()
-        else -> module.getPolymorphicDescriptors(descriptor)
-    }
-
-    /** `Action` for `kotlinx.serialization.Polymorphic<Action>` or `net.xalitoria.menu.Action`, in lower case for a sentence. */
-    private fun baseName(descriptor: SerialDescriptor): String =
-        descriptor.serialName.substringAfter('<').substringBefore('>').substringAfterLast('.').lowercase()
-
     private fun structure(descriptor: SerialDescriptor, value: ConfigValue, path: String, skip: String?): LinkedHashMap<String, Any?>? {
         if (value !is ConfigObject) {
-            error(path, value, "should be an object with keys, not ${describe(value)}")
+            val desc = if (value.valueType() == ConfigValueType.LIST) "a list" else "'${value.unwrapped()}'"
+            error(path, value, "should be an object with keys, not $desc")
             return null
         }
         val names = (0 until descriptor.elementsCount).map { kebab(descriptor.getElementName(it)) }
@@ -245,36 +242,41 @@ class ConfigChecker(
         val owner = descriptor.serialName.removeSuffix("?").substringAfterLast('.')
         val packedProperties = if (owner == "Item") LinkedHashMap<String, Any?>() else null
         val userNames = if (owner == "Item") names.filter { it != "properties" } else names
-        for (entry in value.entries) {
-            if (entry.key == skip) continue
-            if (owner == "Item" && entry.key in properties) {
-                if (entry.value.valueType() == ConfigValueType.NULL) {
-                    error(join(path, entry.key), entry.value, "is empty")
+        for ([key, entry] in value.entries) {
+            if (key == skip) continue
+            if (owner == "Item" && key in properties) {
+                if (entry.valueType() == ConfigValueType.NULL) {
+                    error(join(path, key), entry, "is empty")
                 } else {
-                    val raw = when (val v = entry.value) {
-                        is ConfigObject -> v.render(ConfigRenderOptions.concise())
-                        else -> ConfigValueFactory.fromMap(mapOf("value" to v.unwrapped())).render(ConfigRenderOptions.concise())
+                    val raw = when (entry) {
+                        is ConfigObject -> entry.render(ConfigRenderOptions.concise())
+                        else -> ConfigValueFactory.fromMap(mapOf("value" to entry.unwrapped())).render(ConfigRenderOptions.concise())
                     }
-                    packedProperties!![entry.key] = mapOf("type" to entry.key, "values" to raw)
+                    packedProperties!![key] = mapOf("type" to key, "values" to raw)
                 }
                 continue
             }
-            if (owner == "Item" && entry.key == "properties") {
-                warn(join(path, entry.key), entry.value, "is not a key of an item, so it is ignored (write custom item properties directly as '\"plugin:name\" { ... }')")
+            if (owner == "Item" && key == "properties") {
+                warn(join(path, key), entry, "is not a key of an item, so it is ignored (write custom item properties directly as '\"plugin:name\" { ... }')")
                 continue
             }
-            val index = names.indexOf(entry.key)
+            val index = names.indexOf(key)
             if (index < 0) {
-                if (owner == "Item" && ':' in entry.key) {
-                    error(join(path, entry.key), entry.value, "'${entry.key}' is not an item property (is the plugin that adds it installed?)${Suggest.hint(entry.key, properties)}")
+                if (owner == "Item" && ':' in key) {
+                    error(join(path, key), entry, "'$key' is not an item property (is the plugin that adds it installed?)${Suggest.hint(key, properties)}")
                     continue
                 }
-                val moved = RENAMED["$owner.${entry.key}"]
-                val note = moved ?: "is not a key of ${what(descriptor)}, so it is ignored${Suggest.hint(entry.key, userNames.filter { it !in value.keys })}"
-                warn(join(path, entry.key), entry.value, note)
+                val what = when (owner) {
+                    "Menu" -> "a menu"
+                    "Item" -> "an item"
+                    else -> "'$owner'"
+                }
+                val note = RENAMED["$owner.$key"]
+                    ?: "is not a key of $what, so it is ignored${Suggest.hint(key, userNames.filter { it !in value.keys })}"
+                warn(join(path, key), entry, note)
                 continue
             }
-            out[entry.key] = walk(descriptor.getElementDescriptor(index), entry.value, join(path, entry.key), boundsOf(descriptor.getElementAnnotations(index)))
+            out[key] = walk(descriptor.getElementDescriptor(index), entry, join(path, key), boundsOf(descriptor.getElementAnnotations(index)))
         }
         if (packedProperties != null && packedProperties.isNotEmpty()) out["properties"] = packedProperties
         for (index in 0 until descriptor.elementsCount) {
@@ -283,25 +285,17 @@ class ConfigChecker(
         return out
     }
 
-    private fun what(descriptor: SerialDescriptor): String {
-        val name = descriptor.serialName.removeSuffix("?").substringAfterLast('.')
-        return if (name == "Menu") "a menu" else if (name == "Item") "an item" else "'$name'"
-    }
-
-    private fun describe(value: ConfigValue) = when (value.valueType()) {
-        ConfigValueType.LIST -> "a list"
-        else -> "'${value.unwrapped()}'"
-    }
-
     private fun join(path: String, key: String) = if (path.isEmpty()) key else "$path.$key"
 
     companion object {
+        private val ACTIVATOR_KEYS = ["require", "cancel", "args"]
+
         /** Keys that were renamed or moved in the schema, so older files are told directly what replaced them. */
         val RENAMED = mapOf(
-            "Menu.layout" to "was replaced by 'matrix.cells' inside 'matrix { cells, map }'",
-            "Menu.legend" to "was replaced by 'matrix.map' inside 'matrix { cells, map }'",
-            "Menu.inventory" to "was replaced by 'inventory-slots' on each item",
-            "Item.matrix" to "was moved to the menu-level 'matrix { cells, map }'",
+            "Menu.layout"         to "was replaced by 'matrix.cells' inside 'matrix { cells, map }'",
+            "Menu.legend"         to "was replaced by 'matrix.map' inside 'matrix { cells, map }'",
+            "Menu.inventory"      to "was replaced by 'inventory-slots' on each item",
+            "Item.matrix"         to "was moved to the menu-level 'matrix { cells, map }'",
             "Item.dynamic-amount" to "was merged into 'amount' (which accepts numbers or placeholders)",
         )
 

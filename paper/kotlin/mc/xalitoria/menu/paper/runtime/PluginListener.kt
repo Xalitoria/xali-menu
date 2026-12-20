@@ -1,6 +1,7 @@
 package mc.xalitoria.menu.paper.runtime
 
-import com.xalitoria.util.message.*
+import com.xalitoria.util.message.info
+import com.xalitoria.util.message.pass
 import mc.xalitoria.menu.paper.XaliMenu
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener

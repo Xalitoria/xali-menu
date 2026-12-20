@@ -208,7 +208,7 @@ sealed interface DialogInputField {
             require(width in 1..1024) { "dialog text width must be between 1 and 1024" }
             if (maxLines != null) require(maxLines in 1..64) { "dialog text max-lines must be between 1 and 64" }
             if (height != null) require(height in 1..512) { "dialog text height must be between 1 and 512" }
-            match?.let { Regex(it) }
+            match?.let { Regex(it).run {} }
         }
     }
 

@@ -21,10 +21,7 @@ class Gates {
 
     /** Records the actions a gate runs instead of running them. */
     private val host = object : Host {
-        override fun run(actions: List<Action>, ctx: Context) {
-            ran += actions
-        }
-
+        override fun run(actions: List<Action>, ctx: Context) { ran += actions }
         override fun runLater(player: Player, ticks: Long, task: () -> Unit) = Unit
         override fun console(command: String) = Unit
         override fun open(player: Player, menu: String, args: List<String>) = Unit
@@ -40,7 +37,7 @@ class Gates {
 
     private fun ctx(vararg placeholders: Pair<String, String>, player: Player = player(), args: Map<String, String> = emptyMap()): Context {
         val values = mapOf(*placeholders)
-        Placeholders.resolver = { _, text -> values.entries.fold(text) { acc, entry -> acc.replace(entry.key, entry.value) } }
+        Placeholders.resolver = { _, text -> values.entries.fold(text) { acc, (key, value) -> acc.replace(key, value) } }
         return Context(player, "test", args, host)
     }
 
@@ -51,7 +48,7 @@ class Gates {
         Check(condition, optional, pass, deny)
 
     @Test
-    fun conditions() {
+    fun `evaluates built-in conditions`() {
         val ctx = ctx("%level%" to "12", "%rank%" to "VIP", "%name%" to "Steve", player = player(setOf("shop.use")))
         fun holds(condition: Condition) = condition.test(ctx)
 
@@ -73,13 +70,12 @@ class Gates {
     }
 
     @Test
-    fun menuArgumentsFillText() {
-        val ctx = ctx(args = mapOf("target" to "Alex"), player = player(setOf("kick.Alex")))
-        assertTrue(Conditions.Permission("kick.{target}").test(ctx))
+    fun `menu arguments fill text`() {
+        assertTrue(Conditions.Permission("kick.{target}").test(ctx(args = mapOf("target" to "Alex"), player = player(setOf("kick.Alex")))))
     }
 
     @Test
-    fun everyRequiredCheckMustHoldAndTheFirstFailureEndsIt() {
+    fun `every required check must hold and the first failure ends it`() {
         val ctx = ctx(player = player(setOf("a", "c")))
         val gate = Gate(
             [
@@ -94,7 +90,7 @@ class Gates {
     }
 
     @Test
-    fun optionalChecksDoNotFailTheGate() {
+    fun `optional checks do not fail the gate`() {
         val ctx = ctx(player = player(setOf("a")))
         val gate = Gate([check(Conditions.Permission("a")), check(Conditions.Permission("b"), optional = true)], pass = [Actions.Refresh])
         assertTrue(gate.passes(ctx, run = true))
@@ -102,7 +98,7 @@ class Gates {
     }
 
     @Test
-    fun aMinimumCountsTheChecksThatHold() {
+    fun `a minimum counts the checks that hold`() {
         val ctx = ctx(player = player(setOf("b", "c")))
         val checks = ["a", "b", "c"].map { check(Conditions.Permission(it), optional = true, deny = [Actions.Message("no $it")]) }
         assertTrue(Gate(checks, minimum = 2).passes(ctx, run = true))
@@ -111,16 +107,15 @@ class Gates {
     }
 
     @Test
-    fun aCheckThatIsNotOptionalMustHoldWhateverTheMinimum() {
+    fun `a check that is not optional must hold whatever the minimum`() {
         val ctx = ctx(player = player(setOf("b", "c")))
-        val required = check(Conditions.Permission("a"))
         val optional = ["b", "c"].map { check(Conditions.Permission(it), optional = true) }
-        assertFalse(Gate([required] + optional, minimum = 1).passes(ctx, run = false), "'a' is missing")
+        assertFalse(Gate([check(Conditions.Permission("a"))] + optional, minimum = 1).passes(ctx, run = false), "'a' is missing")
         assertTrue(Gate(optional + check(Conditions.Permission("b")), minimum = 3).passes(ctx, run = false))
     }
 
     @Test
-    fun stopAtSuccessSkipsTheRest() {
+    fun `stop at success skips the rest`() {
         val ctx = ctx(player = player(setOf("a", "b")))
         val gate = Gate(
             [
@@ -135,7 +130,7 @@ class Gates {
     }
 
     @Test
-    fun stopAtSuccessStillEvaluatesLaterRequiredChecks() {
+    fun `stop at success still evaluates later required checks`() {
         val ctx = ctx(player = player(setOf("a")))
         val gate = Gate(
             [
@@ -151,7 +146,7 @@ class Gates {
     }
 
     @Test
-    fun decidingWhatToShowRunsNothing() {
+    fun `deciding what to show runs nothing`() {
         val ctx = ctx()
         assertFalse(Gate([check(Conditions.Never, deny = [Actions.Close])], deny = [Actions.Close]).passes(ctx, run = false))
         assertEquals(emptyList(), ran)

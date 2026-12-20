@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class ItemsAdderTest {
     @Test
-    fun expandsOffsetsGlyphTagsPlaceholdersAndInlineColonFontImages() {
+    fun `expands offsets glyph tags placeholders and inline colon font images`() {
         val offsets = mapOf(-16 to "\uF801", 8 to "\uF802")
         val glyphs = mapOf("my:gui" to "\uE001", "my:icon" to "\uE002")
         val expanded = ItemsAdderTags.expand(
@@ -19,7 +19,7 @@ class ItemsAdderTest {
     }
 
     @Test
-    fun leavesUnknownTagsAndPlainColonsUntouched() {
+    fun `leaves unknown tags and plain colons untouched`() {
         val expanded = ItemsAdderTags.expand(
             text = "Time: 12:30 <glyph:unknown:thing> %img_missing% :unknown:id:",
             resolveOffset = { null },
@@ -30,7 +30,7 @@ class ItemsAdderTest {
     }
 
     @Test
-    fun hasRespectsEnabledFlagAndDetectsSupportedSyntaxes() {
+    fun `has respects enabled flag and detects supported syntaxes`() {
         val previous = ItemsAdderTags.enabled
         try {
             ItemsAdderTags.enabled = false

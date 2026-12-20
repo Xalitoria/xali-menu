@@ -17,14 +17,15 @@ subprojects {
         "editor" -> "com.xalitoria.menu"
         else -> error("No group for $path")
     }
-    version = "0.15.0"
+    version = "0.15.1"
 }
 
 paper {
     name = "XaliMenu"
     main = "mc.xalitoria.menu.paper.XaliMenu"
     prefix = "XaliMenu"
-    author = "audizian"
+    author = "Xalitoria"
+    authors += "audizian"
     website = "https://github.com/Xalitoria/xali-menu"
     apiVersion = "26.2"
     load = Load.POSTWORLD

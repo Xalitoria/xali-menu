@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chooseModels, tintColor } from '../src/itemdef.js'
-import { Texture, recolor } from '../src/assets.js'
+import { chooseModels, tintColor } from '../src/shared/itemdef.js'
+import { Texture, recolor } from '../src/shared/assets.js'
 
 const leaf = (model, tints) => ({ type: 'minecraft:model', model, tints })
 
@@ -68,7 +68,7 @@ test('special models and things that need a player are kept or skipped', () => {
   assert.equal(chooseModels(bow, {})[0].model, 'a:rest')
 })
 
-import { colormap } from '../src/itemdef.js'
+import { colormap } from '../src/shared/itemdef.js'
 
 test('a colormap is read by temperature across and downfall times temperature down', () => {
   const data = new Uint8ClampedArray(256 * 256 * 4)

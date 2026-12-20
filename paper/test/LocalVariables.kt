@@ -57,11 +57,11 @@ class LocalVariables {
 
     private fun shard(storage: Storage) = Shard("local", scope, logger, connect = { storage.attach(); SqlBackend(storage) }).also { assertTrue(it.openNow()) }
 
-    private fun store(storage: Storage, rules: StoreRules = StoreRules(StoreKind.LOCAL, emptyList())) =
+    private fun store(storage: Storage, rules: StoreRules = StoreRules(StoreKind.LOCAL, [])) =
         VariableStore(rules, Shard("memory", scope, logger), shard(storage), null)
 
     @Test
-    fun globalAndPersonalAreApart() {
+    fun `global and personal are apart`() {
         val store = store(storage())
         assertTrue(store.set(Scope.Global, "Coins", "5"))
         assertTrue(store.set(player, "coins", "9"))
@@ -71,7 +71,7 @@ class LocalVariables {
     }
 
     @Test
-    fun replaceFalseKeepsWhatIsThere() {
+    fun `replace false keeps what is there`() {
         val store = store(storage())
         store.set(Scope.Global, "a", "1")
         assertFalse(store.set(Scope.Global, "a", "2", null, false))
@@ -81,7 +81,7 @@ class LocalVariables {
     }
 
     @Test
-    fun expiredVariablesAreGone() {
+    fun `expired variables are gone`() {
         val store = store(storage())
         assertFalse(store.set(Scope.Global, "old", "x", Instant.now().minusSeconds(5), true), "already expired is not written")
         assertTrue(store.set(Scope.Global, "soon", "x", Instant.now().plusSeconds(60), true))
@@ -93,7 +93,7 @@ class LocalVariables {
     }
 
     @Test
-    fun numbersChange() {
+    fun `numbers change`() {
         val store = store(storage())
         assertTrue(store.change(Scope.Global, "n") { it + BigDecimal(5) })
         assertEquals("5", store[Scope.Global, "n"]?.value, "a missing variable counts as 0, and whole numbers have no decimals")
@@ -107,7 +107,7 @@ class LocalVariables {
     }
 
     @Test
-    fun smallAmountsAreNotLost() {
+    fun `small amounts are not lost`() {
         val store = store(storage())
         repeat(3) { store.change(Scope.Global, "x") { it + BigDecimal("0.005") } }
         assertEquals("0.015", store[Scope.Global, "x"]?.value)
@@ -119,7 +119,7 @@ class LocalVariables {
     }
 
     @Test
-    fun changingKeepsTheExpiry() {
+    fun `changing keeps the expiry`() {
         val store = store(storage())
         val until = Instant.now().plusSeconds(600)
         store.set(player, "streak", "1", until, true)
@@ -129,7 +129,7 @@ class LocalVariables {
     }
 
     @Test
-    fun removing() {
+    fun `removing deletes a variable`() {
         val store = store(storage())
         store.set(Scope.Global, "a", "1")
         assertTrue(store.remove(Scope.Global, "a"))
@@ -138,7 +138,7 @@ class LocalVariables {
     }
 
     @Test
-    fun theyOutliveTheStore() {
+    fun `they outlive the store`() {
         val storage = storage()
         val first = store(storage)
         first.set(Scope.Global, "kept", "yes")
@@ -158,19 +158,19 @@ class LocalVariables {
     }
 
     @Test
-    fun rulesChooseTheStore() {
-        val rules = StoreRules(StoreKind.LOCAL, listOf(Rule("tmp_*", StoreKind.MEMORY), Rule("Net_?", StoreKind.NETWORK), Rule("*", StoreKind.MEMORY)))
+    fun `rules choose the store`() {
+        val rules = StoreRules(StoreKind.LOCAL, [Rule("tmp_*", StoreKind.MEMORY), Rule("Net_?", StoreKind.NETWORK), Rule("*", StoreKind.MEMORY)])
         assertEquals(StoreKind.MEMORY, rules.of("TMP_anything"))
         assertEquals(StoreKind.NETWORK, rules.of("net_a"))
         assertEquals(StoreKind.MEMORY, rules.of("net_ab"), "? is one character; the catch-all comes next")
         assertEquals(StoreKind.MEMORY, rules.of("a.b(c)"), "regex characters are only text")
-        assertEquals(StoreKind.LOCAL, StoreRules(StoreKind.LOCAL, listOf(Rule("a.c", StoreKind.MEMORY))).of("abc"))
+        assertEquals(StoreKind.LOCAL, StoreRules(StoreKind.LOCAL, [Rule("a.c", StoreKind.MEMORY)]).of("abc"))
     }
 
     @Test
-    fun memoryVariablesAreNotKept() {
+    fun `memory variables are not kept`() {
         val storage = storage()
-        val rules = StoreRules(StoreKind.LOCAL, listOf(Rule("tmp_*", StoreKind.MEMORY)))
+        val rules = StoreRules(StoreKind.LOCAL, [Rule("tmp_*", StoreKind.MEMORY)])
         val first = store(storage, rules)
         first.set(Scope.Global, "tmp_a", "1")
         first.set(Scope.Global, "keep", "2")
@@ -182,15 +182,15 @@ class LocalVariables {
     }
 
     @Test
-    fun withoutANetworkStoreItsVariablesAreLocal() {
-        val store = store(storage(), StoreRules(StoreKind.NETWORK, emptyList()))
+    fun `without a network store its variables are local`() {
+        val store = store(storage(), StoreRules(StoreKind.NETWORK, []))
         assertTrue(store.isAvailable("anything"))
         assertTrue(store.set(Scope.Global, "x", "1"))
         assertEquals("1", store[Scope.Global, "x"]?.value)
     }
 
     @Test
-    fun variableShardEnforcesKeyValueAndPerOwnerLimits() {
+    fun `variable shard enforces key value and per-owner limits`() {
         val shard = Shard(
             name = "bounded",
             scope = scope,
@@ -200,7 +200,7 @@ class LocalVariables {
             maxEntriesPerOwner = 2,
             maxTotalEntries = 3,
         )
-        val store = VariableStore(StoreRules(StoreKind.MEMORY, emptyList()), shard, shard, null)
+        val store = VariableStore(StoreRules(StoreKind.MEMORY, []), shard, shard, null)
 
         assertFalse(store.set(player, "   ", "1"), "blank key is rejected")
         assertFalse(store.set(player, "toolongkey", "1"), "oversized key is rejected")

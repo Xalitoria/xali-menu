@@ -130,9 +130,7 @@ object MenuClicks {
 
     /** Marks [stack] as a menu display item so creative clones or leaked stacks are recognized and swept. */
     fun markDisplayItem(stack: ItemStack): ItemStack {
-        if (!stack.isEmpty) {
-            stack.editMeta { it.persistentDataContainer.set(MENU_ITEM_MARK, PersistentDataType.BYTE, 1) }
-        }
+        if (!stack.isEmpty) stack.editMeta { it.persistentDataContainer.set(MENU_ITEM_MARK, PersistentDataType.BYTE, 1) }
         return stack
     }
 
@@ -152,19 +150,8 @@ object MenuClicks {
         val pdc = stack.persistentDataContainer
         if (pdc.has(MENU_ITEM_MARK, PersistentDataType.BYTE) || pdc.has(ANVIL_ITEM_MARK, PersistentDataType.BYTE)) return true
         if (!stack.hasItemMeta()) return false
-        val bundle = stack.getData(DataComponentTypes.BUNDLE_CONTENTS)
-        if (bundle != null) {
-            for (nested in bundle.contents()) {
-                if (containsMarkedItem(nested, depth + 1)) return true
-            }
-        }
-        val container = stack.getData(DataComponentTypes.CONTAINER)
-        if (container != null) {
-            for (nested in container.contents()) {
-                if (containsMarkedItem(nested, depth + 1)) return true
-            }
-        }
-        return false
+        if (stack.getData(DataComponentTypes.BUNDLE_CONTENTS)?.contents()?.any { containsMarkedItem(it, depth + 1) } == true) return true
+        return stack.getData(DataComponentTypes.CONTAINER)?.contents()?.any { containsMarkedItem(it, depth + 1) } == true
     }
 
     /**
@@ -183,7 +170,7 @@ object MenuClicks {
     /** Removes any marked menu display or anvil-input stacks from [player]'s inventory, ender chest and cursor. @return how many slots were cleared */
     fun sweepDisplayItems(player: Player): Int {
         var removed = 0
-        for (inventory in listOf(player.inventory, player.enderChest)) {
+        for (inventory in [player.inventory, player.enderChest]) {
             for (slot in 0 until inventory.size) {
                 if (isMenuDisplayItem(inventory.getItem(slot))) {
                     inventory.setItem(slot, null)

@@ -2,8 +2,9 @@
 // the wrong kind, and a slot that is outside the window. The plugin does the same and more when it reads the file, and the
 // editor shows what it says too; this is for the problems that can be shown while typing.
 
-import { numberOf, flagOf } from './dynamic.js'
-import { closest, hint } from './suggest.js'
+import { numberOf, flagOf } from './shared/dynamic.js'
+import { closest, hint } from './shared/suggest.js'
+import { isPlainObject as isObject, isSafeKey, isSupportedNumber, safeText } from './shared/util.js'
 import { normalize } from './normalize.js'
 
 const SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27, barrel: 27 }
@@ -24,8 +25,9 @@ const RENAMED = {
 
 /** The number of slots of a menu, from its size or its inventory type. */
 export function slotCount(menu) {
-  const type = String(menu.type ?? 'chest').toLowerCase()
-  return type === 'chest' ? (menu.size ?? 54) : (SIZES[type] ?? menu.size ?? 54)
+  const type = safeText(menu.type, 'chest').toLowerCase()
+  const size = typeof menu.size === 'number' && Number.isFinite(menu.size) ? menu.size : 54
+  return type === 'chest' ? size : (Object.hasOwn(SIZES, type) ? SIZES[type] : size)
 }
 
 /**
@@ -46,7 +48,39 @@ export function check(schema, menu, known = null, { normalized: alreadyNormalize
   bedrock(normalized, problems)
   dialog(normalized, problems)
   safety(normalized, problems, known)
+  const seenKeys = new Set(problems.filter((p) => p.code === 'unsafe-key').map((p) => JSON.stringify(p.path)))
+  const seenNums = new Set(problems.filter((p) => p.code === 'unsafe-number').map((p) => JSON.stringify(p.path)))
+  scanDocumentSafety(menu, [], problems, seenKeys, seenNums)
   return problems
+}
+
+/** Schema-independent recursive scan flagging own prototype-polluting keys and unsupported numbers as blocking. */
+function scanDocumentSafety(value, path, problems, seenKeys, seenNums) {
+  if (typeof value === 'number') {
+    if (!isSupportedNumber(value)) {
+      const pk = JSON.stringify(path)
+      if (!seenNums.has(pk)) {
+        seenNums.add(pk)
+        problems.push({ path, message: `unsupported number '${value}' (must be finite and, if an integer, within ±2^53 - 1)`, blocking: true, code: 'unsafe-number' })
+      }
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) scanDocumentSafety(value[i], [...path, i], problems, seenKeys, seenNums)
+  } else if (isObject(value)) {
+    for (const key of Object.keys(value)) {
+      const childPath = [...path, key]
+      if (!isSafeKey(key)) {
+        const pk = JSON.stringify(childPath)
+        if (!seenKeys.has(pk)) {
+          seenKeys.add(pk)
+          problems.push({ path: childPath, message: `unsafe key '${key}'`, blocking: true, code: 'unsafe-key' })
+        }
+      }
+      scanDocumentSafety(value[key], childPath, problems, seenKeys, seenNums)
+    }
+  }
 }
 
 class Walker {
@@ -56,24 +90,43 @@ class Walker {
   }
 
   /** [fix] is the key a mistyped one probably is, which the form offers as a button. */
-  add(path, message, fix = null) { this.problems.push(fix ? { path, message, fix } : { path, message }) }
+  add(path, message, fix = null, extra = null) {
+    const entry = fix ? { path, message, fix } : { path, message }
+    if (extra) Object.assign(entry, extra)
+    this.problems.push(entry)
+  }
+
+  /** Reports any own prototype-polluting keys nested inside unvalidated subtrees (unknown keys, custom properties, addon variants). */
+  scanUnsafe(value, path) {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => this.scanUnsafe(item, [...path, i]))
+    } else if (isObject(value)) {
+      for (const key of Object.keys(value)) {
+        if (!isSafeKey(key)) this.add([...path, key], `unsafe key '${key}'`, null, { blocking: true, code: 'unsafe-key' })
+        else this.scanUnsafe(value[key], [...path, key])
+      }
+    }
+  }
 
   object(typeName, value, path, variant = false) {
     if (!isObject(value)) return this.add(path, 'should be an object')
     const fields = this.schema.fields(typeName)
     for (const field of fields) if (field.required && value[field.key] === undefined) this.add([...path, field.key], `'${field.key}' is required`)
     for (const key of Object.keys(value)) {
+      if (!isSafeKey(key)) { this.add([...path, key], `unsafe key '${key}'`, null, { blocking: true, code: 'unsafe-key' }); continue }
       const field = fields.find((f) => f.key === key)
       if (!field) {
-        if (typeName === 'Item' && key.includes(':')) continue
+        if (typeName === 'Item' && key.includes(':')) { this.scanUnsafe(value[key], [...path, key]); continue }
         if (!(variant && key === 'type')) {
-          const moved = RENAMED[`${typeName}.${key}`]
+          const rk = `${typeName}.${key}`
+          const moved = Object.hasOwn(RENAMED, rk) ? RENAMED[rk] : undefined
           if (moved) {
             this.add([...path, key], `'${key}' ${moved}`)
           } else {
-            const names = fields.map((f) => f.key).filter((k) => !(k in value))
+            const names = fields.map((f) => f.key).filter((k) => !Object.hasOwn(value, k))
             this.add([...path, key], `'${key}' is not a key of ${what(typeName)}, so it is ignored${hint(key, names)}`, closest(key, names))
           }
+          this.scanUnsafe(value[key], [...path, key])
         }
         continue
       }
@@ -90,14 +143,19 @@ class Walker {
     this.add(path, `${min !== undefined && max !== undefined ? `should be from ${min} to ${max}` : min !== undefined ? `can't be below ${min}` : `can't be above ${max}`}, not ${value}`)
   }
 
-  value(type, value, path, field = null) {
-    if (value === null || value === undefined) return
+  value(type, value, path, field = null, allowNull = true) {
+    if (value === undefined) return
+    if (value === null) {
+      if (!allowNull) this.add(path, type.kind === 'object' ? 'should be an object' : 'cannot be null')
+      return
+    }
     switch (type.kind) {
       case 'string':
         if (typeof value === 'object') this.add(path, 'should be text'); break
       case 'duration':
-        if (typeof value === 'object' || !DURATION.test(String(value).trim())) this.add(path, 'should be a time such as 5s, 500ms or 1m'); break
+        if (typeof value === 'object' || !DURATION.test(safeText(value).trim())) this.add(path, 'should be a time such as 5s, 500ms or 1m'); break
       case 'int': case 'number':
+        if (typeof value === 'number' && !isSupportedNumber(value)) break
         if (typeof value !== 'number' && numberOf(value, null) === null && !(typeof value === 'string' && value.includes('%'))) this.add(path, 'should be a number')
         else if (type.kind === 'int' && typeof value === 'number' && !Number.isInteger(value)) this.add(path, 'should be a whole number')
         else this.range(field, value, path)
@@ -107,21 +165,32 @@ class Walker {
         // A number or a switch, or text with a placeholder that the plugin works out when it draws the item.
         const text = typeof value === 'string' && /[%{]/.test(value)
         if (type.of === 'boolean') { if (typeof value !== 'boolean' && !text && flagOf(value, null) === null) this.add(path, 'should be true or false, or a placeholder that gives one') }
-        else if (typeof value === 'number') { if (!Number.isInteger(value)) this.add(path, 'should be a whole number') }
+        else if (typeof value === 'number') { if (isSupportedNumber(value) && !Number.isInteger(value)) this.add(path, 'should be a whole number') }
         else if (!text && numberOf(value, null) === null) this.add(path, 'should be a number, or a placeholder such as %player_level% that gives one')
         if (type.of === 'int') this.range(field, value, path)
         break
       }
       // The plugin reads an enum in any case.
-      case 'enum': if (!type.values.some((v) => v.toLowerCase() === String(value).toLowerCase())) this.add(path, `'${value}' is not one of ${type.values.join(', ')}${hint(String(value), type.values)}`); break
+      case 'enum': {
+        const text = typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean' ? String(value) : null
+        if (text === null || !type.values.some((v) => v.toLowerCase() === text.toLowerCase())) {
+          this.add(path, `'${text ?? typeof value}' is not one of ${type.values.join(', ')}${text !== null ? hint(text, type.values) : ''}`)
+        }
+        break
+      }
       case 'list':
         // One entry may be written without the brackets (`slots = 5`).
-        if (Array.isArray(value)) value.forEach((item, i) => this.value(type.of, item, [...path, i], field))
-        else this.value(type.of, value, path, field)
+        if (Array.isArray(value)) value.forEach((item, i) => this.value(type.of, item, [...path, i], field, false))
+        else this.value(type.of, value, path, field, false)
         break
       case 'map':
         if (!isObject(value)) this.add(path, 'should be an object')
-        else for (const key of Object.keys(value)) this.value(type.of, value[key], [...path, key])
+        else {
+          for (const key of Object.keys(value)) {
+            if (!isSafeKey(key)) { this.add([...path, key], `unsafe key '${key}'`, null, { blocking: true, code: 'unsafe-key' }); continue }
+            this.value(type.of, value[key], [...path, key], null, false)
+          }
+        }
         break
       case 'object': this.object(type.type, value, path); break
       case 'poly': {
@@ -130,7 +199,11 @@ class Walker {
         if (typeof name !== 'string') return this.add([...path, 'type'], "'type' is required")
         const typeName = this.schema.variantType(type.base, name)
         // A name with a colon is a type another plugin added, which the editor cannot know.
-        if (!typeName) { if (!name.includes(':')) this.add([...path, 'type'], `'${name}' is not ${/^[aeiou]/i.test(type.base) ? 'an' : 'a'} ${type.base.toLowerCase()}${hint(name, this.schema.variants(type.base)) || ' (see the list in the README)'}`, closest(name, this.schema.variants(type.base))); return }
+        if (!typeName) {
+          if (!name.includes(':')) this.add([...path, 'type'], `'${name}' is not ${/^[aeiou]/i.test(type.base) ? 'an' : 'a'} ${type.base.toLowerCase()}${hint(name, this.schema.variants(type.base)) || ' (see the list in the README)'}`, closest(name, this.schema.variants(type.base)))
+          this.scanUnsafe(value, path)
+          return
+        }
         this.object(typeName, value, path, true)
         break
       }
@@ -146,8 +219,6 @@ function what(typeName) {
 /** The times the plugin reads: `5s`, `1m 30s`, `500ms`, or the ISO form. */
 const DURATION = /^(?:(?:\d+(?:\.\d+)?(?:ns|us|ms|s|m|h|d)\s*)+|[-+]?P.+|[-+]?Infinity)$/i
 
-function isObject(value) { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-
 /** Slots outside the window, and a menu matrix that breaks its rules or names missing items. */
 function slots(menu, problems) {
   const count = slotCount(menu)
@@ -157,7 +228,7 @@ function slots(menu, problems) {
     const cells = Array.isArray(menu.matrix.cells) ? menu.matrix.cells : []
     const map = isObject(menu.matrix.map) ? menu.matrix.map : {}
     cells.forEach((row, r) => {
-      const chars = [...String(row ?? '')]
+      const chars = typeof row === 'string' ? [...row] : []
       if (chars.length > 9) problems.push({ path: ['matrix', 'cells', r], message: 'a row of matrix.cells has more than 9 characters' })
       chars.forEach((c, column) => {
         const target = map[c]
@@ -170,26 +241,27 @@ function slots(menu, problems) {
     if (chest && cells.length * 9 > count) {
       problems.push({ path: ['matrix', 'cells'], message: `matrix.cells has ${cells.length} rows, more than the menu` })
     }
+    const itemsMap = isObject(menu.items) ? menu.items : {}
     for (const [character, name] of Object.entries(map)) {
       if ([...character].length !== 1) problems.push({ path: ['matrix', 'map', character], message: `matrix.map names single characters, not '${character}'` })
-      else if (!(name in (menu.items ?? {}))) problems.push({ path: ['matrix', 'map', character], message: `the item '${name}' is not in items` })
+      else if (typeof name !== 'string' || !Object.hasOwn(itemsMap, name)) problems.push({ path: ['matrix', 'map', character], message: `the item '${typeof name === 'string' ? name : safeText(name, typeof name)}' is not in items` })
     }
   }
   for (const [name, item] of Object.entries(isObject(menu.items) ? menu.items : {})) {
     if (!isObject(item)) continue
-    const claimed = [item.slot, ...(item.slots ?? [])].filter((n) => typeof n === 'number')
+    const claimed = [item.slot, ...(Array.isArray(item.slots) ? item.slots : [])].filter((n) => typeof n === 'number')
     // A negative slot is told by the limits the model gives; here is what the size of this menu adds.
     for (const slot of claimed) if (slot >= count) problems.push({ path: ['items', name, 'slot'], message: `slot ${slot} is outside the menu (0 to ${count - 1}); the slots after it are the player's inventory, which an item of the menu draws only with 'inventory-slots'` })
-    const rows = (item['inventory-slots'] ?? []).filter((n) => typeof n === 'number')
+    const rows = (Array.isArray(item['inventory-slots']) ? item['inventory-slots'] : []).filter((n) => typeof n === 'number')
     const fromMatrix = matrixByItem.get(name) ?? []
     if (claimed.length === 0 && rows.length === 0 && fromMatrix.length === 0) problems.push({ path: ['items', name], message: 'has no slot, so it is never shown' })
   }
   if (chest) {
     if (count % 9 !== 0 || count < 9 || count > 54) problems.push({ path: ['size'], message: `size ${count} is not 9, 18, … 54` })
   } else {
-    const type = String(menu.type ?? '').trim().toLowerCase()
+    const type = safeText(menu.type).trim().toLowerCase()
     if (type && type !== 'dialog' && !SAFE_CONTAINER_TYPES.has(type)) {
-      problems.push({ path: ['type'], message: `inventory type '${menu.type}' has vanilla slot/recipe logic; prefer chest, hopper, dispenser, dropper, shulker_box or barrel` })
+      problems.push({ path: ['type'], message: `inventory type '${safeText(menu.type, typeof menu.type)}' has vanilla slot/recipe logic; prefer chest, hopper, dispenser, dropper, shulker_box or barrel` })
     }
   }
 }
@@ -198,7 +270,7 @@ function slots(menu, problems) {
 function bedrock(menu, problems) {
   const cfg = menu.bedrock
   if (!isObject(cfg)) return
-  const mode = String(cfg.mode ?? 'AUTO').toUpperCase()
+  const mode = safeText(cfg.mode, 'AUTO').toUpperCase()
   if (mode === 'MODAL') {
     if (!isObject(cfg.confirm)) problems.push({ path: ['bedrock', 'confirm'], message: 'MODAL mode needs a confirm button' })
     if (!isObject(cfg.cancel)) problems.push({ path: ['bedrock', 'cancel'], message: 'MODAL mode needs a cancel button' })
@@ -210,7 +282,7 @@ function bedrock(menu, problems) {
   const seen = new Set()
   fields.forEach((field, index) => {
     if (!isObject(field)) return
-    const type = String(field.type ?? '').toLowerCase()
+    const type = safeText(field.type).toLowerCase()
     const path = ['bedrock', 'fields', index]
     if (type !== 'label' && typeof field.id === 'string') {
       const id = field.id.trim()
@@ -250,15 +322,15 @@ const DIALOG_INPUT_ID = /^[A-Za-z0-9_]+$/
 /** Dialog menu checks: input ids, option/range bounds, regex compilation and fallback/kind completeness. */
 function dialog(menu, problems) {
   const cfg = menu.dialog
-  const isDialogType = String(menu.type ?? '').trim().toLowerCase() === 'dialog'
-  const hasItems = Object.keys(menu.items ?? {}).length > 0 || Boolean(menu.pages)
+  const isDialogType = safeText(menu.type).trim().toLowerCase() === 'dialog'
+  const hasItems = (isObject(menu.items) && Object.keys(menu.items).length > 0) || Boolean(menu.pages)
   if (!isObject(cfg)) {
     if (isDialogType && !hasItems) {
       problems.push({ path: ['type'], message: "type is 'dialog' with neither a dialog section nor items" })
     }
     return
   }
-  const rawKind = String(cfg.kind ?? 'AUTO').toUpperCase()
+  const rawKind = safeText(cfg.kind, 'AUTO').toUpperCase()
   const kind = rawKind !== 'AUTO' ? rawKind
     : (cfg.confirm || cfg.cancel) ? 'CONFIRMATION'
       : (Array.isArray(cfg.dialogs) && cfg.dialogs.length) ? 'DIALOG_LIST'
@@ -267,7 +339,7 @@ function dialog(menu, problems) {
             : cfg.action ? 'NOTICE'
               : hasItems ? 'MULTI_ACTION' : 'NOTICE'
 
-  if (String(cfg.fallback ?? 'AUTO').toUpperCase() === 'MENU' && !String(cfg['fallback-menu'] ?? '').trim()) {
+  if (safeText(cfg.fallback, 'AUTO').toUpperCase() === 'MENU' && !safeText(cfg['fallback-menu']).trim()) {
     problems.push({ path: ['dialog', 'fallback-menu'], message: 'fallback is MENU, which needs fallback-menu' })
   }
   if (kind === 'DIALOG_LIST' && (!Array.isArray(cfg.dialogs) || cfg.dialogs.length === 0)) {
@@ -281,7 +353,7 @@ function dialog(menu, problems) {
   const seen = new Set()
   inputs.forEach((field, index) => {
     if (!isObject(field)) return
-    const type = String(field.type ?? '').toLowerCase()
+    const type = safeText(field.type).toLowerCase()
     const path = ['dialog', 'inputs', index]
     if (typeof field.id === 'string') {
       const id = field.id.trim()
@@ -315,7 +387,7 @@ function dialog(menu, problems) {
       opts.forEach((opt, oi) => {
         if (!isObject(opt)) return
         if (opt.initial) initials++
-        const oid = String(opt.id ?? '').trim()
+        const oid = safeText(opt.id).trim()
         if (!oid) problems.push({ path: [...path, 'options', oi, 'id'], message: 'option id cannot be empty' })
         else if (optIds.has(oid)) problems.push({ path: [...path, 'options', oi, 'id'], message: `duplicate option id '${oid}'` })
         else optIds.add(oid)
@@ -344,7 +416,7 @@ function checkMaterial(item, path, known, problems) {
 }
 
 function materials(menu, known, problems) {
-  for (const [id, item] of Object.entries(menu.items ?? {})) checkMaterial(item, ['items', id], known, problems)
+  for (const [id, item] of Object.entries(isObject(menu.items) ? menu.items : {})) checkMaterial(item, ['items', id], known, problems)
   if (isObject(menu.pages)) {
     if (isObject(menu.pages.item)) checkMaterial(menu.pages.item, ['pages', 'item'], known, problems)
     if (isObject(menu.pages.empty)) checkMaterial(menu.pages.empty, ['pages', 'empty'], known, problems)
@@ -361,7 +433,7 @@ function materials(menu, known, problems) {
   if (isObject(menu.dialog)) {
     if (Array.isArray(menu.dialog.body)) {
       menu.dialog.body.forEach((el, bi) => {
-        if (isObject(el) && String(el.type ?? '').toLowerCase() === 'item' && isObject(el.item)) {
+        if (isObject(el) && safeText(el.type).toLowerCase() === 'item' && isObject(el.item)) {
           checkMaterial(el.item, ['dialog', 'body', bi, 'item'], known, problems)
         }
       })
@@ -414,14 +486,14 @@ const isPlaceholder = (v) => typeof v === 'string' && /[%{]/.test(v)
 
 /** Checks deposit safety, action/condition/pages invariants, and positive-only amounts across the menu. */
 function safety(menu, problems, known = null) {
-  const hasOverlay = Object.values(menu.items ?? {}).some((it) => Array.isArray(it?.['inventory-slots']) && it['inventory-slots'].length > 0)
+  const hasOverlay = Object.values(isObject(menu.items) ? menu.items : {}).some((it) => Array.isArray(it?.['inventory-slots']) && it['inventory-slots'].length > 0)
 
   const checkCondition = (c, path) => {
     if (!isObject(c)) return
     if (c.type === 'held-item' && c.hand !== undefined) {
-      const hand = String(c.hand).toUpperCase()
+      const hand = safeText(c.hand).toUpperCase()
       if (hand !== 'HAND' && hand !== 'OFF_HAND') {
-        problems.push({ path: [...path, 'hand'], message: `hand must be HAND or OFF_HAND, not '${c.hand}'` })
+        problems.push({ path: [...path, 'hand'], message: `hand must be HAND or OFF_HAND, not '${safeText(c.hand, typeof c.hand)}'` })
       }
     }
     if (c.type === 'near' && c.distance !== undefined) {
@@ -449,7 +521,7 @@ function safety(menu, problems, known = null) {
     if (a.type === 'give-item' && known && isObject(a.item)) checkMaterial(a.item, [...path, 'item'], known, problems)
     if (a.type === 'page') {
       const hasBy = a.by !== undefined && a.by !== null
-      const hasTo = a.to !== undefined && a.to !== null && String(a.to) !== ''
+      const hasTo = a.to !== undefined && a.to !== null && safeText(a.to) !== ''
       if (hasBy === hasTo) problems.push({ path, message: 'page needs either by or to, not both or neither' })
     }
     if (a.type === 'title') {
@@ -464,27 +536,27 @@ function safety(menu, problems, known = null) {
       problems.push({ path: [...path, 'pages'], message: 'book needs at least one page' })
     }
     if (a.type === 'variable') {
-      const op = String(a.op ?? 'SET').toUpperCase()
-      const hasMin = a.min !== undefined && a.min !== null && String(a.min).trim() !== ''
-      const hasMax = a.max !== undefined && a.max !== null && String(a.max).trim() !== ''
+      const op = safeText(a.op, 'SET').toUpperCase()
+      const hasMin = a.min !== undefined && a.min !== null && safeText(a.min).trim() !== ''
+      const hasMax = a.max !== undefined && a.max !== null && safeText(a.max).trim() !== ''
       if ((hasMin || hasMax) && !NUMERIC_VARIABLE_OPS.has(op)) {
         problems.push({ path: [...path, hasMin ? 'min' : 'max'], message: `min and max bounds only apply to numeric variable ops (INC, DEC, MUL, DIV), not ${op}` })
       } else if (hasMin && hasMax && !isPlaceholder(a.min) && !isPlaceholder(a.max)) {
         const min = numberOf(a.min, null)
         const max = numberOf(a.max, null)
         if (min !== null && max !== null && min > max) {
-          problems.push({ path: [...path, 'min'], message: `min (${a.min}) can't be above max (${a.max})` })
+          problems.push({ path: [...path, 'min'], message: `min (${safeText(a.min)}) can't be above max (${safeText(a.max)})` })
         }
       }
     }
     if (a.type === 'money' || a.type === 'experience' || a.type === 'level') {
       const raw = a.amount
-      if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !isPlaceholder(raw)) {
+      if (raw !== undefined && raw !== null && safeText(raw).trim() !== '' && !isPlaceholder(raw)) {
         const n = numberOf(raw, null)
         if (n === null || n <= 0) {
-          problems.push({ path: [...path, 'amount'], message: `amount must be positive, not '${raw}'` })
+          problems.push({ path: [...path, 'amount'], message: `amount must be positive, not '${safeText(raw, typeof raw)}'` })
         } else if ((a.type === 'experience' || a.type === 'level') && !Number.isInteger(n)) {
-          problems.push({ path: [...path, 'amount'], message: `amount must be a positive whole number, not '${raw}'` })
+          problems.push({ path: [...path, 'amount'], message: `amount must be a positive whole number, not '${safeText(raw, typeof raw)}'` })
         }
       }
     }
@@ -497,7 +569,7 @@ function safety(menu, problems, known = null) {
         if (a.then.length === 0) problems.push({ path: [...path, 'then'], message: 'input needs at least one action in then' })
         a.then.forEach((child, i) => checkAction(child, [...path, 'then', i]))
       }
-      if (a.cancel !== undefined && String(a.cancel).trim() === '') {
+      if (a.cancel !== undefined && safeText(a.cancel).trim() === '') {
         problems.push({ path: [...path, 'cancel'], message: 'cancel cannot be empty' })
       }
       const maxLen = typeof a['max-length'] === 'number' ? a['max-length'] : 256
@@ -570,7 +642,7 @@ function safety(menu, problems, known = null) {
   if (Array.isArray(menu['open-with'])) {
     menu['open-with'].forEach((act, i) => { if (isObject(act)) checkGate(act.require, ['open-with', i, 'require']) })
   }
-  for (const [id, item] of Object.entries(menu.items ?? {})) checkItem(item, ['items', id])
+  for (const [id, item] of Object.entries(isObject(menu.items) ? menu.items : {})) checkItem(item, ['items', id])
   if (isObject(menu.pages)) {
     const p = menu.pages
     const pSlots = Array.isArray(p.slots) ? p.slots : []
@@ -588,12 +660,12 @@ function safety(menu, problems, known = null) {
     if (!hasMatrix && !isObject(p.item)) {
       problems.push({ path: ['pages', 'item'], message: 'pages need an item for each element, or a matrix with templates' })
     }
-    const cellChar = p.cell === undefined ? 'x' : String(p.cell)
+    const cellChar = p.cell === undefined ? 'x' : safeText(p.cell)
     if ([...cellChar].length !== 1) {
       problems.push({ path: ['pages', 'cell'], message: `pages.cell must be a single character, not '${cellChar}'` })
     }
     pLayout.forEach((row, r) => {
-      if ([...String(row ?? '')].length > 9) problems.push({ path: ['pages', 'layout', r], message: 'a row of pages.layout has more than 9 characters' })
+      if (typeof row === 'string' && [...row].length > 9) problems.push({ path: ['pages', 'layout', r], message: 'a row of pages.layout has more than 9 characters' })
     })
     if (new Set(pSlots).size !== pSlots.length) {
       problems.push({ path: ['pages', 'slots'], message: 'a slot is listed twice in pages.slots' })
@@ -602,15 +674,15 @@ function safety(menu, problems, known = null) {
       const mCells = Array.isArray(p.matrix.cells) ? p.matrix.cells : []
       const mTemplates = isObject(p.matrix.templates) ? p.matrix.templates : {}
       mCells.forEach((row, r) => {
-        if ([...String(row ?? '')].length > 9) problems.push({ path: ['pages', 'matrix', 'cells', r], message: 'a row of pages.matrix.cells has more than 9 characters' })
+        if (typeof row === 'string' && [...row].length > 9) problems.push({ path: ['pages', 'matrix', 'cells', r], message: 'a row of pages.matrix.cells has more than 9 characters' })
       })
       for (const key of Object.keys(mTemplates)) {
         if ([...key].length !== 1) problems.push({ path: ['pages', 'matrix', 'templates', key], message: `pages.matrix.templates keys must be single characters, not '${key}'` })
       }
-      const matched = mCells.some((row) => [...String(row ?? '')].some((c) => Object.hasOwn(mTemplates, c)))
+      const matched = mCells.some((row) => typeof row === 'string' && [...row].some((c) => Object.hasOwn(mTemplates, c)))
       if (!matched) problems.push({ path: ['pages', 'matrix'], message: 'pages.matrix needs at least one cell matching a template key' })
     } else if (pLayout.length > 0) {
-      const matched = [...cellChar].length === 1 && pLayout.some((row) => [...String(row ?? '')].includes(cellChar))
+      const matched = [...cellChar].length === 1 && pLayout.some((row) => typeof row === 'string' && [...row].includes(cellChar))
       if (!matched) problems.push({ path: ['pages', 'layout'], message: `pages.layout has no '${cellChar}' cells` })
     } else if (pSlots.length === 0) {
       problems.push({ path: ['pages', 'slots'], message: 'pages need at least one slot' })
@@ -631,7 +703,7 @@ function safety(menu, problems, known = null) {
         checkGate(frame.require, ['animation', 'frames', fi, 'require'])
         checkActionList(frame['on-start'], ['animation', 'frames', fi, 'on-start'])
         checkActionList(frame['on-end'], ['animation', 'frames', fi, 'on-end'])
-        for (const [id, item] of Object.entries(frame.items ?? {})) checkItem(item, ['animation', 'frames', fi, 'items', id])
+        for (const [id, item] of Object.entries(isObject(frame.items) ? frame.items : {})) checkItem(item, ['animation', 'frames', fi, 'items', id])
       })
     }
   }

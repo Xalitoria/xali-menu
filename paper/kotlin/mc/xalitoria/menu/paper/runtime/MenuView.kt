@@ -11,6 +11,7 @@ import mc.xalitoria.menu.paper.util.legacy
 import mc.xalitoria.menu.paper.util.toBedrockTitle
 import mc.xalitoria.menu.paper.util.toLegacyTitle
 import net.kyori.adventure.text.Component
+import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.model.Animation
 import net.xalitoria.menu.model.Item
 import net.xalitoria.menu.model.Menu
@@ -18,6 +19,8 @@ import net.xalitoria.menu.model.Pages
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
+import org.bukkit.inventory.ItemStack
+import kotlin.time.Duration
 
 /**
  * One player's open menu: the inventory, and which item of the menu is in each slot. All of it is used on the player's
@@ -53,7 +56,7 @@ class MenuView(
     private val shownInventory = arrayOfNulls<Item>(36)
 
     /** The stacks of [shownInventory], as they are shown. */
-    private val stacksInventory = HashMap<Int, org.bukkit.inventory.ItemStack>()
+    private val stacksInventory = HashMap<Int, ItemStack>()
     private var refresh: ScheduledTask? = null
 
     /** What the frames of the menu's animation have drawn so far, by slot, in the order the slot's items are tried. */
@@ -111,10 +114,6 @@ class MenuView(
 
     override fun getInventory(): Inventory = inventory
 
-    private fun renderTitle(): String =
-        if (profile.isBedrock) ctx.bedrockText(titleTemplate, plugin.config.data.bedrock.stripPrivateUseTitle)
-        else ctx.legacy(titleTemplate)
-
     /**
      * The title to open the inventory with as an Adventure [Component]. A paged menu works out its first page first, so
      * the title can already show it.
@@ -147,11 +146,9 @@ class MenuView(
      */
     fun stillShows(slot: Int): Boolean {
         val item = shown.getOrNull(slot) ?: return false
+        // The empty-page item has no gate of its own to ask, and an element stays what was listed until the next draw.
         val placed = placedIn[slot]
-        if (placed != null) {
-            // The empty-page item has no gate of its own to ask, and an element stays what was listed until the next draw.
-            return placed.element == null || item.view.stillHolds(placed.ctx)
-        }
+        if (placed != null) return placed.element == null || item.view.stillHolds(placed.ctx)
         return stillPicks(overlay[slot].orEmpty() + bySlot[slot].orEmpty(), item)
     }
 
@@ -181,7 +178,7 @@ class MenuView(
 
     /** The items now shown that take an item from the player (`accept`), by slot, with the context of their slot. */
     fun acceptors(): List<Pair<Item, Context>> =
-        if (drawsInventory) emptyList() else shown.indices.mapNotNull { slot -> shown[slot]?.takeIf { it.accept != null && stillShows(slot) }?.let { it to contextAt(slot) } }
+        if (drawsInventory) [] else shown.indices.mapNotNull { slot -> shown[slot]?.takeIf { it.accept != null && stillShows(slot) }?.let { it to contextAt(slot) } }
 
     /** The item the menu has put in [slot] of the player's own inventory, if there is one. */
     fun inventoryItemAt(slot: Int): Item? = shownInventory.getOrNull(slot)
@@ -208,10 +205,10 @@ class MenuView(
                 item.view.explain(ctx).forEach { add("    $it") }
             }
         }
-        for (entry in inventoryBySlot.entries.sortedBy { it.key }) {
-            val drawn = shownInventory[entry.key]
-            add("inventory slot ${entry.key}: " + (drawn?.let { item -> "'" + (entry.value.firstOrNull { it.second === item }?.first ?: "?") + "'" } ?: "empty"))
-            for ([key, item] in entry.value) {
+        for ([slot, items] in inventoryBySlot.entries.sortedBy { it.key }) {
+            val drawn = shownInventory[slot]
+            add("inventory slot $slot: " + (drawn?.let { item -> "'" + (items.firstOrNull { it.second === item }?.first ?: "?") + "'" } ?: "empty"))
+            for ([key, item] in items) {
                 val passes = item.view.passes(ctx, run = false)
                 add("  inventory '$key' (priority ${item.priority}): view ${if (passes) "passes" else "does not pass"}${if (drawn === item) ", drawn" else ""}")
                 item.view.explain(ctx).forEach { add("    $it") }
@@ -275,9 +272,7 @@ class MenuView(
                 val needsRebuild = itemChanged || force || chosen.update || (pageChanged && chosen in pageDependentItems)
                 if (needsRebuild) {
                     val built = plugin.items.build(chosen, slotCtx, markDisplay = true) { invalidate(slot) }
-                    if (itemChanged || force || built != inventory.getItem(slot)) {
-                        inventory.setItem(slot, built)
-                    }
+                    if (itemChanged || force || built != inventory.getItem(slot)) inventory.setItem(slot, built)
                     shown[slot] = chosen
                     shownElement[slot] = entry?.element
                 }
@@ -294,9 +289,8 @@ class MenuView(
     private fun drawInventory(force: Boolean, pageChanged: Boolean) {
         if (!drawsInventory || !plugin.screens.available) return
         var changed = force
-        for (entry in inventoryBySlot) {
-            val slot = entry.key
-            val chosen = entry.value.firstOrNull { it.second.view.passes(ctx, run = false) }?.second
+        for ([slot, candidates] in inventoryBySlot) {
+            val chosen = candidates.firstOrNull { it.second.view.passes(ctx, run = false) }?.second
             if (chosen == null) {
                 if (shownInventory[slot] != null) {
                     shownInventory[slot] = null
@@ -326,7 +320,8 @@ class MenuView(
     @Suppress("DEPRECATION")
     private fun retitle() {
         if (fontTitle != null) return
-        val wanted = renderTitle()
+        val wanted = if (profile.isBedrock) ctx.bedrockText(titleTemplate, plugin.config.data.bedrock.stripPrivateUseTitle)
+        else ctx.legacy(titleTemplate)
         if (wanted == shownTitle) return
         val open = player.openInventory
         if (open.topInventory !== inventory) return // not open yet: the title it opens with is [title]
@@ -344,12 +339,12 @@ class MenuView(
      * template's `view` gate deciding which are listed.
      */
     private fun layout(pages: Pages): Map<Int, Placed> {
-        val listed = try {
+        val listed: List<Map<String, String>> = try {
             pages.catalog.elements(opened)
         } catch (e: Exception) {
             if (!catalogFailed) plugin.logger.warning("The catalog of menu '$name' failed: ${e.message ?: e::class.simpleName}")
             catalogFailed = true
-            emptyList()
+            []
         }
         val viewGate = pages.item?.view
         val listable: ((Map<String, String>) -> Boolean)? = viewGate?.let { gate -> { el -> gate.passes(opened.with(el), run = false) } }
@@ -417,7 +412,7 @@ class MenuView(
         schedule(animation, animation.frames.first().delay)
     }
 
-    private fun schedule(animation: Animation, delay: kotlin.time.Duration) {
+    private fun schedule(animation: Animation, delay: Duration) {
         val ticks = (delay.inWholeMilliseconds / 50).coerceAtLeast(1)
         this.animation = player.scheduler.runDelayed(plugin, { play(animation) }, null, ticks)
     }
@@ -440,14 +435,12 @@ class MenuView(
             if (plugin.menus.view(player) !== this) return
         }
         when (cursor.advance()) {
-            FrameCursor.Step.ENDED -> {
+            ENDED -> {
                 plugin.actions.run(animation.onEnd, ctx)
                 return
             }
-            FrameCursor.Step.WRAPPED -> {
-                clearBeforeNextFrame = true
-            }
-            FrameCursor.Step.NEXT -> Unit
+            WRAPPED -> clearBeforeNextFrame = true
+            NEXT -> Unit
         }
         schedule(animation, animation.frames[cursor.index].delay)
     }
@@ -466,7 +459,7 @@ class MenuView(
  * [item]'s own non-random `view` gate must still hold, and no higher-priority non-random candidate may now pass and
  * supersede it. Random (`chance`) gates are not re-rolled, without disabling the check on non-random siblings.
  */
-internal fun stillPicksItem(candidates: List<Pair<String, Item>>, item: Item, ctx: net.xalitoria.menu.MenuContext): Boolean {
+internal fun stillPicksItem(candidates: List<Pair<String, Item>>, item: Item, ctx: MenuContext): Boolean {
     if (!item.view.stillHolds(ctx)) return false
     for ([_, candidate] in candidates) {
         if (candidate === item) return true

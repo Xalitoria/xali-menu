@@ -39,17 +39,6 @@ class PlayerPlaceholders {
         override fun page(player: Player, relative: Boolean, value: Int) = Unit
     }
 
-    private fun fakeWorld(name: String): World = Proxy.newProxyInstance(
-        World::class.java.classLoader,
-        arrayOf(World::class.java),
-    ) { _, method, _ ->
-        when (method.name) {
-            "getName" -> name
-            "getEnvironment" -> World.Environment.NORMAL
-            else -> null
-        }
-    } as World
-
     private fun fakePlayer(
         name: String,
         uuid: UUID = UUID.fromString("12345678-1234-5678-9abc-def012345678"),
@@ -61,11 +50,14 @@ class PlayerPlaceholders {
         perms: Set<String> = emptySet(),
         op: Boolean = false,
     ): Player {
-        val world = fakeWorld(worldName)
-        return Proxy.newProxyInstance(
-            Player::class.java.classLoader,
-            arrayOf(Player::class.java),
-        ) { proxy, method, args ->
+        val world = Proxy.newProxyInstance(World::class.java.classLoader, arrayOf(World::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getName" -> worldName
+                "getEnvironment" -> World.Environment.NORMAL
+                else -> null
+            }
+        } as World
+        return Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { proxy, method, args ->
             when (method.name) {
                 "getName" -> name
                 "getUniqueId" -> uuid
@@ -94,10 +86,14 @@ class PlayerPlaceholders {
     }
 
     @Test
-    fun resolvesBuiltInPlayerPlaceholderableKeysWithoutPlaceholderApi() {
+    fun `resolves built-in player placeholderable keys without PlaceholderAPI`() {
         Placeholders.resolver = { _, text -> text }
-        val player = fakePlayer("Steve", level = 27, health = 19.6, ping = 32, worldName = "lobby", perms = setOf("vip.use"), op = true)
-        val ctx = Context(player, "profile", emptyMap(), host)
+        val ctx = Context(
+            fakePlayer("Steve", level = 27, health = 19.6, ping = 32, worldName = "lobby", perms = setOf("vip.use"), op = true),
+            "profile",
+            emptyMap(),
+            host,
+        )
 
         assertEquals(
             "Steve / 12345678-1234-5678-9abc-def012345678 / 27 / 20 / lobby / SURVIVAL / true / true / false",
@@ -107,7 +103,7 @@ class PlayerPlaceholders {
     }
 
     @Test
-    fun componentRendersPerPlayerWithoutStaticCacheLeakAndKeepsPlaceholderColors() {
+    fun `component renders per-player without static cache leak and keeps placeholder colors`() {
         Placeholders.resolver = { _, text -> text }
         val steve = Context(fakePlayer("Steve", ping = 20), "profile", emptyMap(), host)
         val alex = Context(fakePlayer("Alex", ping = 150), "profile", emptyMap(), host)
@@ -121,7 +117,7 @@ class PlayerPlaceholders {
     }
 
     @Test
-    fun argsAndPlayerPlaceholdersDoNotCrossExpandOrInjectPapi() {
+    fun `args and player placeholders do not cross expand or inject PAPI`() {
         Placeholders.resolver = { _, text ->
             text.replace("%secret%", "LEAKED").replace("%rank_Steve%", "VIP")
         }
@@ -136,12 +132,11 @@ class PlayerPlaceholders {
         assertEquals("VIP 50% %secret% {arg}", ctx.parse("%rank_{player_name}% {player_display_name}"))
 
         // Explicit local arg overrides `{player_...}` of the same name.
-        val overrideCtx = Context(steve, "test", mapOf("player_name" to "Custom"), host)
-        assertEquals("Custom", overrideCtx.parse("{player_name}"))
+        assertEquals("Custom", Context(steve, "test", mapOf("player_name" to "Custom"), host).parse("{player_name}"))
     }
 
     @Test
-    fun consoleCommandsValidateExpandedPlayerPlaceholders() {
+    fun `console commands validate expanded player placeholders`() {
         Placeholders.resolver = { _, text -> text }
         val ran = mutableListOf<String>()
         val recordingHost = object : Host {
@@ -153,19 +148,18 @@ class PlayerPlaceholders {
             override fun refresh(player: Player) = Unit
             override fun page(player: Player, relative: Boolean, value: Int) = Unit
         }
-        val steve = fakePlayer("Steve", displayName = Component.text("Steve; op me"))
-        val ctx = Context(steve, "test", emptyMap(), recordingHost)
+        val ctx = Context(fakePlayer("Steve", displayName = Component.text("Steve; op me")), "test", emptyMap(), recordingHost)
 
-        assertTrue(runActions(listOf(Actions.Console("give {player_name} diamond 1")), ctx) { _, _ -> })
+        assertTrue(runActions([Actions.Console("give {player_name} diamond 1")], ctx) { _, _ -> })
         assertEquals(listOf("give Steve diamond 1"), ran)
         ran.clear()
 
-        assertFalse(runActions(listOf(Actions.Console("give {player_display_name} diamond 1")), ctx) { _, _ -> })
+        assertFalse(runActions([Actions.Console("give {player_display_name} diamond 1")], ctx) { _, _ -> })
         assertEquals(emptyList(), ran, "unsafe player placeholder value must be refused in unquoted console command")
     }
 
     @Test
-    fun playerPlaceholdersAreRecognizedAsDynamicForValidationAndCaching() {
+    fun `player placeholders are recognized as dynamic for validation and caching`() {
         assertTrue(hasPlaceholder("{player_name}"))
         assertTrue(hasPlaceholder("head:{player_name}"))
         assertFalse(ItemFactory.isStaticItem(Item(material = "stone", name = "&a{player_name}")))
@@ -174,7 +168,7 @@ class PlayerPlaceholders {
     }
 
     @Test
-    fun placeholderApiExpansionListsStaticAndGlobalVariableSuggestions() {
+    fun `PlaceholderAPI expansion lists static and global variable suggestions`() {
         val base = menuExpansionPlaceholders()
         assertTrue(base.all { it.startsWith("%xmenu_") && it.endsWith("%") }, "all entries must be full %xmenu_...% tokens for /papi parse")
         assertTrue("%xmenu_page%" in base)

@@ -54,24 +54,24 @@ class Abort {
     }
 
     @Test
-    fun stopEndsTheList() {
-        ctx.run(listOf(step("a"), Actions.Stop, step("b")))
+    fun `stop ends the list`() {
+        ctx.run([step("a"), Actions.Stop, step("b")])
         assertEquals(listOf("a"), log)
     }
 
     @Test
-    fun theRunSaysWhetherEveryActionRanToItsEnd() {
+    fun `the run says whether every action ran to its end`() {
         val failed: (Action, String?) -> Unit = { _, _ -> }
-        assertEquals(true, runActions(listOf(step("a"), step("b")), ctx, failed))
-        assertEquals(true, runActions(emptyList(), ctx, failed))
-        assertEquals(false, runActions(listOf(step("a"), Actions.Stop, step("b")), ctx, failed), "an abort is no success")
-        assertEquals(false, runActions(listOf(step("a"), boom, step("b")), ctx, failed), "nor is a failure, though the rest ran")
+        assertEquals(true, runActions([step("a"), step("b")], ctx, failed))
+        assertEquals(true, runActions([], ctx, failed))
+        assertEquals(false, runActions([step("a"), Actions.Stop, step("b")], ctx, failed), "an abort is no success")
+        assertEquals(false, runActions([step("a"), boom, step("b")], ctx, failed), "nor is a failure, though the rest ran")
         assertEquals(listOf("a", "b", "a", "a", "b"), log.filterNot { it.startsWith("failed") })
     }
 
     @Test
-    fun aFailingActionDoesNotEndTheList() {
-        ctx.run(listOf(step("a"), boom, step("b")))
+    fun `a failing action does not end the list`() {
+        ctx.run([step("a"), boom, step("b")])
         assertEquals(listOf("a", "failed: boom", "b"), log)
     }
 
@@ -79,14 +79,14 @@ class Abort {
     private val brokenTake = Inventory.TakeItem(material = "gold_ingot")
 
     @Test
-    fun aFailingActionThatTakesSomethingEndsTheList() {
-        ctx.run(listOf(step("a"), brokenTake, step("reward")))
-        ctx.run(listOf(Actions.Chance(100.0, brokenTake), step("reward")))
+    fun `a failing action that takes something ends the list`() {
+        ctx.run([step("a"), brokenTake, step("reward")])
+        ctx.run([Actions.Chance(100.0, brokenTake), step("reward")])
         assertEquals(listOf("a"), log.filterNot { it.startsWith("failed") })
     }
 
     @Test
-    fun theItemOfASlotThatTakesOneIsNeverReturnedAfterSomethingElseRan() {
+    fun `the item of a slot that takes one is never returned after something else ran`() {
         var kept = 0
         fun settle(vararg actions: Action) = runDeposit(actions.toList(), ctx, { _, _ -> log += "failed" }) { kept++ }
 
@@ -112,20 +112,19 @@ class Abort {
     }
 
     @Test
-    fun chanceSiblingDoesNotDisableViewRecheckOnShownItem() {
+    fun `chance sibling does not disable view recheck on shown item`() {
         var allowed = true
-        val toggle = object : Condition { override fun test(ctx: MenuContext) = allowed }
-        val chanceSibling = Item(material = "paper", view = Gate(require = listOf(Check(Logic.Chance(0.0)))))
-        val once = Item(material = "gold_block", view = Gate(require = listOf(Check(toggle))))
-        val higherNonRandom = Item(material = "diamond", view = Gate(require = listOf(Check(object : Condition { override fun test(ctx: MenuContext) = !allowed }))))
+        val chanceSibling = Item(material = "paper", view = Gate(require = [Check(Logic.Chance(0.0))]))
+        val once = Item(material = "gold_block", view = Gate(require = [Check(object : Condition { override fun test(ctx: MenuContext) = allowed })]))
+        val higherNonRandom = Item(material = "diamond", view = Gate(require = [Check(object : Condition { override fun test(ctx: MenuContext) = !allowed })]))
 
-        val withChance = listOf("bonus" to chanceSibling, "once" to once)
+        val withChance = ["bonus" to chanceSibling, "once" to once]
         assertTrue(stillPicksItem(withChance, once, ctx), "shown item passes while its gate holds")
         allowed = false
         assertFalse(stillPicksItem(withChance, once, ctx), "chance sibling must not keep a hidden item clickable")
         assertTrue(stillPicksItem(withChance, chanceSibling, ctx), "a random item itself still stands")
 
-        val withHigher = listOf("top" to higherNonRandom, "once" to once)
+        val withHigher = ["top" to higherNonRandom, "once" to once]
         allowed = true
         assertTrue(stillPicksItem(withHigher, once, ctx))
         allowed = false
@@ -133,30 +132,36 @@ class Abort {
     }
 
     @Test
-    fun aGateWithAChanceInItIsNotAskedAgain() {
-        fun gate(condition: Condition) = Gate(require = listOf(Check(condition)))
+    fun `a gate with a chance in it is not asked again`() {
+        fun gate(condition: Condition) = Gate(require = [Check(condition)])
         assertTrue(gate(Logic.Chance(50.0)).isRandom())
-        assertTrue(gate(Logic.And(listOf(Logic.Or(listOf(Logic.Chance(1.0)))))).isRandom())
-        assertFalse(gate(Logic.And(emptyList())).isRandom())
+        assertTrue(gate(Logic.And([Logic.Or([Logic.Chance(1.0)])])).isRandom())
+        assertFalse(gate(Logic.And([])).isRandom())
         assertFalse((null as Gate?).isRandom())
         assertTrue(gate(Logic.Chance(0.0)).stillHolds(ctx), "what a chance showed stands")
-        assertFalse(gate(Logic.Or(emptyList())).stillHolds(ctx), "a gate that no longer holds does not")
+        assertFalse(gate(Logic.Or([])).stillHolds(ctx), "a gate that no longer holds does not")
+
+        var cooldownReady = false
+        val combined = Gate(require = [Check(Logic.Chance(50.0)), Check(object : Condition { override fun test(ctx: MenuContext) = cooldownReady })])
+        assertFalse(combined.stillHolds(ctx), "a chance check must not bypass deterministic conditions in the same gate")
+        cooldownReady = true
+        assertTrue(combined.stillHolds(ctx), "when deterministic sibling holds, chance gate still holds without re-rolling")
     }
 
     @Test
-    fun aChanceThatAbortsEndsTheOuterList() {
-        ctx.run(listOf(step("a"), Actions.Chance(100.0, Actions.Stop), step("b")))
+    fun `a chance that aborts ends the outer list`() {
+        ctx.run([step("a"), Actions.Chance(100.0, Actions.Stop), step("b")])
         assertEquals(listOf("a"), log)
     }
 
     @Test
-    fun aChanceThatMissesRunsNothing() {
-        ctx.run(listOf(Actions.Chance(0.0, Actions.Stop), step("b")))
+    fun `a chance that misses runs nothing`() {
+        ctx.run([Actions.Chance(0.0, Actions.Stop), step("b")])
         assertEquals(listOf("b"), log)
     }
 
     @Test
-    fun failedVariableWritesAbortDependentActions() {
+    fun `failed variable writes abort dependent actions`() {
         var available = false
         val store = HashMap<String, String>()
         val fakeVars = object : Variables {
@@ -187,30 +192,30 @@ class Abort {
         }
 
         // Unavailable store must abort dependent actions.
-        ctx.run(listOf(varStep(Actions.Variable("claimed", value = "1")), step("reward")))
+        ctx.run([varStep(Actions.Variable("claimed", value = "1")), step("reward")])
         assertEquals(listOf("unavailable:claimed"), log)
         log.clear()
 
         // First set succeeds and runs reward; second set with replace=false fails and aborts reward.
         available = true
-        ctx.run(listOf(varStep(Actions.Variable("claimed", value = "1", replace = false)), step("reward")))
-        ctx.run(listOf(varStep(Actions.Variable("claimed", value = "1", replace = false)), step("reward")))
+        ctx.run([varStep(Actions.Variable("claimed", value = "1", replace = false)), step("reward")])
+        ctx.run([varStep(Actions.Variable("claimed", value = "1", replace = false)), step("reward")])
         assertEquals(listOf("reward"), log)
         log.clear()
 
         // Invalid number and division by zero abort dependent actions.
-        ctx.run(listOf(varStep(Actions.Variable("n", op = Actions.Variable.Op.INC, value = "abc")), step("reward")))
-        ctx.run(listOf(varStep(Actions.Variable("n", op = Actions.Variable.Op.DIV, value = "0")), step("reward")))
+        ctx.run([varStep(Actions.Variable("n", op = Actions.Variable.Op.INC, value = "abc")), step("reward")])
+        ctx.run([varStep(Actions.Variable("n", op = Actions.Variable.Op.DIV, value = "0")), step("reward")])
         assertEquals(emptyList(), log)
 
         // Atomic min/max bounds reject out-of-bounds changes and abort dependent actions.
         store["stock"] = "1"
-        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("first")))
-        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("second")))
+        ctx.run([varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("first")])
+        ctx.run([varStep(Actions.Variable("stock", op = Actions.Variable.Op.DEC, value = "1", min = "0")), step("second")])
         assertEquals(listOf("first"), log)
         assertEquals("0", store["stock"])
         log.clear()
-        ctx.run(listOf(varStep(Actions.Variable("stock", op = Actions.Variable.Op.INC, value = "5", max = "4")), step("over")))
+        ctx.run([varStep(Actions.Variable("stock", op = Actions.Variable.Op.INC, value = "5", max = "4")), step("over")])
         assertEquals(emptyList(), log)
         assertEquals("0", store["stock"])
     }

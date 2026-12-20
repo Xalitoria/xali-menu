@@ -10,20 +10,20 @@ import kotlin.test.assertTrue
 /** A title is opened as a component only when it holds a font, which legacy text cannot say. */
 class TitleFonts {
     @Test
-    fun aGlyphInAFontIsFound() {
+    fun `a glyph in a font is found`() {
         assertTrue("<font:nexo:shift></font><font:nexo:default>ᛧ</font>".toComponent().hasFont())
         assertTrue("&8Shop <font:nexo:default>ᛧ</font>".toComponent().hasFont())
         assertTrue("<white><font:nexo:default>ᛮᛯᛧ</font></white>".toComponent().hasFont())
     }
 
     @Test
-    fun plainTextHasNone() {
+    fun `plain text has none`() {
         assertFalse("&8Friends &7(3)".toComponent().hasFont())
         assertFalse("<red>Shop</red>".toComponent().hasFont())
     }
 
     @Test
-    fun theFontAndColorAreKept() {
+    fun `the font and color are kept`() {
         val component = "<white><font:nexo:default>ᛮᛯᛧ</font></white>".toComponent()
         fun firstFont(node: Component): String? = node.font()?.asString() ?: node.children().firstNotNullOfOrNull(::firstFont)
         fun hasWhite(node: Component): Boolean = node.color() == NamedTextColor.WHITE || node.children().any(::hasWhite)

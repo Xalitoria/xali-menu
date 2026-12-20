@@ -6,6 +6,7 @@ import net.xalitoria.menu.ActionType
 import net.xalitoria.menu.ExtensionContext
 import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.MenuExtension
+import org.bukkit.event.Listener
 
 class Half : Action {
     override fun run(ctx: MenuContext) = Unit
@@ -18,7 +19,7 @@ class BrokenExtension : MenuExtension() {
 
     override fun register(context: ExtensionContext) {
         context.registerAction("half", ActionType { Half() })
-        context.registerListener(object : org.bukkit.event.Listener {})
+        context.registerListener(object : Listener {})
         error("boom")
     }
 

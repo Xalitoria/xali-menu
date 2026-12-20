@@ -45,10 +45,10 @@ data class DynamicBoolean(val text: String) {
     constructor(value: Boolean) : this(value.toString())
 
     /** The value, when it is written as one; null while it holds placeholders. */
-    val fixed: Boolean? get() = of(text)
+    val fixed: Boolean? get() = parseDynamicBoolean(text)
 
     /** The value it works out to once [parse] has filled in the placeholders, or null if that is not yes or no. */
-    fun resolve(parse: (String) -> String): Boolean? = fixed ?: of(parse(text))
+    fun resolve(parse: (String) -> String): Boolean? = fixed ?: parseDynamicBoolean(parse(text))
 
     /** Serializes fixed [DynamicBoolean] values as booleans and placeholder expressions as strings. */
     object Serial : KSerializer<DynamicBoolean> {
@@ -61,12 +61,10 @@ data class DynamicBoolean(val text: String) {
 
         override fun deserialize(decoder: Decoder): DynamicBoolean = DynamicBoolean(decoder.decodeString())
     }
+}
 
-    private companion object {
-        fun of(text: String): Boolean? = when (text.trim().lowercase()) {
-            "true", "yes", "on", "1" -> true
-            "false", "no", "off", "0" -> false
-            else -> null
-        }
-    }
+private fun parseDynamicBoolean(text: String): Boolean? = when (text.trim().lowercase()) {
+    "true", "yes", "on", "1" -> true
+    "false", "no", "off", "0" -> false
+    else -> null
 }

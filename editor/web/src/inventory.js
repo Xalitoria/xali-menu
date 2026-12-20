@@ -1,13 +1,14 @@
 // The window of a menu as a grid of slots, with the items where they are drawn. Clicking a slot picks it, dragging an item to
 // another slot moves it. What the player sees when several items claim a slot is the one with the lowest priority.
 
-import { h, fill } from './dom.js'
+import { h, fill } from './shared/dom.js'
+import { isPlainObject, ownPlain, safeText } from './shared/util.js'
 import { slotCount } from './check.js'
-import { icon, settings } from './icons.js'
-import { geometry, playerSlot, inventoryIndex, INVENTORY_SLOTS } from './window.js'
-import { viewOf, fitBox } from './scale.js'
-import { decorations } from './decorations.js'
-import { tooltipLines, drawTooltip } from './tooltip.js'
+import { icon, settings } from './shared/icons.js'
+import { geometry, playerSlot, inventoryIndex, INVENTORY_SLOTS } from './shared/window.js'
+import { viewOf, fitBox } from './shared/scale.js'
+import { decorations } from './shared/decorations.js'
+import { tooltipLines, drawTooltip } from './shared/tooltip.js'
 import { services } from './services.js'
 import { isPaged } from './pages.js'
 import { claimsOf, inventoryEntries } from './placement.js'
@@ -16,14 +17,18 @@ import { claimsOf, inventoryEntries } from './placement.js'
 export function placements(menu) {
   const result = new Map()
   const claim = (name, slot) => { if (!result.has(name)) result.set(name, new Set()); result.get(name).add(slot) }
-  const items = menu.items && typeof menu.items === 'object' && !Array.isArray(menu.items) ? menu.items : {}
+  const items = isPlainObject(menu.items) ? menu.items : {}
   for (const [name, item] of Object.entries(items)) {
-    if (!item || typeof item !== 'object') continue
+    if (!isPlainObject(item)) continue
     if (typeof item.slot === 'number') claim(name, item.slot)
-    for (const slot of item.slots ?? []) if (typeof slot === 'number') claim(name, slot)
+    for (const slot of Array.isArray(item.slots) ? item.slots : []) if (typeof slot === 'number') claim(name, slot)
   }
-  const map = menu.matrix?.map ?? {}
-  ;(menu.matrix?.cells ?? []).forEach((row, r) => [...String(row)].forEach((c, column) => { if (map[c] && items[map[c]] && typeof items[map[c]] === 'object') claim(map[c], r * 9 + column) }))
+  const map = isPlainObject(menu.matrix?.map) ? menu.matrix.map : {}
+  const cells = Array.isArray(menu.matrix?.cells) ? menu.matrix.cells : []
+  cells.forEach((row, r) => (typeof row === 'string' ? [...row] : []).forEach((c, column) => {
+    const target = map[c]
+    if (typeof target === 'string' && Object.hasOwn(items, target) && isPlainObject(items[target])) claim(target, r * 9 + column)
+  }))
   return result
 }
 
@@ -36,7 +41,11 @@ export function bySlot(menu) {
       slots.get(slot).push(name)
     }
   }
-  const priority = (name) => menu.items[name].priority ?? 0
+  const items = isPlainObject(menu.items) ? menu.items : {}
+  const priority = (name) => {
+    const item = ownPlain(items, name)
+    return item && typeof item.priority === 'number' ? item.priority : 0
+  }
   for (const names of slots.values()) names.sort((a, b) => priority(a) - priority(b))
   return slots
 }
@@ -100,7 +109,7 @@ export class Inventory {
     /** A slot of [area], with the items [names] drawn in it, the one drawn first at the front. */
     const cellFor = (slot, names, place, extra = {}, area = 'items') => {
       const shown = names[0]
-      const item = shown ? menu.items?.[shown] : null
+      const item = shown ? ownPlain(menu?.items, shown) : null
       const slotPeers = peersBySlot.get(`${area}:${slot}`) ?? []
       const peerStyle = slotPeers.length ? `;--peer-color:${slotPeers[0].color}` : ''
       // What can be dragged is a slot the item says itself: not one of the layout, which is the layout's to move, and not an element of a paged menu.
@@ -126,7 +135,7 @@ export class Inventory {
           // An item from a slot moves (with Alt or Ctrl held it is drawn in the new slot too); one from the list is drawn in the slot as well.
           let source
           try { source = JSON.parse(e.dataTransfer.getData('text/plain')) } catch { return }
-          if (!source?.name || isPaged(source.name) || !menu.items?.[source.name]) return
+          if (!source?.name || isPaged(source.name) || !ownPlain(menu?.items, source.name)) return
           this.events.drop(source, { area, slot }, source.kind === 'item' || e.altKey || e.ctrlKey)
         },
         onmouseenter: (e) => this.showTip(item, shown, names, slot, e, view, extra.note),
@@ -174,7 +183,7 @@ export class Inventory {
     this.moveTip(event)
     try {
       const lang = (await services.assets.json('minecraft', 'lang', 'en_us')) ?? {}
-      const known = item ? (settings.resolved.get(String(item.material ?? '')) ?? {}) : {}
+      const known = item ? (settings.resolved.get(safeText(item.material)) ?? {}) : {}
       const lines = item ? tooltipLines(item, lang, known) : [{ text: `Slot ${slot}`, color: '#aaaaaa' }]
       if (item && names.length > 1) lines.push({ text: `Also claimed by ${names.filter((n) => n !== name).join(', ')}`, color: '#ffaa00' })
       if (note) lines.push({ text: note, color: item ? '#ff5555' : '#777777' })

@@ -3,8 +3,11 @@ package mc.xalitoria.menu.paper.runtime
 import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent
 import mc.xalitoria.menu.paper.XaliMenu
 import mc.xalitoria.menu.paper.bedrock.BedrockPlanner
+import mc.xalitoria.menu.paper.bedrock.ClickChoice
 import mc.xalitoria.menu.paper.command.OpenCommands
+import net.xalitoria.menu.model.Item
 import org.bukkit.GameMode
+import org.bukkit.block.Crafter
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -95,9 +98,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             if (leftover.isEmpty) return@run
             val copy = leftover.clone()
             player.setItemOnCursor(null)
-            for (drop in player.inventory.addItem(copy).values) {
-                player.world.dropItemNaturally(player.location, drop)
-            }
+            for (drop in player.inventory.addItem(copy).values) player.world.dropItemNaturally(player.location, drop)
             player.updateInventory()
         }, null)
     }
@@ -184,9 +185,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             return
         }
 
-        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) {
-            scheduleResync(player, sweep = creative)
-        }
+        if (MenuClicks.needsResyncAfterCancel(event.click, creative, legacy, bedrock, preHashed)) scheduleResync(player, sweep = creative)
 
         if (!plugin.menus.allowClick(player)) return
 
@@ -227,7 +226,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
         val ctx = if (top) view.contextAt(event.slot) else view.ctx
         val bedrockCfg = plugin.config.data.bedrock
         val actionPicker = view.menu.bedrock?.actionPicker ?: true
-        val choices = if (view.profile.isBedrock && bedrockCfg.clickFallback) BedrockPlanner.choicesFor(item) else emptyList()
+        val choices: List<ClickChoice> = if (view.profile.isBedrock && bedrockCfg.clickFallback) BedrockPlanner.choicesFor(item) else []
 
         val candidates = view.candidatesAt(top, event.slot)
         // Touch, controller and Pocket UI players cannot right-click or shift-click easily; offer a choice form when an item has multiple click handlers.
@@ -264,22 +263,30 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     fun onClickMonitor(event: InventoryClickEvent) {
         if (event.isCancelled) return
-        val view = event.inventory.getHolder(false) as? MenuView ?: return
-        val top = event.clickedInventory === event.inventory
-        if (isDepositPassThrough(view, top, event.click, event.action)) return
+        val holder = event.inventory.getHolder(false)
         val player = event.whoClicked as? Player ?: return
-        plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in menu '${view.name}' for ${player.name}; resyncing inventory.")
-        scheduleResync(player, sweep = true)
+        when (holder) {
+            is DialogFallbacks.FallbackHolder -> {
+                plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in menu '${holder.name}' for ${player.name}; resyncing inventory.")
+                scheduleResync(player, sweep = true)
+            }
+            is MenuView -> {
+                val top = event.clickedInventory === event.inventory
+                if (isDepositPassThrough(holder, top, event.click, event.action)) return
+                plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in menu '${holder.name}' for ${player.name}; resyncing inventory.")
+                scheduleResync(player, sweep = true)
+            }
+        }
     }
 
     /** Closes [view] first, then sends the Bedrock action picker 2 ticks later so Geyser finishes closing the chest screen before the form arrives. */
     private fun openBedrockPicker(
         player: Player,
         view: MenuView,
-        item: net.xalitoria.menu.model.Item,
+        item: Item,
         ctx: Context,
-        choices: List<mc.xalitoria.menu.paper.bedrock.ClickChoice>,
-        candidates: List<Pair<String, net.xalitoria.menu.model.Item>>?,
+        choices: List<ClickChoice>,
+        candidates: List<Pair<String, Item>>?,
     ) {
         view.closing = true
         val token = plugin.menus.nextOpenToken(player)
@@ -299,6 +306,12 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     private companion object {
         /** The clicks that put the cursor's item down. */
         val OFFERING = setOf(ClickType.LEFT, ClickType.RIGHT)
+        val NON_USER_CLOSE_REASONS = setOf(
+            InventoryCloseEvent.Reason.DISCONNECT,
+            InventoryCloseEvent.Reason.DEATH,
+            InventoryCloseEvent.Reason.UNLOADED,
+            InventoryCloseEvent.Reason.CANT_USE,
+        )
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -335,9 +348,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareCraft(event: PrepareItemCraftEvent) {
-        if (event.inventory.getHolder(false) is MenuView || event.inventory.matrix.any(MenuClicks::isMenuDisplayItem)) {
-            event.inventory.result = null
-        }
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.matrix.any(MenuClicks::isMenuDisplayItem)) event.inventory.result = null
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -356,25 +367,19 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             event.isCancelled = true
             return
         }
-        val crafter = event.block.getState(false) as? org.bukkit.block.Crafter ?: return
-        if (crafter.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
-            event.isCancelled = true
-        }
+        val crafter = event.block.getState(false) as? Crafter ?: return
+        if (crafter.inventory.contents.any(MenuClicks::isMenuDisplayItem)) event.isCancelled = true
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareAnvil(event: PrepareAnvilEvent) {
         if (plugin.anvils.isManaged(event.view)) return
-        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
-            event.result = null
-        }
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) event.result = null
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareSmithing(event: PrepareSmithingEvent) {
-        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
-            event.result = null
-        }
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) event.result = null
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -386,9 +391,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareGrindstone(event: PrepareGrindstoneEvent) {
-        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) {
-            event.result = null
-        }
+        if (event.inventory.getHolder(false) is MenuView || event.inventory.contents.any(MenuClicks::isMenuDisplayItem)) event.result = null
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -456,7 +459,9 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onSwapHands(event: PlayerSwapHandItemsEvent) {
         val marked = MenuClicks.isMenuDisplayItem(event.mainHandItem) || MenuClicks.isMenuDisplayItem(event.offHandItem)
-        val inMenu = plugin.menus.view(event.player) != null || plugin.anvils.hasOpen(event.player)
+        val inMenu = plugin.menus.view(event.player) != null ||
+            plugin.dialogFallbacks.session(event.player) != null ||
+            plugin.anvils.hasOpen(event.player)
         if (!marked && !inMenu) return
         event.isCancelled = true
         scheduleResync(event.player, sweep = marked)
@@ -560,10 +565,7 @@ class MenuListener(private val plugin: XaliMenu) : Listener {
             return
         }
         val view = event.inventory.getHolder(false) as? MenuView ?: return
-        val nonUserClose = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
-            event.reason == InventoryCloseEvent.Reason.DEATH ||
-            event.reason == InventoryCloseEvent.Reason.UNLOADED ||
-            event.reason == InventoryCloseEvent.Reason.CANT_USE
+        val nonUserClose = event.reason in NON_USER_CLOSE_REASONS
         plugin.menus.closed(player, view, runCloseActions = !nonUserClose)
         if (!nonUserClose && player.isOnline && player.isConnected) {
             // Resync on the next tick to repair any ghost item from a click right before Escape and sweep leaked display stacks.

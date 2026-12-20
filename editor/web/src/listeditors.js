@@ -1,36 +1,38 @@
 // The effects of a potion and the modifiers of an item's attributes, as rows that say what they do (seconds and levels, a share of the base) rather
 // than a form of ticks and a level minus one. Like the other editors in `editors.js`, a control changes the store and nothing else.
 
-import { h } from './dom.js'
-import { icon } from './icons.js'
+import { h } from './shared/dom.js'
+import { isPlainObject, isSupportedNumber, parseSafeNumber, safeText } from './shared/util.js'
+import { icon } from './shared/icons.js'
 import { registries } from './registry.js'
-import { EFFECT_COLORS } from './potions.js'
-import { numberOf } from './dynamic.js'
-import { plain } from './mctext.js'
+import { EFFECT_COLORS } from './shared/potions.js'
+import { numberOf } from './shared/dynamic.js'
+import { plain } from './shared/mctext.js'
 import { services } from './services.js'
-import { renderMcTextCanvas } from './textpreview.js'
+import { renderMcTextCanvas } from './shared/textpreview.js'
 import { roman, levelOf, amplifierOf, secondsOf, ticksOf, clock, OPERATIONS, effectOf } from './effects.js'
 
-const words = (id) => String(id).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
-const bare = (id) => String(id ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
+const words = (id) => safeText(id).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+const bare = (id) => safeText(id).trim().toLowerCase().replace(/^minecraft:/, '')
 
 /** A choice among `[value, label]`; a value that is not among them stays as it is, and can be typed under "Other…". */
 export function choose(choices, current, change, { placeholder = 'choose…', other = 'another key, such as mypack:thing', label: aria } = {}) {
+  const currentText = current === undefined || current === null ? '' : safeText(current)
   // With no list to choose from (the game's names are not loaded) the key is typed.
   if (choices.length === 0) {
-    const input = h('input', { type: 'text', class: 'registry-other', value: current ?? '', placeholder: other, spellcheck: false, 'aria-label': aria, oninput: () => change(input.value.trim(), true) })
+    const input = h('input', { type: 'text', class: 'registry-other', value: currentText, placeholder: other, spellcheck: false, 'aria-label': aria, oninput: () => change(input.value.trim(), true) })
     return h('span', { class: 'registry' }, input)
   }
-  const known = choices.some(([v]) => v === current)
-  const custom = current !== undefined && current !== '' && !known
-  const input = h('input', { type: 'text', class: 'registry-other', value: custom ? current : '', placeholder: other, spellcheck: false, hidden: !custom,
+  const known = choices.some(([v]) => v === currentText)
+  const custom = currentText !== '' && !known
+  const input = h('input', { type: 'text', class: 'registry-other', value: custom ? currentText : '', placeholder: other, spellcheck: false, hidden: !custom,
     oninput: () => change(input.value.trim(), true) })
   const select = h('select', { 'aria-label': aria, onchange: () => {
     input.hidden = select.value !== '\u0000other'
     if (select.value === '\u0000other') input.focus(); else change(select.value, false)
   } },
-  (current === undefined || current === '') && h('option', { value: '', selected: true }, placeholder),
-  choices.map(([v, name]) => h('option', { value: v, selected: v === current }, name)),
+  currentText === '' && h('option', { value: '', selected: true }, placeholder),
+  choices.map(([v, name]) => h('option', { value: v, selected: v === currentText }, name)),
   h('option', { value: '\u0000other', selected: custom }, 'Other…'))
   return h('span', { class: 'registry' }, select, input)
 }
@@ -38,7 +40,7 @@ export function choose(choices, current, change, { placeholder = 'choose…', ot
 /** A number box that changes the store while it is typed in without drawing the form again. */
 export function numberBox(value, change, attributes) {
   const input = h('input', { type: 'number', value: value ?? '', ...attributes })
-  input.addEventListener('input', () => { if (input.value !== '') change(Number(input.value)) })
+  input.addEventListener('input', () => { const n = parseSafeNumber(input.value, attributes?.step === 1); if (n !== null) change(n) })
   return input
 }
 
@@ -50,21 +52,23 @@ export function potionEffects(store, path, value, item) {
   const liveList = () => { const now = store.get(path); return Array.isArray(now) ? now : effects }
   const set = (next, quiet = false) => store.set(path, next, quiet)
   const choices = registries.get('effect') ?? []
-  const rows = effects.map((effect, index) => {
+  const rows = effects.map((rawEffect, index) => {
+    const effect = isPlainObject(rawEffect) ? rawEffect : {}
     // The list as it is now: a box typed in does not draw the form again, so what this row was drawn from may be behind.
-    const put = (change, quiet = false) => set(liveList().map((e, i) => (i === index ? { ...e, ...change } : e)), quiet)
+    const put = (change, quiet = false) => set(liveList().map((e, i) => (i === index ? { ...(isPlainObject(e) ? e : {}), ...change } : e)), quiet)
     // What is being typed, kept here: the form is not drawn again while a box has the focus.
     let duration = numberOf(effect.duration, 0)
     let amplifier = numberOf(effect.amplifier, 0)
     const note = h('small', { class: 'muted effect-note' })
     const describe = () => { note.textContent = `${roman(levelOf(amplifier))} for ${clock(duration)}` }
     describe()
-    const dot = EFFECT_COLORS[bare(effect.type)]
+    const dotKey = bare(effect.type)
+    const dot = Object.hasOwn(EFFECT_COLORS, dotKey) ? EFFECT_COLORS[dotKey] : undefined
     return h('div', { class: 'effect-row' },
       h('i', { class: 'dot', title: 'The color it gives a potion', style: `background:${dot === undefined ? '#888' : `#${dot.toString(16).padStart(6, '0')}`}` }),
       choose(choices, effect.type, (v, quiet) => put({ type: v }, quiet), { label: 'Effect' }),
       h('label', { title: 'How long it lasts, in seconds: 20 ticks are one second' }, h('span', { class: 'muted' }, 'Seconds '),
-        numberBox(secondsOf(duration), (n) => { duration = ticksOf(n); put({ duration }, true); describe() }, { min: 0, step: 0.05, class: 'short', 'aria-label': 'Seconds' })),
+        numberBox(secondsOf(duration), (n) => { const next = ticksOf(n); if (!isSupportedNumber(next)) return; duration = next; put({ duration }, true); describe() }, { min: 0, step: 0.05, class: 'short', 'aria-label': 'Seconds' })),
       h('label', { title: 'The level: I is the plain effect' }, h('span', { class: 'muted' }, 'Level '),
         numberBox(levelOf(amplifier), (n) => { amplifier = amplifierOf(n); put({ amplifier }, true); describe() }, { min: 1, max: 256, step: 1, class: 'short', 'aria-label': 'Level' })),
       note,
@@ -86,9 +90,10 @@ export function attributeModifiers(store, path, value) {
   const set = (next, quiet = false) => store.set(path, next, quiet)
   const attributes = registries.get('attribute') ?? []
   const slots = registries.get('attribute-slot') ?? []
-  const rows = list.map((modifier, index) => {
-    const put = (change, quiet = false) => set(liveList().map((m, i) => (i === index ? { ...m, ...change } : m)), quiet)
-    let operation = modifier.operation ?? 'ADD'
+  const rows = list.map((rawModifier, index) => {
+    const modifier = isPlainObject(rawModifier) ? rawModifier : {}
+    const put = (change, quiet = false) => set(liveList().map((m, i) => (i === index ? { ...(isPlainObject(m) ? m : {}), ...change } : m)), quiet)
+    let operation = typeof modifier.operation === 'string' ? modifier.operation : 'ADD'
     let amount = numberOf(modifier.amount, 0)
     const what = h('small', { class: 'muted effect-note' }, effectOf(operation, amount))
     return h('div', { class: 'layer' },
@@ -128,8 +133,9 @@ export function bookPages(store, path, value) {
       renderMcTextCanvas(sheet, services.text, now, { scale: 1.5, color: '#000000', shadow: false, maxWidth: 114, lineHeight: 9 })
       count.textContent = `${plain(now).length} characters`
     }
-    show(String(text ?? ''))
-    const box = h('textarea', { rows: 6, spellcheck: false, 'aria-label': `Page ${index + 1}`, placeholder: 'The text of the page. &c gives color, a new line is a new line.' }, String(text ?? ''))
+    const initial = safeText(text)
+    show(initial)
+    const box = h('textarea', { rows: 6, value: initial, spellcheck: false, 'aria-label': `Page ${index + 1}`, placeholder: 'The text of the page. &c gives color, a new line is a new line.' })
     box.addEventListener('input', () => { set(liveList().map((p, i) => (i === index ? box.value : p)), true); show(box.value) })
     return h('div', { class: 'layer' },
       h('div', { class: 'layer-head' },

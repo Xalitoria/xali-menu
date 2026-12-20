@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickModel, modelTexture, split } from '../src/models.js'
+import { pickModel, modelTexture, split } from '../src/shared/models.js'
 
 test('a plain definition picks its model', () => {
   assert.equal(pickModel({ model: { type: 'minecraft:model', model: 'minecraft:item/stick' } }), 'minecraft:item/stick')

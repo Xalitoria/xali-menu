@@ -30,6 +30,8 @@ import net.xalitoria.menu.model.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -41,6 +43,13 @@ import java.util.concurrent.atomic.AtomicLong
  * lambda so clicks route through [PlayerCustomClickEvent] and dispatch safely onto the player's Folia region thread.
  */
 class DialogMenus(private val plugin: XaliMenu) : Listener {
+    /** Snapshot of the buttons and inputs from one rendered dialog transmission, tagged by monotonic [gen]. */
+    data class RenderState(
+        val gen: Int,
+        val renderedInputs: List<DialogInputField>,
+        val bindings: Map<String, ButtonBinding>,
+    )
+
     /** Active Java dialog menu session for one player, supporting refresh, pagination, validation retries and `/xmenu inspect`. */
     class Session(
         val id: Long,
@@ -51,11 +60,12 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         var page: Int = 0,
         @Volatile var pageValues: Map<String, String> = emptyMap(),
         @Volatile var draftValues: Map<String, String> = emptyMap(),
-        @Volatile var renderedInputs: List<DialogInputField> = emptyList(),
-        @Volatile var bindings: Map<String, ButtonBinding> = emptyMap(),
+        @Volatile var renderState: RenderState = RenderState(0, [], emptyMap()),
         @Volatile var sendCount: Int = 0,
         @Volatile var timeoutTask: ScheduledTask? = null,
-    )
+    ) {
+        val renderedInputs: List<DialogInputField> get() = renderState.renderedInputs
+    }
 
     /** Server-side handler bound to one button key of a rendered dialog session. */
     sealed interface ButtonBinding {
@@ -110,14 +120,14 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
     fun close(player: Player) {
         val removed = sessions.remove(player.uniqueId) ?: return
         removed.cancelTimeout()
-        runCatching { player.closeDialog() }
+        try { player.closeDialog() } catch (_: Throwable) {}
     }
 
     fun closeAll() {
         for (id in sessions.keys.toList()) {
             val session = sessions.remove(id) ?: continue
             session.cancelTimeout()
-            plugin.server.getPlayer(id)?.let { runCatching { it.closeDialog() } }
+            plugin.server.getPlayer(id)?.let { try { it.closeDialog() } catch (_: Throwable) {} }
         }
     }
 
@@ -154,10 +164,8 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         session.timeoutTask = player.scheduler.runDelayed(plugin, {
             if (!sessions.remove(player.uniqueId, session)) return@runDelayed
             if (!player.isOnline || !player.isConnected || player.isDead) return@runDelayed
-            runCatching { player.closeDialog() }
-            if (plugin.menus.menu(session.name)?.menu == session.target.menu) {
-                plugin.actions.run(session.target.menu.onClose, session.opened.with(session.pageValues))
-            }
+            try { player.closeDialog() } catch (_: Throwable) {}
+            if (plugin.menus.menu(session.name)?.menu == session.target.menu) plugin.actions.run(session.target.menu.onClose, session.opened.with(session.pageValues))
         }, null, ticks)
     }
 
@@ -168,9 +176,10 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         val kind = cfg.effectiveKind(hasItemsOrPages)
         var pageCtx = session.opened
 
+        val nextGen = session.sendCount + 1
         val autoEntries = mutableListOf<Pair<ActionButton, Pair<String, ButtonBinding>>>()
         if (kind == DialogMenu.Kind.MULTI_ACTION && cfg.buttons.isEmpty() && hasItemsOrPages) {
-            pageCtx = collectAutoButtons(session, cfg, pageCtx, autoEntries)
+            pageCtx = collectAutoButtons(session, nextGen, cfg, pageCtx, autoEntries)
         }
 
         val titleText = cfg.title?.takeIf { it.isNotBlank() } ?: menu.title
@@ -181,9 +190,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         cfg.externalTitle?.takeIf { it.isNotBlank() }?.let { baseBuilder.externalTitle(pageCtx.component(it)) }
 
         val body = buildList {
-            if (!error.isNullOrBlank()) {
-                add(DialogBody.plainMessage(pageCtx.component(error)))
-            }
+            if (!error.isNullOrBlank()) add(DialogBody.plainMessage(pageCtx.component(error)))
             for (element in cfg.body) {
                 when (element) {
                     is DialogBodyElement.Text -> {
@@ -193,7 +200,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                     is DialogBodyElement.Item -> {
                         if (!element.view.passes(pageCtx, run = false)) continue
                         val stack = plugin.items.build(element.item, pageCtx)
-                        if (stack != null && !stack.type.isAir) {
+                        if (!stack.type.isAir) {
                             val builder = DialogBody.item(stack)
                                 .showDecorations(element.showDecorations)
                                 .showTooltip(element.showTooltip)
@@ -218,14 +225,14 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         val dialogType = when (kind) {
             DialogMenu.Kind.NOTICE -> {
                 val btn = cfg.action ?: DialogButton(label = "Done", validate = false)
-                val paperBtn = buildPaperButton(session.id, "action", btn, pageCtx, validateDefault = true, bindings)
+                val paperBtn = buildPaperButton(session.id, nextGen, "action", btn, pageCtx, validateDefault = true, bindings)
                 DialogType.notice(paperBtn)
             }
             DialogMenu.Kind.CONFIRMATION -> {
                 val yes = cfg.confirm ?: DialogButton(label = "&aConfirm", validate = true)
                 val no = cfg.cancel ?: DialogButton(label = "&cCancel", validate = false)
-                val yesBtn = buildPaperButton(session.id, "confirm", yes, pageCtx, validateDefault = true, bindings)
-                val noBtn = buildPaperButton(session.id, "cancel", no, pageCtx, validateDefault = false, bindings, isCloseButton = true)
+                val yesBtn = buildPaperButton(session.id, nextGen, "confirm", yes, pageCtx, validateDefault = true, bindings)
+                val noBtn = buildPaperButton(session.id, nextGen, "cancel", no, pageCtx, validateDefault = false, bindings, isCloseButton = true)
                 DialogType.confirmation(yesBtn, noBtn)
             }
             DialogMenu.Kind.MULTI_ACTION -> {
@@ -233,7 +240,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 if (cfg.buttons.isNotEmpty()) {
                     cfg.buttons.forEachIndexed { index, button ->
                         if (!button.view.passes(pageCtx, run = false)) return@forEachIndexed
-                        actionButtons += buildPaperButton(session.id, "btn/$index", button, pageCtx, validateDefault = true, bindings)
+                        actionButtons += buildPaperButton(session.id, nextGen, "btn/$index", button, pageCtx, validateDefault = true, bindings)
                     }
                 } else {
                     for ([paperBtn, bound] in autoEntries) {
@@ -242,11 +249,10 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                     }
                 }
                 val exitBtn = cfg.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let {
-                    buildPaperButton(session.id, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
+                    buildPaperButton(session.id, nextGen, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
                 }
                 if (actionButtons.isEmpty()) {
-                    val fallback = exitBtn ?: defaultDismissButton(session.id, pageCtx, bindings)
-                    DialogType.notice(fallback)
+                    DialogType.notice(exitBtn ?: defaultDismissButton(session.id, nextGen, pageCtx, bindings))
                 } else {
                     val builder = DialogType.multiAction(actionButtons).columns(cfg.columns)
                     if (exitBtn != null) builder.exitAction(exitBtn)
@@ -264,14 +270,14 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                     bindings[slotKey] = ButtonBinding.OpenMenu(child.name, pageCtx)
                     actionButtons += ActionButton.builder(pageCtx.component(label))
                         .width(cfg.buttonWidth)
-                        .action(DialogAction.customClick(buttonKey(session.id, slotKey), null))
+                        .action(DialogAction.customClick(buttonKey(session.id, nextGen, slotKey), null))
                         .build()
                 }
                 val exitBtn = cfg.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let {
-                    buildPaperButton(session.id, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
+                    buildPaperButton(session.id, nextGen, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
                 }
                 if (actionButtons.isEmpty()) {
-                    DialogType.notice(exitBtn ?: defaultDismissButton(session.id, pageCtx, bindings))
+                    DialogType.notice(exitBtn ?: defaultDismissButton(session.id, nextGen, pageCtx, bindings))
                 } else {
                     val builder = DialogType.multiAction(actionButtons).columns(cfg.columns)
                     if (exitBtn != null) builder.exitAction(exitBtn)
@@ -280,16 +286,15 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             }
             DialogMenu.Kind.SERVER_LINKS -> {
                 val exitBtn = cfg.exit?.takeIf { it.view.passes(pageCtx, run = false) }?.let {
-                    buildPaperButton(session.id, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
+                    buildPaperButton(session.id, nextGen, "exit", it, pageCtx, validateDefault = false, bindings, isCloseButton = true)
                 }
                 DialogType.serverLinks(exitBtn, cfg.columns, cfg.buttonWidth)
             }
             DialogMenu.Kind.AUTO -> DialogType.notice()
         }
 
-        session.renderedInputs = visibleInputs
-        session.bindings = bindings
-        session.sendCount++
+        session.renderState = RenderState(nextGen, visibleInputs, bindings)
+        session.sendCount = nextGen
 
         val built = Dialog.create { factory ->
             factory.empty()
@@ -301,6 +306,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
 
     private fun collectAutoButtons(
         session: Session,
+        gen: Int,
         cfg: DialogMenu,
         initialCtx: Context,
         out: MutableList<Pair<ActionButton, Pair<String, ButtonBinding>>>,
@@ -309,7 +315,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         var pageCtx = initialCtx
         var hasPrev = false
         var hasNext = false
-        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Item, Boolean>())
+        val seen = Collections.newSetFromMap(IdentityHashMap<Item, Boolean>())
         val pagedSlots = session.target.pagedSlots.toSet()
         var idx = 0
 
@@ -321,7 +327,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             }
             val builder = ActionButton.builder(itemCtx.component(label))
                 .width(cfg.buttonWidth)
-                .action(DialogAction.customClick(buttonKey(session.id, slotKey), null))
+                .action(DialogAction.customClick(buttonKey(session.id, gen, slotKey), null))
             if (tooltip != null) builder.tooltip(tooltip)
             out += builder.build() to (slotKey to ButtonBinding.MenuItem(item, itemCtx, candidates))
         }
@@ -371,7 +377,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             val slotKey = "page/prev"
             val btn = ActionButton.builder(pageCtx.component(cfg.prevButton))
                 .width(cfg.buttonWidth)
-                .action(DialogAction.customClick(buttonKey(session.id, slotKey), null))
+                .action(DialogAction.customClick(buttonKey(session.id, gen, slotKey), null))
                 .build()
             out += btn to (slotKey to ButtonBinding.TurnPage(-1))
         }
@@ -379,7 +385,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             val slotKey = "page/next"
             val btn = ActionButton.builder(pageCtx.component(cfg.nextButton))
                 .width(cfg.buttonWidth)
-                .action(DialogAction.customClick(buttonKey(session.id, slotKey), null))
+                .action(DialogAction.customClick(buttonKey(session.id, gen, slotKey), null))
                 .build()
             out += btn to (slotKey to ButtonBinding.TurnPage(1))
         }
@@ -434,6 +440,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
 
     private fun buildPaperButton(
         sessionId: Long,
+        gen: Int,
         slotKey: String,
         button: DialogButton,
         ctx: Context,
@@ -449,20 +456,21 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         } else {
             val shouldValidate = DialogPlanner.shouldValidate(button, validateDefault)
             bindings[slotKey] = ButtonBinding.Explicit(button, ctx, shouldValidate, isCloseButton)
-            builder.action(DialogAction.customClick(buttonKey(sessionId, slotKey), null))
+            builder.action(DialogAction.customClick(buttonKey(sessionId, gen, slotKey), null))
         }
         return builder.build()
     }
 
-    private fun defaultDismissButton(sessionId: Long, ctx: Context, bindings: MutableMap<String, ButtonBinding>): ActionButton {
+    private fun defaultDismissButton(sessionId: Long, gen: Int, ctx: Context, bindings: MutableMap<String, ButtonBinding>): ActionButton {
         bindings["dismiss"] = ButtonBinding.Dismiss(ctx)
         return ActionButton.builder(Component.text("Close"))
             .width(150)
-            .action(DialogAction.customClick(buttonKey(sessionId, "dismiss"), null))
+            .action(DialogAction.customClick(buttonKey(sessionId, gen, "dismiss"), null))
             .build()
     }
 
     private fun showActionPicker(player: Player, session: Session, item: Item, itemCtx: Context, choices: List<ClickChoice>, candidates: List<Pair<String, Item>>?) {
+        val nextGen = session.sendCount + 1
         val label = item.name?.takeIf { it.isNotBlank() } ?: BedrockPlanner.humanMaterial(itemCtx.parse(item.material))
         val body = item.lore.takeIf { it.isNotEmpty() }?.let { lines ->
             listOf(DialogBody.plainMessage(lines.map(itemCtx::component).reduce { a, b -> a.appendNewline().append(b) }))
@@ -473,21 +481,24 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             bindings[key] = ButtonBinding.Choice(choice, item, itemCtx, candidates)
             ActionButton.builder(itemCtx.component(choice.label))
                 .width(session.dialog.buttonWidth)
-                .action(DialogAction.customClick(buttonKey(session.id, key), null))
+                .action(DialogAction.customClick(buttonKey(session.id, nextGen, key), null))
                 .build()
         }
         val backKey = "pick/back"
         bindings[backKey] = ButtonBinding.TurnPage(0)
         val back = ActionButton.builder(Component.text("Back"))
             .width(120)
-            .action(DialogAction.customClick(buttonKey(session.id, backKey), null))
+            .action(DialogAction.customClick(buttonKey(session.id, nextGen, backKey), null))
             .build()
-        session.renderedInputs = emptyList()
-        session.bindings = bindings
-        session.sendCount++
+        session.renderState = RenderState(nextGen, [], bindings)
+        session.sendCount = nextGen
         val built = Dialog.create { factory ->
             factory.empty()
-                .base(DialogBase.builder(itemCtx.component(label)).canCloseWithEscape(true).body(body).build())
+                .base(DialogBase.builder(itemCtx.component(label))
+                    .canCloseWithEscape(true)
+                    .afterAction(toPaperAfterAction(session.dialog.afterAction))
+                    .body(body)
+                    .build())
                 .type(DialogType.multiAction(buttons).columns(1).exitAction(back).build())
         }
         player.showDialog(built)
@@ -497,34 +508,40 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
     fun onClick(event: PlayerCustomClickEvent) {
         val key = event.identifier
         if (key.namespace() != NAMESPACE) return
-        val path = key.value()
-        if (!path.startsWith(PREFIX)) return
-        val rest = path.removePrefix(PREFIX)
-        val slash = rest.indexOf('/')
-        if (slash <= 0) return
-        val sessionId = rest.substring(0, slash).toLongOrNull() ?: return
-        val slotKey = rest.substring(slash + 1)
+        val [sessionId, gen, slotKey] = parseButtonKey(key.value()) ?: return
         val player = (event.commonConnection as? PlayerGameConnection)?.player ?: return
         val view = event.dialogResponseView
         val current = sessions[player.uniqueId] ?: return
-        if (current.id != sessionId) return
+        val state = current.renderState
+        if (current.id != sessionId || state.gen != gen) return
 
         // Snapshot raw values on the netty thread before dispatching to the player's Folia region thread.
-        val rawValues = extractRaw(current.renderedInputs, view)
-        player.scheduler.run(plugin, {
-            handleClick(player, current, slotKey, rawValues)
-        }, null)
+        val rawValues = extractRaw(state.renderedInputs, view)
+        player.scheduler.run(plugin, { handleClick(player, current, gen, slotKey, rawValues) }, null)
     }
 
-    private fun handleClick(player: Player, session: Session, slotKey: String, rawValues: Map<String, String?>) {
+    private fun handleClick(player: Player, session: Session, gen: Int, slotKey: String, rawValues: Map<String, String?>) {
         if (sessions[player.uniqueId] !== session) return
-        if (!player.isOnline || player.isDead || !plugin.menus.allowClick(player)) return
+        val state = session.renderState
+        if (state.gen != gen) return
+        if (!player.isOnline || player.isDead) return
         if (plugin.menus.menu(session.name)?.menu != session.target.menu) {
             close(player)
             return
         }
-        val binding = session.bindings[slotKey] ?: return
         val cfg = session.dialog
+        if (!plugin.menus.allowClick(player)) {
+            when (cfg.afterAction) {
+                DialogMenu.AfterAction.WAIT_FOR_RESPONSE -> render(player, session, error = null)
+                DialogMenu.AfterAction.CLOSE -> {
+                    sessions.remove(player.uniqueId, session)
+                    session.cancelTimeout()
+                }
+                DialogMenu.AfterAction.NONE -> Unit
+            }
+            return
+        }
+        val binding = state.bindings[slotKey] ?: return
         val sentBefore = session.sendCount
 
         when (binding) {
@@ -536,7 +553,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             is ButtonBinding.Dismiss -> {
                 sessions.remove(player.uniqueId, session)
                 session.cancelTimeout()
-                if (cfg.afterAction == DialogMenu.AfterAction.WAIT_FOR_RESPONSE) runCatching { player.closeDialog() }
+                if (cfg.afterAction == DialogMenu.AfterAction.WAIT_FOR_RESPONSE) try { player.closeDialog() } catch (_: Throwable) {}
                 plugin.actions.run(session.target.menu.onClose, binding.ctx)
                 return
             }
@@ -554,9 +571,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                     return
                 }
                 try {
-                    if (binding.choice.handler.require.passes(binding.ctx, run = true)) {
-                        plugin.actions.run(binding.choice.handler.actions, binding.ctx)
-                    }
+                    if (binding.choice.handler.require.passes(binding.ctx, run = true)) plugin.actions.run(binding.choice.handler.actions, binding.ctx)
                 } finally {
                     finishAfterAction(player, session, sentBefore, isCloseButton = false)
                 }
@@ -575,9 +590,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 } else if (choices.size == 1) {
                     val chosen = choices.first()
                     try {
-                        if (chosen.handler.require.passes(binding.ctx, run = true)) {
-                            plugin.actions.run(chosen.handler.actions, binding.ctx)
-                        }
+                        if (chosen.handler.require.passes(binding.ctx, run = true)) plugin.actions.run(chosen.handler.actions, binding.ctx)
                     } finally {
                         finishAfterAction(player, session, sentBefore, isCloseButton = false)
                     }
@@ -587,11 +600,11 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 return
             }
             is ButtonBinding.Explicit -> {
-                val bound = if (session.renderedInputs.isEmpty()) {
+                val bound = if (state.renderedInputs.isEmpty()) {
                     DialogValues.Result.Valid(emptyMap())
                 } else {
                     DialogValues.bind(
-                        fields = session.renderedInputs,
+                        fields = state.renderedInputs,
                         rawById = rawValues,
                         parse = binding.ctx::parse,
                         messages = plugin.messageConfig.data.input,
@@ -636,7 +649,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 if (isCloseButton) {
                     sessions.remove(player.uniqueId, session)
                     session.cancelTimeout()
-                    if (stillInDialog) runCatching { player.closeDialog() }
+                    if (stillInDialog) try { player.closeDialog() } catch (_: Throwable) {}
                     plugin.actions.run(session.target.menu.onClose, session.opened.with(session.pageValues))
                 }
             }
@@ -644,7 +657,7 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 sessions.remove(player.uniqueId, session)
                 session.cancelTimeout()
                 // Always clear the client's waiting screen if actions did not open another dialog or inventory.
-                if (stillInDialog) runCatching { player.closeDialog() }
+                if (stillInDialog) try { player.closeDialog() } catch (_: Throwable) {}
                 if (isCloseButton) plugin.actions.run(session.target.menu.onClose, session.opened.with(session.pageValues))
             }
             DialogMenu.AfterAction.CLOSE -> {
@@ -664,7 +677,22 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
         private const val NAMESPACE = "xalimenu"
         private const val PREFIX = "dmenu/"
 
-        private fun buttonKey(sessionId: Long, slotKey: String): Key = Key.key(NAMESPACE, "$PREFIX$sessionId/$slotKey")
+        internal fun buttonKey(sessionId: Long, gen: Int, slotKey: String): Key = Key.key(NAMESPACE, "$PREFIX$sessionId/$gen/$slotKey")
+
+        internal fun parseButtonKey(path: String): Triple<Long, Int, String>? {
+            if (!path.startsWith(PREFIX)) return null
+            val rest = path.removePrefix(PREFIX)
+            val firstSlash = rest.indexOf('/')
+            if (firstSlash <= 0) return null
+            val sessionId = rest.substring(0, firstSlash).toLongOrNull() ?: return null
+            val afterSession = rest.substring(firstSlash + 1)
+            val secondSlash = afterSession.indexOf('/')
+            if (secondSlash <= 0) return null
+            val gen = afterSession.substring(0, secondSlash).toIntOrNull() ?: return null
+            val slotKey = afterSession.substring(secondSlash + 1)
+            if (slotKey.isEmpty()) return null
+            return Triple(sessionId, gen, slotKey)
+        }
 
         private fun toPaperAfterAction(afterAction: DialogMenu.AfterAction): DialogBase.DialogAfterAction = when (afterAction) {
             DialogMenu.AfterAction.CLOSE -> DialogBase.DialogAfterAction.CLOSE
@@ -679,7 +707,8 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
                 out[field.id] = when (field) {
                     is DialogInputField.Text -> view.getText(field.id)
                     is DialogInputField.Toggle -> view.getBoolean(field.id)?.toString() ?: view.getText(field.id)
-                    is DialogInputField.NumberRange -> view.getFloat(field.id)?.toString() ?: view.getText(field.id)
+                    is DialogInputField.NumberRange -> view.getFloat(field.id)?.takeIf { it.isFinite() }?.toString()
+                        ?: view.getText(field.id)?.take(64)
                     is DialogInputField.SingleOption -> view.getText(field.id)
                 }
             }
@@ -717,28 +746,18 @@ class DialogMenus(private val plugin: XaliMenu) : Listener {
             when (staticAction.action) {
                 DialogStaticAction.ActionKind.OPEN_URL -> {
                     if (value.startsWith("https://", ignoreCase = true) || value.startsWith("http://", ignoreCase = true)) {
-                        player.sendMessage(
-                            Component.text(value, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(value)),
-                        )
+                        player.sendMessage(Component.text(value, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(value)))
                     }
                 }
-                DialogStaticAction.ActionKind.COPY_TO_CLIPBOARD -> {
-                    player.sendMessage(
-                        Component.text(value, NamedTextColor.YELLOW).clickEvent(ClickEvent.copyToClipboard(value)),
-                    )
-                }
-                DialogStaticAction.ActionKind.SUGGEST_COMMAND -> {
-                    player.sendMessage(
-                        Component.text(value, NamedTextColor.YELLOW).clickEvent(ClickEvent.suggestCommand(value)),
-                    )
-                }
+                DialogStaticAction.ActionKind.COPY_TO_CLIPBOARD ->
+                    player.sendMessage(Component.text(value, NamedTextColor.YELLOW).clickEvent(ClickEvent.copyToClipboard(value)))
+                DialogStaticAction.ActionKind.SUGGEST_COMMAND ->
+                    player.sendMessage(Component.text(value, NamedTextColor.YELLOW).clickEvent(ClickEvent.suggestCommand(value)))
                 DialogStaticAction.ActionKind.RUN_COMMAND -> {
                     val cleaned = value.filterNot { it.isISOControl() }.trim().removePrefix("/")
                     if (cleaned.isNotEmpty()) player.performCommand(cleaned)
                 }
-                DialogStaticAction.ActionKind.SHOW_DIALOG -> {
-                    plugin.menus.open(player, value)
-                }
+                DialogStaticAction.ActionKind.SHOW_DIALOG -> plugin.menus.open(player, value)
             }
         }
     }

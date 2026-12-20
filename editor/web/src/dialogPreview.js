@@ -1,10 +1,11 @@
 // Renders native Java 1.21.6+ Dialog previews and legacy Java (< 1.21.6) fallback previews inside the editor stage.
 
-import { h } from './dom.js'
-import { icon } from './icons.js'
+import { h } from './shared/dom.js'
+import { isPlainObject, safeText } from './shared/util.js'
+import { icon } from './shared/icons.js'
 import { services } from './services.js'
-import { mcTextCanvas } from './textpreview.js'
-import { viewOf } from './scale.js'
+import { mcTextCanvas } from './shared/textpreview.js'
+import { viewOf } from './shared/scale.js'
 import { TEMPLATE } from './pages.js'
 import { simpleFormButtons } from './bedrock.js'
 import { effectiveDialog, effectiveDialogKind, hasMenuItemsOrPages, dialogCompatibilityNotes } from './dialog.js'
@@ -16,21 +17,21 @@ export function dialogBanner(app, device, presentation) {
   const menu = app.store.value
   const notes = dialogCompatibilityNotes(menu, device)
   const label = {
-    dialog: `Native Dialog (${presentation.dialogKind})`,
-    'anvil-fallback': `Legacy Fallback · Anvil Prompt (${presentation.field?.id ?? 'input'})`,
-    'chat-fallback': `Legacy Fallback · Chat Prompt (${presentation.field?.id ?? 'input'})`,
-    'chest-fallback': `Legacy Fallback · Auto Chest (${presentation.dialogKind})`,
-    redirect: `Legacy Fallback · Redirects to ${presentation.menu}`,
+    dialog: `Native Dialog (${safeText(presentation.dialogKind)})`,
+    'anvil-fallback': `Legacy Fallback · Anvil Prompt (${safeText(presentation.field?.id, 'input')})`,
+    'chat-fallback': `Legacy Fallback · Chat Prompt (${safeText(presentation.field?.id, 'input')})`,
+    'chest-fallback': `Legacy Fallback · Auto Chest (${safeText(presentation.dialogKind)})`,
+    redirect: `Legacy Fallback · Redirects to ${safeText(presentation.menu)}`,
     inventory: 'Legacy Fallback · Menu Items Inventory',
-  }[presentation.kind] ?? presentation.kind
+  }[presentation.kind] ?? safeText(presentation.kind)
 
   return h('div', { class: 'bedrock-banner dialog-banner' },
     h('div', { class: 'bedrock-banner-head' },
-      h('span', { class: 'bedrock-pill' }, `${device.label} · ${label}`),
+      h('span', { class: 'bedrock-pill' }, `${safeText(device.label)} · ${label}`),
       h('div', { class: 'bedrock-banner-actions' },
-        h('button', { class: 'small', onclick: () => { app.editor.popover = 'dialog'; app.draw() } }, 'Dialog settings'))),
+        h('button', { class: 'small', onclick: () => { if (app.editor.popover !== 'dialog' && !app.commitActiveField()) return; app.editor.popover = 'dialog'; app.draw() } }, 'Dialog settings'))),
     notes.length > 0 && h('ul', { class: 'bedrock-notes' },
-      notes.map((n) => h('li', { class: n.level }, n.message))))
+      notes.map((n) => h('li', { class: n.level }, safeText(n.message)))))
 }
 
 /** Interactive preview of a native Minecraft Java 1.21.6+ Dialog screen. */
@@ -48,14 +49,15 @@ export function dialogView(app, device, presentation) {
   const btnOpts = { scale: 1.75, color: '#ffffff', shadow: true, maxWidth: 160, align: 'center' }
 
   const bodyElements = (Array.isArray(cfg.body) ? cfg.body : []).map((el) => {
-    const t = String(el?.type ?? '').toLowerCase()
+    if (!isPlainObject(el)) return null
+    const t = safeText(el.type).toLowerCase()
     if (t === 'text') {
       return h('div', { class: 'dialog-body-text' }, mcText(el.text ?? '', bodyOpts))
     }
     if (t === 'item') {
       const thumb = el.item ? icon(el.item, view.device, view.ratio, { contain: true }) : null
       return h('div', { class: 'dialog-body-item' },
-        h('span', { class: 'dialog-item-icon', title: el.item?.material ?? 'item' }, thumb),
+        h('span', { class: 'dialog-item-icon', title: safeText(el.item?.material, 'item') }, thumb),
         h('div', { class: 'dialog-item-desc' },
           el.item?.name && mcText(el.item.name, labelOpts),
           el.description && mcText(el.description, bodyOpts)))
@@ -65,7 +67,7 @@ export function dialogView(app, device, presentation) {
 
   const inputElements = (Array.isArray(cfg.inputs) ? cfg.inputs : []).map((field) => renderDialogInput(field, labelOpts))
 
-  const openSettings = () => { app.editor.popover = 'dialog'; app.draw() }
+  const openSettings = () => { if (app.editor.popover !== 'dialog' && !app.commitActiveField()) return; app.editor.popover = 'dialog'; app.draw() }
   const actionSection = renderDialogActions(app, menu, shown, cfg, kind, btnOpts, openSettings)
   const footerSection = renderDialogFooter(cfg, kind, btnOpts, openSettings)
 
@@ -86,20 +88,21 @@ export function dialogView(app, device, presentation) {
 }
 
 function renderDialogInput(field, labelOpts) {
-  const type = String(field?.type ?? '').toLowerCase()
-  const idChip = field?.id ? h('code', { class: 'bedrock-var' }, `{${field.id}}`) : null
+  if (!isPlainObject(field)) return null
+  const type = safeText(field.type).toLowerCase()
+  const idChip = safeText(field.id) ? h('code', { class: 'bedrock-var' }, `{${safeText(field.id)}}`) : null
   switch (type) {
     case 'text': {
       const multi = Boolean(field.multiline || field['max-lines'] || field.height)
       const labelVisible = field['label-visible'] !== false
       return h('div', { class: 'dialog-input' },
         h('div', { class: 'dialog-input-head' },
-          labelVisible ? mcText(field.label ?? '', labelOpts) : h('span', { class: 'muted' }, `${field.label || field.id} (hidden label)`),
-          field.match && h('code', { class: 'dialog-tag', title: `Regex validation: ${field.match}` }, `/${field.match}/`),
+          labelVisible ? mcText(safeText(field.label), labelOpts) : h('span', { class: 'muted' }, `${safeText(field.label) || safeText(field.id)} (hidden label)`),
+          safeText(field.match) && h('code', { class: 'dialog-tag', title: `Regex validation: ${safeText(field.match)}` }, `/${safeText(field.match)}/`),
           idChip),
         multi
-          ? h('textarea', { class: 'dialog-textbox multi', rows: Math.min(field['max-lines'] ?? 3, 5), readonly: true }, field.initial ?? '')
-          : h('input', { type: 'text', class: 'dialog-textbox', value: field.initial ?? '', readonly: true }))
+          ? h('textarea', { class: 'dialog-textbox multi', rows: Math.min(typeof field['max-lines'] === 'number' && Number.isFinite(field['max-lines']) ? field['max-lines'] : 3, 5), readonly: true }, safeText(field.initial))
+          : h('input', { type: 'text', class: 'dialog-textbox', value: safeText(field.initial), readonly: true }))
     }
     case 'boolean':
       return h('div', { class: 'dialog-input bool' },
@@ -107,10 +110,10 @@ function renderDialogInput(field, labelOpts) {
         h('span', { class: 'dialog-input-label' }, mcText(field.label ?? '', labelOpts)),
         idChip)
     case 'number-range': {
-      const start = field.start ?? 0
-      const end = field.end ?? 100
-      const step = field.step ?? 1
-      const val = field.initial ?? (start + end) / 2
+      const start = typeof field.start === 'number' && Number.isFinite(field.start) ? field.start : 0
+      const end = typeof field.end === 'number' && Number.isFinite(field.end) ? field.end : 100
+      const step = typeof field.step === 'number' && Number.isFinite(field.step) ? field.step : 1
+      const val = typeof field.initial === 'number' && Number.isFinite(field.initial) ? field.initial : (start + end) / 2
       return h('div', { class: 'dialog-input' },
         h('div', { class: 'dialog-input-head' },
           mcText(field.label ?? '', labelOpts),
@@ -121,8 +124,8 @@ function renderDialogInput(field, labelOpts) {
     case 'single-option': {
       const opts = Array.isArray(field.options) ? field.options : []
       const initial = opts.find((o) => Boolean(o?.initial)) ?? opts[0]
-      const chosenLabel = initial ? (initial.display || initial.id || '') : '(no options)'
-      const text = field['label-visible'] === false ? chosenLabel : `${field.label ?? ''}: ${chosenLabel}`
+      const chosenLabel = initial ? (safeText(initial.display) || safeText(initial.id)) : '(no options)'
+      const text = field['label-visible'] === false ? chosenLabel : `${safeText(field.label)}: ${chosenLabel}`
       return h('div', { class: 'dialog-input' },
         h('div', { class: 'dialog-input-head' },
           h('span', { class: 'muted' }, `Single option (${opts.length} choices)`),
@@ -135,16 +138,17 @@ function renderDialogInput(field, labelOpts) {
 }
 
 function renderDialogActions(app, menu, shown, cfg, kind, btnOpts, openSettings) {
-  const cols = Math.max(1, Math.min(8, Number(cfg.columns ?? 2) || 2))
+  const rawCols = typeof cfg.columns === 'number' ? cfg.columns : (typeof cfg.columns === 'string' ? Number(cfg.columns) : 2)
+  const cols = Math.max(1, Math.min(8, Number.isFinite(rawCols) && rawCols > 0 ? Math.trunc(rawCols) : 2))
   if (kind === 'MULTI_ACTION') {
     const explicit = Array.isArray(cfg.buttons) && cfg.buttons.length > 0
     if (explicit) {
       return h('div', { class: 'dialog-grid', style: `--dialog-cols:${cols}` },
-        cfg.buttons.map((b) => h('button', {
+        cfg.buttons.filter(isPlainObject).map((b) => h('button', {
           class: 'mc-dialog-btn',
-          title: b.tooltip ?? b.click?.value ?? '',
+          title: safeText(b.tooltip) || safeText(b.click?.value),
           onclick: openSettings,
-        }, mcText(b.label ?? '', btnOpts))))
+        }, mcText(safeText(b.label), btnOpts))))
     }
     if (hasMenuItemsOrPages(menu)) {
       const { buttons } = simpleFormButtons(
@@ -169,14 +173,17 @@ function renderDialogActions(app, menu, shown, cfg, kind, btnOpts, openSettings)
   if (kind === 'DIALOG_LIST') {
     const list = Array.isArray(cfg.dialogs) ? cfg.dialogs : []
     return h('div', { class: 'dialog-grid', style: `--dialog-cols:${cols}` },
-      list.map((child) => h('button', {
-        class: 'mc-dialog-btn',
-        title: `Opens dialog menu '${child}'`,
-        onclick: () => {
-          if (app.server && app.menuNames?.includes(child)) app.open(child)
-          else openSettings()
-        },
-      }, mcText(String(child), btnOpts))))
+      list.map((child) => {
+        const label = safeText(child)
+        return h('button', {
+          class: 'mc-dialog-btn',
+          title: `Opens dialog menu '${label}'`,
+          onclick: () => {
+            if (app.server && label && app.menuNames?.includes(label)) app.open(label)
+            else openSettings()
+          },
+        }, mcText(label, btnOpts))
+      }))
   }
   if (kind === 'SERVER_LINKS') {
     return h('div', { class: 'dialog-grid', style: `--dialog-cols:${cols}` },
@@ -191,18 +198,18 @@ function renderDialogActions(app, menu, shown, cfg, kind, btnOpts, openSettings)
 
 function renderDialogFooter(cfg, kind, btnOpts, openSettings) {
   if (kind === 'CONFIRMATION') {
-    const yes = cfg.confirm ?? { label: '&aConfirm' }
-    const no = cfg.cancel ?? { label: '&cCancel' }
+    const yes = isPlainObject(cfg.confirm) ? cfg.confirm : { label: '&aConfirm' }
+    const no = isPlainObject(cfg.cancel) ? cfg.cancel : { label: '&cCancel' }
     return h('div', { class: 'dialog-footer-pair' },
-      h('button', { class: 'mc-dialog-btn', title: yes.tooltip ?? '', onclick: openSettings }, mcText(yes.label ?? '&aConfirm', btnOpts)),
-      h('button', { class: 'mc-dialog-btn', title: no.tooltip ?? '', onclick: openSettings }, mcText(no.label ?? '&cCancel', btnOpts)))
+      h('button', { class: 'mc-dialog-btn', title: safeText(yes.tooltip), onclick: openSettings }, mcText(safeText(yes.label, '&aConfirm'), btnOpts)),
+      h('button', { class: 'mc-dialog-btn', title: safeText(no.tooltip), onclick: openSettings }, mcText(safeText(no.label, '&cCancel'), btnOpts)))
   }
   if (kind === 'NOTICE') {
-    const act = cfg.action ?? { label: 'Done' }
-    return h('button', { class: 'mc-dialog-btn single', title: act.tooltip ?? '', onclick: openSettings }, mcText(act.label ?? 'Done', btnOpts))
+    const act = isPlainObject(cfg.action) ? cfg.action : { label: 'Done' }
+    return h('button', { class: 'mc-dialog-btn single', title: safeText(act.tooltip), onclick: openSettings }, mcText(safeText(act.label, 'Done'), btnOpts))
   }
-  if (cfg.exit) {
-    return h('button', { class: 'mc-dialog-btn single', title: cfg.exit.tooltip ?? '', onclick: openSettings }, mcText(cfg.exit.label ?? 'Close', btnOpts))
+  if (isPlainObject(cfg.exit)) {
+    return h('button', { class: 'mc-dialog-btn single', title: safeText(cfg.exit.tooltip), onclick: openSettings }, mcText(safeText(cfg.exit.label, 'Close'), btnOpts))
   }
   return null
 }
@@ -215,38 +222,40 @@ export function legacyFallbackView(app, device, presentation) {
   const titleOpts = { scale: 2, color: '#3f3f3f', shadow: false, maxWidth: 220 }
 
   if (presentation.kind === 'redirect') {
-    const canJump = Boolean(app.server && app.menuNames?.includes(presentation.menu))
+    const targetMenu = safeText(presentation.menu)
+    const canJump = Boolean(app.server && targetMenu && app.menuNames?.includes(targetMenu))
     return h('div', { class: 'bedrock-frame wide' },
       h('div', { class: 'bedrock-header' }, h('span', { class: 'bedrock-title' }, 'Legacy Java Fallback Redirect')),
       h('div', { class: 'bedrock-body redirect' },
-        h('p', null, 'Java < 1.21.6 clients opening this dialog menu are redirected to ', h('code', null, presentation.menu), '.'),
-        canJump && h('button', { class: 'primary', onclick: () => app.open(presentation.menu) }, `Open ${presentation.menu}`)))
+        h('p', null, 'Java < 1.21.6 clients opening this dialog menu are redirected to ', h('code', null, targetMenu), '.'),
+        canJump && h('button', { class: 'primary', onclick: () => app.open(targetMenu) }, `Open ${targetMenu}`)))
   }
 
   if (presentation.kind === 'anvil-fallback') {
-    const field = presentation.field ?? {}
+    const field = isPlainObject(presentation.field) ? presentation.field : {}
+    const view = viewOf(2)
     return h('div', { class: 'legacy-anvil-frame' },
       h('div', { class: 'legacy-anvil-head' },
         h('span', { class: 'legacy-anvil-hammer' }, '⚒'),
         mcText(title, titleOpts)),
       h('div', { class: 'legacy-anvil-bar' },
-        h('input', { type: 'text', class: 'dialog-textbox', value: field.initial ?? '', readonly: true })),
+        h('input', { type: 'text', class: 'dialog-textbox', value: safeText(field.initial), readonly: true })),
       h('div', { class: 'legacy-anvil-slots' },
-        h('span', { class: 'legacy-slot' }, icon({ material: 'paper' }, 32, 1, { contain: true })),
+        h('span', { class: 'legacy-slot' }, icon({ material: 'paper' }, view.device, view.ratio, { contain: true })),
         h('span', { class: 'legacy-plus' }, '+'),
         h('span', { class: 'legacy-slot empty' }),
         h('span', { class: 'legacy-plus' }, '→'),
-        h('span', { class: 'legacy-slot result', title: 'Click result paper to submit' }, icon({ material: 'paper' }, 32, 1, { contain: true }))),
-      h('p', { class: 'muted legacy-hint' }, `Binds reply to {${field.id}} (and {input}). Closing the anvil runs cancel actions.`))
+        h('span', { class: 'legacy-slot result', title: 'Click result paper to submit' }, icon({ material: 'paper' }, view.device, view.ratio, { contain: true }))),
+      h('p', { class: 'muted legacy-hint' }, `Binds reply to {${safeText(field.id, 'input')}} (and {input}). Closing the anvil runs cancel actions.`))
   }
 
   if (presentation.kind === 'chat-fallback') {
-    const field = presentation.field ?? {}
+    const field = isPlainObject(presentation.field) ? presentation.field : {}
     return h('div', { class: 'legacy-chat-frame' },
       h('div', { class: 'legacy-chat-title' }, 'Chat Input Fallback'),
       ...(Array.isArray(cfg.body) ? cfg.body.filter((b) => b?.type === 'text').map((b) => h('div', { class: 'legacy-chat-line' }, mcText(b.text ?? '', { scale: 1.75, color: '#ffffff', shadow: true, maxWidth: 280 }))) : []),
       field.label && h('div', { class: 'legacy-chat-line' }, mcText(field.label, { scale: 1.75, color: '#e6e6e6', shadow: true, maxWidth: 280 })),
-      h('div', { class: 'legacy-chat-box' }, `Type value for {${field.id}} in chat (hidden from other players)...`))
+      h('div', { class: 'legacy-chat-box' }, `Type value for {${safeText(field.id, 'input')}} in chat (hidden from other players)...`))
   }
 
   // Synthesized interactive chest fallback preview (9-column grid mirroring `DialogFallbacks.kt`)
@@ -262,27 +271,31 @@ function centeredRow(row, count) {
 function renderFallbackChest(app, menu, cfg, kind, title) {
   const view = viewOf(2)
   const bodyItems = (Array.isArray(cfg.body) ? cfg.body : []).map((el) => {
-    const t = String(el?.type ?? '').toLowerCase()
-    if (t === 'item') return { item: el.item ?? { material: 'stone' }, tip: el.description || el.item?.name || el.item?.material || 'Item' }
-    if (t === 'text') return { item: { material: 'paper' }, tip: el.text || 'Body text' }
+    if (!isPlainObject(el)) return null
+    const t = safeText(el.type).toLowerCase()
+    if (t === 'item') return { item: isPlainObject(el.item) ? el.item : { material: 'stone' }, tip: safeText(el.description) || safeText(el.item?.name) || safeText(el.item?.material) || 'Item' }
+    if (t === 'text') return { item: { material: 'paper' }, tip: safeText(el.text) || 'Body text' }
     return null
   }).filter(Boolean)
 
   const contentItems = []
   for (const field of (Array.isArray(cfg.inputs) ? cfg.inputs : [])) {
-    const t = String(field?.type ?? '').toLowerCase()
-    if (t === 'text') contentItems.push({ item: { material: 'name_tag' }, tip: `${field.label || field.id} (Text · click edits in anvil)`, tag: 'TXT' })
-    else if (t === 'boolean') contentItems.push({ item: { material: field.initial ? 'lime_dye' : 'gray_dye' }, tip: `${field.label || field.id} (Toggle · click flips)`, tag: field.initial ? 'ON' : 'OFF' })
-    else if (t === 'number-range') contentItems.push({ item: { material: 'repeater' }, tip: `${field.label || field.id} (${field.start ?? 0}..${field.end ?? 100} · left + / right -)`, tag: 'NUM' })
-    else if (t === 'single-option') contentItems.push({ item: { material: 'compass' }, tip: `${field.label || field.id} (Option · click cycles)`, tag: 'OPT' })
+    if (!isPlainObject(field)) continue
+    const t = safeText(field.type).toLowerCase()
+    const fLabel = safeText(field.label) || safeText(field.id)
+    if (t === 'text') contentItems.push({ item: { material: 'name_tag' }, tip: `${fLabel} (Text · click edits in anvil)`, tag: 'TXT' })
+    else if (t === 'boolean') contentItems.push({ item: { material: field.initial ? 'lime_dye' : 'gray_dye' }, tip: `${fLabel} (Toggle · click flips)`, tag: field.initial ? 'ON' : 'OFF' })
+    else if (t === 'number-range') contentItems.push({ item: { material: 'repeater' }, tip: `${fLabel} (${safeText(field.start, '0')}..${safeText(field.end, '100')} · left + / right -)`, tag: 'NUM' })
+    else if (t === 'single-option') contentItems.push({ item: { material: 'compass' }, tip: `${fLabel} (Option · click cycles)`, tag: 'OPT' })
   }
   if (kind === 'MULTI_ACTION') {
     for (const btn of (Array.isArray(cfg.buttons) ? cfg.buttons : [])) {
-      contentItems.push({ item: { material: btn.material || 'paper' }, tip: btn.label || 'Button' })
+      if (!isPlainObject(btn)) continue
+      contentItems.push({ item: { material: safeText(btn.material) || 'paper' }, tip: safeText(btn.label) || 'Button' })
     }
   } else if (kind === 'DIALOG_LIST') {
     for (const child of (Array.isArray(cfg.dialogs) ? cfg.dialogs : [])) {
-      contentItems.push({ item: { material: 'book' }, tip: `Open dialog: ${child}` })
+      contentItems.push({ item: { material: 'book' }, tip: `Open dialog: ${safeText(child)}` })
     }
   } else if (kind === 'SERVER_LINKS') {
     contentItems.push({ item: { material: 'enchanted_book' }, tip: 'Server Links (populated at runtime)' })
@@ -306,12 +319,15 @@ function renderFallbackChest(app, menu, cfg, kind, title) {
 
   const footerBase = (totalRows - 1) * 9
   if (kind === 'CONFIRMATION') {
-    slots[footerBase + 3] = { item: { material: cfg.confirm?.material || 'lime_concrete' }, tip: cfg.confirm?.label || 'Confirm', tag: 'OK' }
-    slots[footerBase + 5] = { item: { material: cfg.cancel?.material || 'red_concrete' }, tip: cfg.cancel?.label || 'Cancel', tag: 'NO' }
+    const confirm = isPlainObject(cfg.confirm) ? cfg.confirm : {}
+    const cancel = isPlainObject(cfg.cancel) ? cfg.cancel : {}
+    slots[footerBase + 3] = { item: { material: safeText(confirm.material) || 'lime_concrete' }, tip: safeText(confirm.label) || 'Confirm', tag: 'OK' }
+    slots[footerBase + 5] = { item: { material: safeText(cancel.material) || 'red_concrete' }, tip: safeText(cancel.label) || 'Cancel', tag: 'NO' }
   } else if (kind === 'NOTICE') {
-    slots[footerBase + 4] = { item: { material: cfg.action?.material || 'lime_concrete' }, tip: cfg.action?.label || 'Done', tag: 'OK' }
-  } else if (cfg.exit) {
-    slots[footerBase + 4] = { item: { material: cfg.exit.material || 'red_concrete' }, tip: cfg.exit.label || 'Exit', tag: 'EXIT' }
+    const action = isPlainObject(cfg.action) ? cfg.action : {}
+    slots[footerBase + 4] = { item: { material: safeText(action.material) || 'lime_concrete' }, tip: safeText(action.label) || 'Done', tag: 'OK' }
+  } else if (isPlainObject(cfg.exit)) {
+    slots[footerBase + 4] = { item: { material: safeText(cfg.exit.material) || 'red_concrete' }, tip: safeText(cfg.exit.label) || 'Exit', tag: 'EXIT' }
   } else {
     slots[footerBase + 4] = { item: { material: 'barrier' }, tip: 'Close', tag: 'X' }
   }
@@ -323,8 +339,8 @@ function renderFallbackChest(app, menu, cfg, kind, title) {
     h('div', { class: 'legacy-chest-grid' },
       slots.map((entry, idx) => h('button', {
         class: `pocket-slot ${entry ? 'filled' : ''}`,
-        title: entry ? `Slot ${idx} · ${entry.tip}` : `Slot ${idx} · empty`,
-        onclick: () => { app.editor.popover = 'dialog'; app.draw() },
+        title: entry ? `Slot ${idx} · ${safeText(entry.tip)}` : `Slot ${idx} · empty`,
+        onclick: () => { if (app.editor.popover !== 'dialog' && !app.commitActiveField()) return; app.editor.popover = 'dialog'; app.draw() },
       },
       entry && icon(entry.item, view.device, view.ratio, { contain: true }),
       h('span', { class: 'pocket-slot-num' }, String(idx)),

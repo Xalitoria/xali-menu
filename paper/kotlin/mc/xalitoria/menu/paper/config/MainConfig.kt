@@ -66,7 +66,7 @@ data class MainConfig(
         )
         @SerialName("default-mode")
         val defaultMode: DefaultBedrockMode = DefaultBedrockMode.INVENTORY,
-        @YamlComment("Use a native Bedrock CustomForm for `input` actions when `mode` is `AUTO` or `FORM`.")
+        @YamlComment("Use a native Bedrock CustomForm for `input` actions when `mode` is `AUTO` (`FORM` always opens a form when possible).")
         @SerialName("input-forms")
         val inputForms: Boolean = true,
         @YamlComment(
@@ -136,7 +136,7 @@ data class MainConfig(
         val pack: String = "",
         @YamlComment(
             "Where the resource pack is hosted for the players, such as an S3 or CDN address. The editor downloads from there when it can, which",
-            "is much better for a big pack. Empty: what Nexo says it sends to players, if Nexo is installed; otherwise the pack goes through this server.",
+            "is much better for a big pack. Empty: what Nexo or ItemsAdder says it sends to players, if installed; otherwise the pack goes through this server.",
         )
         @SerialName("pack-url")
         val packUrl: String = "",

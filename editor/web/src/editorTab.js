@@ -1,13 +1,14 @@
 // The editing screen: the window of the menu in the middle, with the properties of the menu in the toolbar above it, the items in a list beside it,
 // the properties of the picked item on the other side, and the glyphs below. The window fills the space that is left.
 
-import { h, fill } from './dom.js'
+import { h, fill } from './shared/dom.js'
+import { isPlainObject, ownPlain, safeText } from './shared/util.js'
 import { slotCount } from './check.js'
-import { icon, settings as iconSettings } from './icons.js'
-import { SCALES, viewOf } from './scale.js'
+import { icon, settings as iconSettings } from './shared/icons.js'
+import { SCALES, viewOf } from './shared/scale.js'
 import { inventoryEntries, placesOf, removeClaim } from './placement.js'
 import { firstFreeSlot, freeId, idProblem, renameItem, removeItem, duplicateItem } from './items.js'
-import { INVENTORY_SLOTS } from './window.js'
+import { INVENTORY_SLOTS } from './shared/window.js'
 import { services } from './services.js'
 import { GlyphBar } from './glyphbar.js'
 import { TEMPLATE, EMPTY, isPaged, listedSlots } from './pages.js'
@@ -108,7 +109,7 @@ export class EditorTab {
 
   /** Segmented pane bar shown on small screens so canvas, items, inspector and glyphs never stack into an endless wall. */
   mobileNav(hasGlyphs) {
-    const count = Object.keys(this.menu.items ?? {}).length
+    const count = Object.keys(isPlainObject(this.menu.items) ? this.menu.items : {}).length
     const picked = this.app.picked.item
     const tab = (id, label, badge = null) => h('button', {
       class: `mobile-tab ${this.mobilePane === id ? 'active' : ''}`,
@@ -127,7 +128,7 @@ export class EditorTab {
     const { app } = this
     if (app.painting || app.placing) return null
     const { slot, item, area } = app.picked
-    if (item && (isPaged(item) || this.menu.items?.[item])) {
+    if (item && (isPaged(item) || ownPlain(this.menu.items, item))) {
       const label = item === TEMPLATE ? 'Element template' : item === EMPTY ? 'Empty item' : item
       return h('div', { class: 'stage-selection' },
         h('span', { class: 'stage-sel-text' }, h('b', null, label), slot !== null && h('small', { class: 'muted' }, ` · ${area === 'inventory' ? 'Inv' : 'Slot'} ${slot}`)),
@@ -303,7 +304,7 @@ export class EditorTab {
     const menu = this.menu
     const field = (key) => app.schema.field(app.schema.root, key)
     const control = (key) => app.form.control(field(key).type, [key], menu[key], { ...field(key), compact: true })
-    const chest = String(menu.type ?? 'chest').toLowerCase() === 'chest'
+    const chest = safeText(menu.type, 'chest').toLowerCase() === 'chest'
     const known = new Set([...TOP_KEYS, ...GROUPS.flatMap((g) => g.keys)])
     const others = app.schema.fields(app.schema.root).map((f) => f.key).filter((k) => !known.has(k))
     const groups = [...GROUPS, ...(others.length || Object.keys(menu).some((k) => !known.has(k) && !others.includes(k))
@@ -360,7 +361,7 @@ export class EditorTab {
           : this.app.form.object(this.app.schema.root, [], group.keys ? { only: group.keys } : { hide: [...known] }))
     return h('div', { class: 'pop-wrap' },
       h('button', { class: `pop-button ${open ? 'active' : ''} ${count ? 'set' : ''}`, 'aria-expanded': open, title: group.hint,
-        onclick: () => { this.popover = open ? null : group.id; this.app.draw() } },
+        onclick: () => { if (!this.app.commitActiveField()) return; this.popover = open ? null : group.id; this.app.draw() } },
         group.label, count > 0 && h('span', { class: 'count' }, count)),
       panel)
   }
@@ -382,13 +383,13 @@ export class EditorTab {
   itemList() {
     const { app } = this
     const menu = this.menu
-    const ids = Object.keys(menu.items ?? {})
+    const ids = Object.keys(isPlainObject(menu.items) ? menu.items : {})
     const view = viewOf(2)
     const problems = app.allProblems()
     const bad = new Set(problems.filter((p) => p.path?.[0] === 'items').map((p) => p.path[1]))
     if (problems.some((p) => p.path?.[0] === 'pages' && p.path[1] === 'item')) bad.add(TEMPLATE)
     if (problems.some((p) => p.path?.[0] === 'pages' && p.path[1] === 'empty')) bad.add(EMPTY)
-    const sample = app.shownMenu().items?.['@element1']
+    const sample = ownPlain(app.shownMenu().items, '@element1')
     return h('aside', { class: 'sidebar items' },
       h('div', { class: 'side-head' },
         h('h2', null, 'Items', h('span', { class: 'count' }, ids.length)),
@@ -398,8 +399,8 @@ export class EditorTab {
       h('p', { class: 'list-hint muted', title: 'Pick an item, then Place it in more slots; or drag it from here onto a slot of the window' },
         'One item can be in many slots, in the menu and in the player\'s inventory under it. Drag one onto a slot, or pick it and place it.'),
       h('div', { class: 'item-rows' },
-        menu.pages && (menu.pages.item || !menu.pages.matrix) && this.pagedRow(TEMPLATE, sample ?? menu.pages.item ?? {}, 'Element', `each of ${listedSlots(menu.pages).length} slots · ${menu.pages.catalog?.type ?? 'no catalog'}`, bad.has(TEMPLATE), view),
-        menu.pages?.empty && this.pagedRow(EMPTY, menu.pages.empty, 'When there are none', 'drawn when the catalog is empty', bad.has(EMPTY), view),
+        isPlainObject(menu.pages) && (isPlainObject(menu.pages.item) || !menu.pages.matrix) && this.pagedRow(TEMPLATE, isPlainObject(sample) ? sample : (isPlainObject(menu.pages.item) ? menu.pages.item : {}), 'Element', `each of ${listedSlots(menu.pages).length} slots · ${safeText(menu.pages.catalog?.type, 'no catalog')}`, bad.has(TEMPLATE), view),
+        isPlainObject(menu.pages?.empty) && this.pagedRow(EMPTY, menu.pages.empty, 'When there are none', 'drawn when the catalog is empty', bad.has(EMPTY), view),
         ids.length === 0 && !menu.pages && h('p', { class: 'muted pad' }, 'The menu has no items. Add one, or click a slot of the window.'),
         ids.map((id) => this.itemRow(id, view, bad))))
   }
@@ -407,7 +408,9 @@ export class EditorTab {
   /** The entry of the list for the item [id]. It can be dragged onto a slot of the window. */
   itemRow(id, view, bad) {
     const { app } = this
-    const item = this.menu.items[id]
+    const rawItem = isPlainObject(this.menu.items) && Object.hasOwn(this.menu.items, id) ? this.menu.items[id] : null
+    const item = isPlainObject(rawItem) ? rawItem : null
+    const mat = item ? safeText(item.material) : 'invalid item'
     const active = id === app.picked.item
     const peers = app.peersForItem(app.name, id)
     const peerTitle = peers.length ? ` · Editing: ${peers.map((p) => `${p.name} (${p.inGame ? 'in-game' : 'anon'})`).join(', ')}` : ''
@@ -415,13 +418,13 @@ export class EditorTab {
       class: `item-row ${active ? 'active' : ''} ${bad.has(id) ? 'bad' : ''} ${peers.length ? 'peer-active' : ''}`,
       style: peers.length ? `--peer-color:${peers[0].color}` : null,
       'data-id': id,
-      title: `${id}: ${item.material ?? ''}${peerTitle}`,
-      draggable: true,
+      title: `${id}: ${mat}${peerTitle}`,
+      draggable: Boolean(item),
       ondragstart: (e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', JSON.stringify({ kind: 'item', name: id })) },
       onclick: () => app.pickItem(id),
     },
-    h('span', { class: 'item-icon' }, icon(item, view.device, view.ratio, { contain: true })),
-    h('span', { class: 'item-text' }, h('b', null, id), h('small', null, `${placeText(placesOf(this.menu, id))} · ${item.material ?? ''}`)),
+    h('span', { class: 'item-icon' }, icon(item ?? {}, view.device, view.ratio, { contain: true })),
+    h('span', { class: 'item-text' }, h('b', null, id), h('small', null, `${placeText(placesOf(this.menu, id))} · ${mat}`)),
     peers.length > 0 && h('span', { class: 'item-peers' },
       peers.slice(0, 3).map((p) => h('span', {
         class: `item-peer-dot ${p.inGame ? 'ingame' : 'anon'}`,
@@ -487,7 +490,7 @@ export class EditorTab {
   taken(area) {
     const menu = this.menu
     if (area === 'inventory') return new Set(inventoryEntries(menu).keys())
-    return new Set(Object.keys(menu.items ?? {}).flatMap((id) => { const p = placesOf(menu, id); return [...p.items, ...p.matrix] }))
+    return new Set(Object.keys(isPlainObject(menu.items) ? menu.items : {}).flatMap((id) => { const p = placesOf(menu, id); return [...p.items, ...p.matrix] }))
   }
 
   /**
@@ -496,15 +499,16 @@ export class EditorTab {
    */
   add(slot = null, area = this.app.picked.area ?? 'items') {
     const { app } = this
+    if (!app.commitActiveField()) return
     const menu = this.menu
     const count = area === 'inventory' ? INVENTORY_SLOTS : slotCount(menu)
     const taken = this.taken(area)
     const wanted = slot ?? (app.picked.area === area ? app.picked.slot : null)
     const at = wanted !== null && wanted !== undefined && wanted < count && !taken.has(wanted) ? wanted : firstFreeSlot(taken, count)
-    const id = freeId(menu.items ?? {})
+    const id = freeId(isPlainObject(menu.items) ? menu.items : {})
     const item = { material: 'stone' }
     if (at !== null) { if (area === 'inventory') item['inventory-slots'] = [at]; else item.slot = at }
-    app.store.change((draft) => { (draft.items ??= {})[id] = item; return draft })
+    app.store.change((draft) => { if (!isPlainObject(draft.items)) draft.items = {}; draft.items[id] = item; return draft })
     app.picked = { slot: at, item: id, area }
     app.inventory.slot = at
     app.inventory.area = area
@@ -581,15 +585,32 @@ export class EditorTab {
     const { app } = this
     const menu = this.menu
     if (isPaged(app.picked.item) && menu.pages) return this.pagedPanel(app.picked.item)
-    const id = app.picked.item && menu.items?.[app.picked.item] ? app.picked.item : null
+    const id = app.picked.item && isPlainObject(menu.items) && Object.hasOwn(menu.items, app.picked.item) && isPlainObject(menu.items[app.picked.item]) ? app.picked.item : null
     if (!id) return this.slotPanel()
     const item = menu.items[id]
     const view = viewOf(2)
     const own = app.allProblems().filter((p) => p.path?.[0] === 'items' && p.path[1] === id)
-    const name = h('input', { type: 'text', class: 'id-input', value: id, spellcheck: false, 'aria-label': 'Item id',
-      oninput: () => name.classList.toggle('bad', Boolean(idProblem(menu, name.value.trim(), id))),
+    const name = h('input', { type: 'text', class: 'id-input', value: id, 'data-field-key': `item-id:${id}`, 'data-dirty-track': 'true', spellcheck: false, 'aria-label': 'Item id',
+      oninput: () => {
+        const bad = Boolean(idProblem(menu, name.value.trim(), id))
+        name.classList.toggle('bad', bad)
+        if (bad) name.setAttribute('aria-invalid', 'true')
+        else name.removeAttribute('aria-invalid')
+      },
       onchange: () => this.rename(id, name.value.trim(), name),
-      onkeydown: (e) => { if (e.key === 'Enter') name.blur() } })
+      onkeydown: (e) => {
+        if (e.key === 'Enter') name.blur?.()
+        else if (e.key === 'Escape') {
+          e.preventDefault?.()
+          name.value = id
+          name.defaultValue = id
+          name.setAttribute('data-initial-value', id)
+          name._xaliDirty = false
+          name.classList.remove('bad')
+          name.removeAttribute('aria-invalid')
+          name.blur?.()
+        }
+      } })
     return h('aside', { class: 'sidebar props' },
       h('div', { class: 'side-head item-head' },
         h('span', { class: 'item-icon' }, icon(item, view.device, view.ratio, { contain: true })),
@@ -653,7 +674,8 @@ export class EditorTab {
         h('div', { class: 'empty-state' }, h('h2', null, 'No item picked'),
           h('p', { class: 'muted' }, 'Pick an item in the list or a slot of the window to change it. Drag an item to another slot to move it, hold Alt to draw it in both. Drag one from the list to draw it in a slot.')))
     }
-    const rows = Object.keys(menu.items ?? {})
+    const itemsMap = isPlainObject(menu.items) ? menu.items : {}
+    const rows = Object.keys(itemsMap)
     const view = viewOf(2)
     return h('aside', { class: 'sidebar props' },
       h('div', { class: 'empty-state' },
@@ -663,10 +685,12 @@ export class EditorTab {
       rows.length > 0 && h('div', { class: 'reuse' },
         h('div', { class: 'side-head sub' }, h('h2', null, 'Or use one you have')),
         h('div', { class: 'item-rows' }, rows.map((id) => {
-          const item = menu.items[id]
+          const rawItem = itemsMap[id]
+          const item = isPlainObject(rawItem) ? rawItem : null
+          const mat = item ? safeText(item.material) : 'invalid item'
           return h('button', { class: 'item-row', title: `Draw ${id} in this slot as well`, onclick: () => app.drop({ kind: 'item', name: id }, { area, slot }, true) },
-            h('span', { class: 'item-icon' }, icon(item, view.device, view.ratio)),
-            h('span', { class: 'item-text' }, h('b', null, id), h('small', null, `${placeText(placesOf(menu, id))} · ${item.material ?? ''}`)))
+            h('span', { class: 'item-icon' }, icon(item ?? {}, view.device, view.ratio)),
+            h('span', { class: 'item-text' }, h('b', null, id), h('small', null, `${placeText(placesOf(menu, id))} · ${mat}`)))
         }))))
   }
 
@@ -692,10 +716,17 @@ export class EditorTab {
     const problem = idProblem(this.menu, to, from)
     if (problem) {
       app.setStatus(problem, true)
-      input.value = from
-      input.classList.remove('bad')
+      input.classList.add('bad')
+      input.setAttribute?.('aria-invalid', 'true')
+      input._xaliDirty = true
       return
     }
+    input.classList.remove('bad')
+    input.removeAttribute?.('aria-invalid')
+    input.value = to
+    input.defaultValue = to
+    input.setAttribute?.('data-initial-value', to)
+    input._xaliDirty = false
     if (to === from) return
     app.store.change((draft) => renameItem(draft, from, to))
     app.picked.item = to
@@ -704,10 +735,13 @@ export class EditorTab {
 
   duplicate(id) {
     const { app } = this
+    if (!app.commitActiveField()) return
     const menu = this.menu
-    const made = freeId(menu.items, `${id}-`)
-    const free = typeof menu.items[id].slot === 'number' ? firstFreeSlot(this.taken('items'), slotCount(menu)) : null
-    app.store.change((draft) => duplicateItem(draft, id, made, free))
+    const liveId = isPlainObject(menu.items) && Object.hasOwn(menu.items, id) ? id : app.picked.item
+    if (!liveId || !isPlainObject(menu.items) || !Object.hasOwn(menu.items, liveId) || !isPlainObject(menu.items[liveId])) return
+    const made = freeId(menu.items, `${liveId}-`)
+    const free = typeof menu.items[liveId].slot === 'number' ? firstFreeSlot(this.taken('items'), slotCount(menu)) : null
+    app.store.change((draft) => duplicateItem(draft, liveId, made, free))
     app.picked = { slot: free, item: made, area: 'items' }
     app.inventory.slot = free
     app.inventory.area = 'items'

@@ -92,9 +92,7 @@ internal class Shard(
         return try {
             val sql = connect()
             val loaded = sql.load()
-            for (row in loaded.rows) {
-                if (cache.put(row.key, Entry(row.variable(), row.rev)) == null) incOwner(row.key.owner)
-            }
+            for (row in loaded.rows) if (cache.put(row.key, Entry(row.variable(), row.rev)) == null) incOwner(row.key.owner)
             lastRev = loaded.rev
             backend = sql
             ready = true
@@ -228,8 +226,8 @@ internal class Shard(
             val approx = ownerCounts[key.owner]?.get() ?: 0
             if (approx >= maxEntriesPerOwner) {
                 var owned = 0
-                for (entry in cache.entries) {
-                    if (entry.key.owner == key.owner && !entry.value.variable.isExpired() && ++owned >= maxEntriesPerOwner) return false
+                for ([entryKey, entry] in cache.entries) {
+                    if (entryKey.owner == key.owner && !entry.variable.isExpired() && ++owned >= maxEntriesPerOwner) return false
                 }
             }
         }
@@ -279,9 +277,7 @@ internal class Shard(
 
     /** Drops what has expired from memory, and from the database for good. */
     fun sweep() {
-        for (entry in cache.entries) {
-            val key = entry.key
-            val value = entry.value
+        for ((key, value) in cache.entries) {
             if (value.variable.isExpired() && cache.remove(key, value)) {
                 decOwner(key.owner)
                 changed.tryEmit(key)
@@ -323,16 +319,15 @@ internal class Shard(
                 }
             }
         }
-        val jobs = mutableListOf(sweeper())
+        background.add(sweeper())
         pollEvery?.let { every ->
-            jobs += scope.launch(Dispatchers.IO) {
+            background.add(scope.launch(Dispatchers.IO) {
                 while (isActive) {
                     delay(every)
                     poll()
                 }
-            }
+            })
         }
-        background.addAll(jobs)
     }
 
     private fun sweeper(): Job = scope.launch(Dispatchers.IO) {

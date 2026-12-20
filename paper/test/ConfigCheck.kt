@@ -1,6 +1,7 @@
 import mc.xalitoria.menu.paper.format.MenuFormatException
 import mc.xalitoria.menu.paper.format.Suggest
 import net.xalitoria.menu.model.Rarity
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,7 +16,7 @@ class ConfigCheck {
     private fun warnings(text: String): List<String> = read(text).warnings.map { it.toString() }
 
     @Test
-    fun aKeyNothingReadsIsWarnedAboutWithTheKeyItWasMeantToBe() {
+    fun `a key nothing reads is warned about with the key it was meant to be`() {
         val found = warnings("items.a { material = stone, slott = 1 }")
         assertEquals(1, found.size)
         assertTrue("items.a.slott" in found.single() && "did you mean 'slot'?" in found.single(), found.single())
@@ -25,7 +26,7 @@ class ConfigCheck {
     }
 
     @Test
-    fun renamedOrMovedKeysTellWhatReplacedThemAndDecimalRangesAreChecked() {
+    fun `renamed or moved keys tell what replaced them and decimal ranges are checked`() {
         assertTrue("matrix.cells" in warnings("layout = [\"###\"]").single())
         assertTrue("matrix.map" in warnings("legend { \"#\" = a }\nitems.a { material = stone, slot = 0 }").single())
         assertTrue("menu-level 'matrix" in warnings("items.a { material = stone, slot = 0, matrix = [\"x\"] }").single())
@@ -36,13 +37,13 @@ class ConfigCheck {
     }
 
     @Test
-    fun theFileStillLoadsWithAWarning() {
+    fun `the file still loads with a warning`() {
         assertEquals("stone", read("items.a { material = stone, slot = 1, slott = 2 }").menu.items.getValue("a").material)
     }
 
     @Test
-    fun aMistakeIsToldWithWhereItIsAndNotWhatTheReaderTrippedOn() {
-        assertEquals(listOf("items.a.material (line 2): is required"), problems("items.a { slot = 1 }").map { it })
+    fun `a mistake is told with where it is and not what the reader tripped on`() {
+        assertEquals(listOf("items.a.material (line 2): is required"), problems("items.a { slot = 1 }"))
         assertTrue("items.a.rarity" in problems("items.a { material = stone, slot = 1, rarity = LEGENDARY }").single())
         assertTrue("one of COMMON, UNCOMMON, RARE, EPIC" in problems("items.a { material = stone, slot = 1, rarity = LEGENDARY }").single())
         assertTrue("items.a.slot" in problems("items.a { material = stone, slot = abc }").single() && "a whole number" in problems("items.a { material = stone, slot = abc }").single())
@@ -50,7 +51,7 @@ class ConfigCheck {
     }
 
     @Test
-    fun anUnknownTypeOfAnActionSuggestsTheOneMeant() {
+    fun `an unknown type of an action suggests the one meant`() {
         val found = problems("items.a { material = stone, slot = 1, click.left.actions = [{ type = clse }] }").single()
         assertTrue("items.a.click.left.actions[0].type" in found, found)
         assertTrue("'clse' is not an action" in found, found)
@@ -59,13 +60,13 @@ class ConfigCheck {
     }
 
     @Test
-    fun everyProblemIsToldAtOnce() {
+    fun `every problem is told at once`() {
         val error = assertFailsWith<MenuFormatException> { read("items.a { slot = abc }\nitems.b { material = stone, rarity = X }") }
         assertEquals(3, error.problems.size, error.message)
     }
 
     @Test
-    fun aSingleValueMayBeWrittenWithoutTheBrackets() {
+    fun `a single value may be written without the brackets`() {
         val item = read("items.a { material = stone, slots = 5, click.left.actions = { type = close }, lore = \"one line\" }").menu.items.getValue("a")
         assertEquals([5], item.slots)
         assertEquals(1, item.click.left!!.actions.size)
@@ -73,25 +74,25 @@ class ConfigCheck {
     }
 
     @Test
-    fun anEnumMayBeWrittenInAnyCase() {
+    fun `an enum may be written in any case`() {
         assertEquals(Rarity.EPIC, read("items.a { material = stone, slot = 1, rarity = epic }").menu.items.getValue("a").rarity)
     }
 
     @Test
-    fun numbersAndSwitchesMayBeTextOfThem() {
+    fun `numbers and switches may be text of them`() {
         val item = read("items.a { material = stone, slot = \"3\", unbreakable = \"true\", amount = \"%x%\" }").menu.items.getValue("a")
         assertEquals(3, item.slot)
     }
 
     @Test
-    fun aValueOfTheWrongKindSaysWhatItShouldBe() {
+    fun `a value of the wrong kind says what it should be`() {
         assertTrue("an object" in problems("items = 5").single() || "set of names" in problems("items = 5").single())
         assertTrue("text" in problems("items.a { material = [stone], slot = 1 }").single())
         assertTrue("items.a.slot" in problems("items.a { material = stone, slot { x = 1 } }").single())
     }
 
     @Test
-    fun theClosestWordIsFoundByStyleThenByEdits() {
+    fun `the closest word is found by style then by edits`() {
         assertEquals("on-open", Suggest.closest("on_open", ["on-open", "on-close"]))
         assertEquals("on-open", Suggest.closest("onOpen", ["on-open", "on-close"]))
         assertEquals("priority", Suggest.closest("priorty", ["slot", "slots", "priority"]))
@@ -101,20 +102,24 @@ class ConfigCheck {
     }
 
     @Test
-    fun theMenusThatComeWithThePluginAndTheLiveTestsAreReadWithNoWarning() {
-        val files = listOf("resources", "../live/menus").flatMap { dir -> java.io.File("$dir").listFiles { f -> f.extension == "conf" }?.toList().orEmpty() }
-        assertTrue(files.size > 5, "the menus were not found from ${java.io.File(".").absolutePath}")
+    fun `the menus that come with the plugin and the live tests are read with no warning`() {
+        val files = ["resources", "../live/menus"].flatMap { dir -> File(dir).listFiles { f -> f.extension == "conf" }?.toList().orEmpty() }
+        assertTrue(files.size > 5, "the menus were not found from ${File(".").absolutePath}")
         // `i.conf` is the live test of what the plugin says about wrong items, so it has some.
         for (file in files.filter { it.name != "i.conf" }) {
             val read = runCatching { Registry.format.readChecked(file.toPath()) }
             // A menu of the live tests that uses another plugin's type is not read without it.
-            if (read.isFailure) { assertTrue("is not" in read.exceptionOrNull()!!.message.orEmpty() && ":" in read.exceptionOrNull()!!.message.orEmpty(), "${file.name}: ${read.exceptionOrNull()?.message}"); continue }
+            if (read.isFailure) {
+                val msg = read.exceptionOrNull()!!.message.orEmpty()
+                assertTrue("is not" in msg && ":" in msg, "${file.name}: $msg")
+                continue
+            }
             assertEquals([], read.getOrThrow().warnings, file.name)
         }
     }
 
     @Test
-    fun aNumberOutOfItsRangeIsToldAndTheMenuStillLoads() {
+    fun `a number out of its range is told and the menu still loads`() {
         assertEquals(["items.a.amount (line 2): should be from 1 to 99, not 0"], warnings("items.a { material = stone, slot = 1, amount = 0 }"))
         assertEquals(["items.a.inventory-slots[1] (line 2): should be from 0 to 35, not 40"], warnings("items.a { material = stone, inventory-slots = [3, 40] }"))
         assertEquals(["items.a.slots[0] (line 2): can't be below 0, not -1"], warnings("items.a { material = stone, slots = [-1] }"))
@@ -123,13 +128,13 @@ class ConfigCheck {
     }
 
     @Test
-    fun aNumberOutOfItsRangeRefusesTheFileWhereTheClassCannotBeMadeWithIt() {
+    fun `a number out of its range refuses the file where the class cannot be made with it`() {
         val found = problems("items.a { material = stone, slot = 1, accept { then = [{ type = close }], amount = 0 } }").single()
         assertTrue("items.a.accept.amount" in found && "from 1 to 99" in found, found)
     }
 
     @Test
-    fun theNumbersOfActionsAndConditionsHaveLimitsToo() {
+    fun `the numbers of actions and conditions have limits too`() {
         fun click(action: String) = "items.a { material = stone, slot = 1, click.left.actions = [$action] }"
         // What an action refuses when it is made is told with where it is, instead of the reader's own words.
         val potion = problems(click("{ type = potion, effect = speed, amplifier = 300 }")).single()
@@ -144,7 +149,7 @@ class ConfigCheck {
     }
 
     @Test
-    fun aRefusedFileAlsoTellsTheWarningsSoTheyAreFixedInOneRound() {
+    fun `a refused file also tells the warnings so they are fixed in one round`() {
         val e = assertFailsWith<MenuFormatException> { read("items.a { material = stone, slott = 1, click.left.actions = [{ type = clse }] }") }
         assertEquals(1, e.problems.size)
         assertEquals(1, e.warnings.size)

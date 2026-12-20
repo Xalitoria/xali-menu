@@ -17,9 +17,8 @@ import kotlin.test.assertTrue
 /** The slots that take an item from the player: how they are written. What is taken is checked live (`live/bot/deposit.js`). */
 class Deposits {
     @Test
-    fun anAcceptIsReadAndWrittenBack() {
-        val menu = Registry.format.decode(
-            """
+    fun `an accept is read and written back`() {
+        val menu = Registry.format.decode("""
             title = "Bank"
             size = 27
             items {
@@ -32,8 +31,7 @@ class Deposits {
                 }
               }
             }
-            """.trimIndent(),
-        )
+        """.trimIndent())
         val accept = menu.items.getValue("slot").accept!!
         assertEquals("diamond", accept.material)
         assertEquals(2, accept.amount)
@@ -41,24 +39,24 @@ class Deposits {
         assertEquals(4, accept.model)
         assertEquals(1, accept.then.size)
         assertEquals(1, accept.reject.size)
-        assertEquals(menu, Registry.format.decode(Registry.format.encode(menu, emptyList())))
+        assertEquals(menu, Registry.format.decode(Registry.format.encode(menu, [])))
     }
 
     @Test
-    fun anItemTakesNothingUnlessItSaysSo() {
+    fun `an item takes nothing unless it says so`() {
         assertNull(Item("stone", slot = 0).accept)
     }
 
     @Test
-    fun anAcceptNeedsActionsAndASaneAmount() {
-        assertFailsWith<IllegalArgumentException> { Accept(emptyList()) }
-        assertFailsWith<IllegalArgumentException> { Accept(listOf(Actions.Close), amount = 0) }
-        assertFailsWith<IllegalArgumentException> { Accept(listOf(Actions.Close), amount = 100) }
-        assertEquals(1, Accept(listOf(Actions.Close)).amount)
+    fun `an accept needs actions and a sane amount`() {
+        assertFailsWith<IllegalArgumentException> { Accept([]) }
+        assertFailsWith<IllegalArgumentException> { Accept([Actions.Close], amount = 0) }
+        assertFailsWith<IllegalArgumentException> { Accept([Actions.Close], amount = 100) }
+        assertEquals(1, Accept([Actions.Close]).amount)
     }
 
     @Test
-    fun whatIsPutOffRunsInOrderAndOnlyWhileADepositGoesOn() {
+    fun `what is put off runs in order and only while a deposit goes on`() {
         val deferred = Deferred()
         val id = UUID.randomUUID()
         val log = mutableListOf<String>()
@@ -74,7 +72,7 @@ class Deposits {
     }
 
     @Test
-    fun aDepositInsideAnotherWaitsForTheOutermost() {
+    fun `a deposit inside another waits for the outermost`() {
         val deferred = Deferred()
         val id = UUID.randomUUID()
         val log = mutableListOf<String>()
@@ -90,7 +88,7 @@ class Deposits {
     }
 
     @Test
-    fun aPlaceholderIsAPercentNameOrAnArgument() {
+    fun `a placeholder is a percent name or an argument`() {
         assertTrue(hasPlaceholder("%player_name%"))
         assertTrue(hasPlaceholder("{want}"))
         assertTrue(hasPlaceholder("a {x} b"))
@@ -100,39 +98,38 @@ class Deposits {
     }
 
     @Test
-    fun anInitialTextThatCantFitIsRefusedUnlessItIsATemplate() {
+    fun `an initial text that can't fit is refused unless it is a template`() {
         assertFailsWith<IllegalArgumentException> { Social.Input("?", [Actions.Close], initial = "too long", maxLength = 5) }
         Social.Input("?", [Actions.Close], initial = "fits", maxLength = 5)
         Social.Input("?", [Actions.Close], initial = "{player} was here", maxLength = 5)
     }
 
     @Test
-    fun aMenuAndItsItemsAreEqualWithTheSameAccept() {
-        val item = Item("air", slot = 4, accept = Accept(listOf(Actions.Close)))
+    fun `a menu and its items are equal with the same accept`() {
+        val item = Item("air", slot = 4, accept = Accept([Actions.Close]))
         assertEquals(Menu("T", items = mapOf("a" to item)), Menu("T", items = mapOf("a" to item.copy())))
     }
 
     @Test
-    fun theItemIsTakenBeforeTheActionsRunSoTheyCannotGiveItBack() {
+    fun `the item is taken before the actions run so they cannot give it back`() {
         val log = mutableListOf<String>()
-        val ok = reserving(take = { "diamond".also { log += "take" } }, restore = { log += "restore $it" }) {
+        assertTrue(reserving(take = { "diamond".also { log += "take" } }, restore = { log += "restore $it" }) {
             // Whatever the actions do (close the window, move the stack), the item is already gone.
             log += "run"
             true
-        }
-        assertTrue(ok)
+        })
         assertEquals(listOf("take", "run"), log)
     }
 
     @Test
-    fun anItemThatCannotBeTakenRunsNothing() {
+    fun `an item that cannot be taken runs nothing`() {
         var ran = false
         assertFalse(reserving(take = { null }, restore = { error("nothing to give back") }) { ran = true; true })
         assertFalse(ran, "no reward for an item that is not there")
     }
 
     @Test
-    fun anItemIsGivenBackWhenTheActionsAbortOrFail() {
+    fun `an item is given back when the actions abort or fail`() {
         val back = mutableListOf<String>()
         assertFalse(reserving(take = { "gold" }, restore = { back += it }) { false })
         assertEquals(listOf("gold"), back)

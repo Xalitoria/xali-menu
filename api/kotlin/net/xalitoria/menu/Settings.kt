@@ -1,5 +1,7 @@
 package net.xalitoria.menu
 
+import kotlin.math.truncate
+
 /**
  * The keys of an action or condition as they are written in a menu file, next to its `type`, for the [ActionType] or
  * [ConditionType] that builds it. A value of the wrong kind reads as absent, the way a missing one does; the numbers
@@ -40,7 +42,7 @@ class Settings(val values: Map<String, Any?>) {
         is Byte, is Short, is Int, is Long -> (value as Number).toLong()
         is Number -> {
             val d = value.toDouble()
-            if (d.isFinite() && d == kotlin.math.truncate(d) && d >= Long.MIN_VALUE.toDouble() && d < 9223372036854775808.0) d.toLong() else null
+            if (d.isFinite() && d == truncate(d) && d >= Long.MIN_VALUE.toDouble() && d < 9223372036854775808.0) d.toLong() else null
         }
         is String -> value.trim().toLongOrNull()
         else -> null
@@ -81,9 +83,9 @@ class Settings(val values: Map<String, Any?>) {
     /** The texts at [key]: a list's, or a single text as a list of one; empty if there are none. */
     @JvmName("getStrings")
     fun strings(key: String): List<String> = when (val value = values[key]) {
-        null, is Map<*, *> -> emptyList()
+        null, is Map<*, *> -> []
         is List<*> -> value.filter { it != null && it !is Map<*, *> && it !is List<*> }.map { it.toString() }
-        else -> listOf(value.toString())
+        else -> [value.toString()]
     }
 
     /** The object at [key], such as `reward { points = 3 }`. */

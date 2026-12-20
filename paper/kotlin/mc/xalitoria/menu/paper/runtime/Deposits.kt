@@ -118,18 +118,21 @@ class Deposits(private val plugin: XaliMenu) {
         val stack = offer.stack() ?: return false
         val id = ctx.player.uniqueId
         settling.begin(id)
+        var accepted = false
         try {
             val given = ctx.with(mapOf("item" to stack.type.key.key, "amount" to accept.amount.toString()))
             val reserved = stack.clone().also { it.amount = accept.amount }
-            return reserving(
+            accepted = reserving(
                 take = { reserved.takeIf { offer.take(accept.amount) } },
                 restore = { offer.restore(it) },
                 run = { plugin.actions.settle(accept.then, given) },
             )
+            return accepted
         } finally {
-            // Each on its own, so that one that fails neither changes what the offer came to nor keeps the others from running.
-            for (task in settling.end(id)) {
-                runCatching(task).onFailure { plugin.logger.warning("A menu opened by '${ctx.menu}' after its item was taken failed: ${it.message}") }
+            val deferred = settling.end(id)
+            if (accepted) {
+                // Each on its own, so that one that fails neither changes what the offer came to nor keeps the others from running.
+                for (task in deferred) runCatching(task).onFailure { plugin.logger.warning("A menu opened by '${ctx.menu}' after its item was taken failed: ${it.message}") }
             }
         }
     }
@@ -158,8 +161,8 @@ class Deferred {
 
     /** Ends [id]'s deposit, the innermost first. @return what was kept, in order, once the outermost has ended; nothing before */
     fun end(id: UUID): List<() -> Unit> {
-        val deposit = going[id] ?: return emptyList()
-        if (--deposit.depth > 0) return emptyList()
+        val deposit = going[id] ?: return []
+        if (--deposit.depth > 0) return []
         going.remove(id)
         return deposit.tasks
     }
