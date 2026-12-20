@@ -15,7 +15,7 @@
 
 - **Node.js and npm** (to run mineflayer, which `setup.sh` installs into `$XM_DIR/bot`) and **Python 3** (used by `bot/nbt.py`).
 - **`JAVA_HOME`** pointing at a valid JDK. If unset or invalid, `setup.sh` falls back to `/opt/openjdk-bin-25`, so export `JAVA_HOME` first.
-- **A dev server in `run/folia`** (see the [root README](../../README.md#dev-servers)): `setup.sh` copies its Folia jar and libraries.
+- **A dev server in `run/folia`** (see [Dev Servers and Publishing](../../xali-gradle/wiki/Dev-Servers-and-Publishing.md)): `setup.sh` copies its Folia jar and libraries.
 
 ### Setting up
 
@@ -82,9 +82,9 @@ To test a plugin other than XaliMenu, copy its newest jar from `build/libs/<modu
 | `bot/props.js` | `i` (`/xi`) | Gives one item for every item property; inspect the saved player data afterward with `python3 bot/nbt.py <server>/world/players/data/<uuid>.dat` (Folia has no `/data` command for entities). |
 | `bot/complete.js` | `a` (`/xa`) | Tests tab completion of menu `args` from `complete` (`@players`, fixed words, and trailing `...` arguments). |
 | `bot/addon.js` | `e` (`/xe`) | Tests a custom addon activator from `addon/XmDemo.java` (`XM_ADDON=1`): `/xmwave` fires it with values, testing matching, gates, `cancel`, and rejected keys. |
-| `bot/namespaces.js` | `menus/shop/` and `XmDemo` | Tests [namespaces](../README.md#namespaces) (`XM_ADDON=1`, `op Tester`): tab completion, nested folders (`shop/deeper:more`), plugin folders (`xmdemo:greeting`), bare names, letter casing, missing namespaces, and `/xmenu list`. |
+| `bot/namespaces.js` | `menus/shop/` and `XmDemo` | Tests [namespaces](../wiki/Menu-Format.md#namespaces) (`XM_ADDON=1`, `op Tester`): tab completion, nested folders (`shop/deeper:more`), plugin folders (`xmdemo:greeting`), bare names, letter casing, missing namespaces, and `/xmenu list`. |
 | `bot/extension.js` | `x` (`/xx`) | Tests `extension/DemoExtension.java` (`XM_EXTENSION=1`): `demo:join` activator, `demo:papi` condition, `demo:say` action, `/xmenu extensions` status/info/reload, and clean failure when the jar is removed. |
-| `bot/essentials.js`, `bot/kits.js` | `essentials:*`, `kits:*` | Tests the [EssentialsX extensions](../../menu-ext/README.md#essentials) and their shipped menus (`XM_ESSENTIALS=<jar>`; `op Tester` for admin checks, `node bot/kits.js nonop` for permission gates). |
+| `bot/essentials.js`, `bot/kits.js` | `essentials:*`, `kits:*` | Tests the [EssentialsX extensions](../../menu-ext/wiki/EssentialsX-Extension.md) and their shipped menus (`XM_ESSENTIALS=<jar>`; `op Tester` for admin checks, `node bot/kits.js nonop` for permission gates). |
 | `bot/layout.js` | `l` (`/xl`) | Tests a menu `matrix` (`cells` and `map`) and checks the item in every slot. |
 | `bot/npc.js` | `n` (`/xn`) | Tests FancyNpcs `npc` activators by spawning an NPC and left/right-clicking it (`XM_PLUGINS=FancyNpcs`). |
 | `bot/skin.js` | `s` (`/xs`) | Tests `skin` and `skin-reset` with SkinsRestorer (`XM_PLUGINS=SkinsRestorer`), including missing skins. |
@@ -108,4 +108,4 @@ The test menus live in `menus/`. `i.conf` includes one intentional error so `/xm
 
 - [XaliMenu](../README.md) — the plugin these scripts test
 - [Web editor](../editor/README.md) and [relay](../relay/README.md) — exercised by `bot/editor.js` and `bot/relay.js`
-- [Root README](../../README.md#dev-servers) — how the shared dev servers are set up
+- [Dev Servers and Publishing](../../xali-gradle/wiki/Dev-Servers-and-Publishing.md) — how the shared dev servers are set up
