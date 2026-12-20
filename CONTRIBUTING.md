@@ -1,87 +1,93 @@
 # Contributing to XaliMenu
 
-This file describes how the code is laid out, how to add the common kinds of feature, how to test a change, and the style
-for documentation comments. For what the plugin does, see `README.md`. For the work done and left, see `PLAN.md`.
+This guide explains how the codebase is organized, how to add new features, how to test your changes, and how to write documentation comments. For user documentation, see [`README.md`](README.md). For remaining work and roadmap items, see [`PLAN.md`](PLAN.md).
 
 ## Layout
 
-The project has two modules.
+The project has three modules:
 
 | Module | Contains |
 |---|---|
-| `api` | What addons and the menu files are made of: the `Action`, `Condition`, `Catalog` interfaces, `XaliMenuApi`, and the menu model in `model/` (`Menu`, `Item`, `Gate`, `Activator`, ...). It does not depend on the server, except for Bukkit types. |
-| `paper` | The plugin. It implements the API and runs menus on Paper and Folia. |
-| `editor` | The web editor (`web/`, static files for GitHub Pages) and the code that writes its `schema.json` from the plugin's classes and comments. See `editor/README.md`. |
+| `api` | Public interfaces for addons and menu files: `Action`, `Condition`, `Catalog`, `XaliMenuApi`, `MenuExtension`, and the menu model in `model/` (`Menu`, `Item`, `Gate`, `Activator`, and more). Depends only on Bukkit/Adventure types, not the server implementation. |
+| `paper` | The Paper and Folia plugin. Implements the API and runs menus in-game. |
+| `editor` | The static web editor (`web/`, hosted on GitHub Pages) and the schema generator that builds `web/schema.json` from the plugin's classes and KDoc comments. See [`editor/README.md`](editor/README.md). |
 
-The packages of `paper`, under `mc.xalitoria.menu.paper`:
+Packages inside `paper`, under `mc.xalitoria.menu.paper`:
 
 | Package | Contains |
 |---|---|
-| `action`, `condition`, `catalog` | The built-in actions, conditions and catalogs. One file per group, one class per type. |
-| `runtime` | Everything that happens while a menu is open: `MenuManager` (loading and opening), `MenuView` (one open menu), `ItemFactory` (items), `Gates`, `Activators` and `ActivatorListener`, `Context`. |
-| `format` | Reading and writing menu files (HOCON). |
-| `api` | The implementation of `XaliMenuApi` and the registry of types, including what other plugins and extensions add. |
-| `extension` | Extensions: the jars of `plugins/XaliMenu/extensions` (`Extensions`, which holds the rules and runs without a server), their class loader and `PluginHost`, the server behind them. The API is `MenuExtension` and `ExtensionContext` in `api`. |
-| `command` | `/xmenu`, `/xmenu variable` and the commands that open menus. |
-| `config`, `variable` | `config.yml`, `messages.yml`, and the variable store with its SQL and file backends. |
-| `hook` | One class per other plugin that is used: Vault, SkinsRestorer, WorldGuard, FancyNpcs, HeadDatabase. |
-| `deluxemenus` | The importer for DeluxeMenus files. |
+| `action`, `condition`, `catalog` | Built-in actions, conditions, and catalogs (one file per group, one class per type). |
+| `runtime` | Everything that happens while a menu is open: `MenuManager` (loading and opening), `MenuView` (one open window), `ItemFactory` (building items), `Gates`, `Activators`, `ActivatorListener`, `Context`, `Clients`, `Deposits`, `Anvils`, `MenuClicks`, and `MenuListener`. |
+| `bedrock` | Bedrock Edition client detection, Cumulus form planning, and form rendering (`BedrockBridge`, `BedrockPlanner`, `BedrockForms`, `ClientProfile`). |
+| `screen` | Packet overlays drawn in the player's own inventory (`Screens`, `PacketEventsBackend`, `ProtocolLibBackend`). |
+| `format` | Reading and writing HOCON menu files and validating them against the schema. |
+| `api` | Implementation of `XaliMenuApi` and the registry for built-in, addon, and extension types. |
+| `extension` | Extension loader for jars in `plugins/XaliMenu/extensions` (`Extensions` rules, class loader, and `PluginHost`). The public API is `MenuExtension` and `ExtensionContext` in `api`. |
+| `editor` | Server-side web editor HTTP endpoint, encrypted relay client, IP and security checks (`EditorGuard`), and held edits. |
+| `command` | `/xmenu`, `/xvar`, `/xvarp`, and the dynamic commands that open menus. |
+| `config`, `variable` | `config.yml`, `language/<language>.yml`, and the variable stores (memory, SQLite, and MySQL/MariaDB). |
+| `hook` | Integration hooks for optional plugins: Vault (economy and permissions), SkinsRestorer, WorldGuard, FancyNpcs, HeadDatabase, ItemsAdder, Nexo, Floodgate/Geyser (Bedrock), and ViaVersion. |
+| `deluxemenus` | Importer for DeluxeMenus YAML files. |
+| `util` | Small internal helpers for text formatting and Kotlin `Flow` utilities. |
 
-The plugin side of the editor is in `paper/.../editor`. After a change to the menu model, a built-in action or condition, or a comment on either, run `./gradlew :menu:editor:schema`; `:menu:editor:test` fails when `editor/web/schema.json` is out of date. Then run `node editor/tools/reference.mjs` (from `menu/`) to write `REFERENCE.md`, the page of every key; `node --test editor/web/test/` fails when it is out of date too. Commit both with the change.
+Whenever you change the menu model, a built-in action/condition/catalog, or a KDoc comment on any of them:
 
-Tests are in `paper/test`, `api/test` and `editor/test`; the page has its own in `editor/web/test`, run with `node --test`. Menus and bots for testing on a real server are in `live/`.
+1. Run `./gradlew :menu:editor:schema` to update `editor/web/schema.json` (`:menu:editor:test` fails if it is stale).
+2. Run `node editor/tools/reference.mjs` from `menu/` to regenerate [`REFERENCE.md`](REFERENCE.md) (`node --test editor/web/test/` fails if it is stale).
+3. Commit both updated files alongside your code changes.
+
+Unit tests live in `paper/test`, `api/test`, and `editor/test`. Web editor tests live in `editor/web/test` (run with `node --test`). Live server tests live in [`live/`](live/README.md).
 
 ## Adding a feature
 
-An action, a condition or a catalog:
+> [!IMPORTANT]
+> **Always use `kotlinx.serialization` for JSON and HOCON—never raw maps.** Menu files decode into typed model classes, editor/plugin wire traffic uses the `@Serializable` classes in `paper/.../editor/Wire.kt`, and `schema.json` uses `SchemaFile` in `editor`. Add a typed class there instead of using `mapOf` or casting `unwrapped()`.
 
-**JSON and HOCON go through kotlinx.serialization, never through maps.** A menu file is read into the model; what the editor and the plugin say to each other is the `@Serializable` classes of `paper/.../editor/Wire.kt` (a request is read into one, a reply is written from one); `schema.json` is `SchemaFile` in the editor module. A new route or field is a class there, not a `mapOf` or a cast of `unwrapped()`.
+### Adding an action, condition, or catalog
 
-1. Add a `@Serializable` class with a `@SerialName` to the file of its group. The `type` of the menu file is the serial name.
-2. Register it in the `register` function of that file.
-3. Add a test that reads it from HOCON and writes it back (see `paper/test/MoreActions.kt`).
-4. Add a row to the matching table in `README.md`.
+1. Add a `@Serializable` class with a `@SerialName` to the matching group file. The `@SerialName` becomes the `type` written in menu files.
+2. Register the class in that file's `register` function.
+3. Add a round-trip test that reads it from HOCON and writes it back (see `paper/test/MoreActions.kt`).
+4. Add a row to the matching table in [`README.md`](README.md).
 
-An item property:
+### Adding an item property
 
-1. Add the field to `Item` in `api` with a KDoc comment. A number has its limits with `@Within(min, max)` (the plugin's check and the editor's boxes use it); a number or a switch that may follow a placeholder is a ``DynamicInt` or `DynamicBoolean``.
-2. Apply it in `ItemFactory.construct` and report wrong values in `ItemFactory.validate`.
-3. Add it to `paper/test/ItemProperties.kt` and `live/menus/i.conf`. `./gradlew :menu:editor:schema` then shows it in the editor's form; `ConfigCheck` fails if a menu that ships with the plugin gets a warning.
+1. Add the field to `Item` in `api` with a KDoc comment. Add `@Within(min, max)` for numeric limits (used by both plugin checks and the editor's input boxes). For numbers or switches that can accept placeholders, use `DynamicInt` or `DynamicBoolean`.
+2. Apply the property in `ItemFactory.construct` and report invalid values in `ItemFactory.validate`.
+3. Add coverage in `paper/test/ItemProperties.kt` and `live/menus/i.conf`. Run `./gradlew :menu:editor:schema` so the editor form picks it up (`ConfigCheck` fails if any shipped menu produces a warning).
 
-An activator:
+### Adding an activator
 
-1. Add a subclass of `Activator` and a list in `ActivatorIndex`.
-2. Add a pure `matches` function in `Activators.kt`, and call it from `ActivatorListener`.
-3. Add a case in `MenuManager.activatorProblems`.
+1. Add a subclass of `Activator` and a list for it in `ActivatorIndex`.
+2. Add a pure `matches` helper in `Activators.kt` and call it from `ActivatorListener`.
+3. Add validation handling in `MenuManager.activatorProblems`.
 
 ## Testing
 
-Run the unit tests from the root of the workspace:
+Run the unit tests from the workspace root:
 
 ```console
 user $ ./gradlew :menu:api:test :menu:paper:test
 ```
 
-Unit tests cannot show what a real server does. For a change that touches the game, also run it with the bot, see
-`live/README.md`. Fix what the test finds before the change is committed.
+Unit tests cannot verify everything a real server does. For changes that affect gameplay, packets, or inventory clicks, also run the bot tests in [`live/README.md`](live/README.md) and fix any issues before committing.
 
 ## Documentation comments
 
-Write KDoc in the style of the Gentoo wiki: short, factual and neutral.
+Write KDoc in the style of the Gentoo wiki: short, factual, and neutral.
 
-- Document every public class, function and property, except where the name says everything.
-- Start with what the thing is or does. Use the present tense: "Returns the slot", not "Will return the slot".
-- Write full sentences with an ending period. Use sentence case, not title case.
-- Use the third person. Do not use "we", "I" or "you" except in an instruction to the reader of an API ("Register the type in `onEnable`").
-- Do not use contractions: write "does not", not "doesn't".
-- Do not use words that judge or sell: "simply", "just", "easy", "powerful", "obviously", "of course".
-- Prefer one idea per sentence. Put the exceptions after the rule, in the next sentence.
-- Name the unit of a number: ticks, slots, blocks, milliseconds.
-- Put keys, values, commands and code in backticks. Link other declarations with `[Name]`.
-- Say what happens on failure when it is not obvious.
-- Keep code comments (`//`) for the reason of a line, not for what it does.
+- Document every public class, function, and property unless its name already says everything.
+- Start with what the symbol is or does in the present tense ("Returns the slot", not "Will return the slot").
+- Write full sentences ending with a period, in sentence case (not Title Case).
+- Use the third person. Only use "you" when giving direct instructions to an API user ("Register the type in `onEnable`").
+- Avoid contractions in KDoc ("does not", not "doesn't").
+- Avoid hype or filler words ("simply", "just", "easy", "powerful", "obviously", "of course").
+- Put one idea per sentence, and put exceptions in the next sentence.
+- Always name the unit of a number: ticks, slots, blocks, milliseconds.
+- Wrap keys, values, commands, and code in backticks, and link related symbols with `[Name]`.
+- Explain what happens on failure when it is not obvious.
+- Use inline comments (`//`) to explain *why* something is done, not *what* the line does.
 
 ## Version control
 
-The repositories of the workspace use jj. Commit when a step works and its tests pass. A commit message states what the commit
-does in one line, in the imperative: "Menu: add the tool item component".
+Repositories in this workspace use Jujutsu (`jj`). Commit once a step works and its tests pass, using a one-line imperative message: `Menu: add the tool item component`.

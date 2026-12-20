@@ -1,21 +1,21 @@
 # Live tests
 
-**The live tests** show what the unit tests cannot: the plugin on a real Folia server, with a bot (mineflayer) as the player. Nothing here
-runs in `./gradlew test`; it is for checking a change by hand, and for finding what a mock would have hidden.
+**The live tests** run XaliMenu on a real Folia (or Paper) server with a Node.js Minecraft bot (mineflayer) acting as the player. They do not run during `./gradlew test`. Use them by hand to verify changes that unit tests and mocks cannot catch.
 
 ## Contents
 
-- [Installation](#installation)
-- [Usage](#usage): [The scripts](#the-scripts)
+- [Installation](#installation): [Requirements](#requirements), [Setting up](#setting-up)
+- [Usage](#usage): [Setup variables](#setup-variables), [Bot variables](#bot-variables), [The scripts](#the-scripts)
 - [Why the setup is odd](#why-the-setup-is-odd)
+- [See also](#see-also)
 
 ## Installation
 
 ### Requirements
 
-- Node.js and npm (for mineflayer, which `setup.sh` installs into `$XM_DIR/bot`) and Python 3 (`bot/nbt.py`).
-- `JAVA_HOME` pointing at a JDK that exists. `setup.sh` falls back to `/opt/openjdk-bin-25` when it does not, so export it first.
-- A dev server in `run/folia` (see the [root README](../../README.md#dev-servers)): its Folia jar and libraries are copied.
+- **Node.js and npm** (to run mineflayer, which `setup.sh` installs into `$XM_DIR/bot`) and **Python 3** (used by `bot/nbt.py`).
+- **`JAVA_HOME`** pointing at a valid JDK. If unset or invalid, `setup.sh` falls back to `/opt/openjdk-bin-25`, so export `JAVA_HOME` first.
+- **A dev server in `run/folia`** (see the [root README](../../README.md#dev-servers)): `setup.sh` copies its Folia jar and libraries.
 
 ### Setting up
 
@@ -28,68 +28,84 @@ user $ menu/live/server.sh stop
 
 ## Usage
 
-Set these before `setup.sh` (and `server.sh`):
+The test server runs in offline mode (no Mojang authentication) and is meant to be thrown away after testing. Do not pipe a bot's output into `head`—closing the pipe stops the bot early.
+
+### Setup variables
+
+Set these environment variables before running `setup.sh` (and `server.sh`):
 
 | Variable | Default | Effect |
 |---|---|---|
-| `XM_DIR` | `/tmp/xm-live` | Where everything is put. |
-| `XM_PORT` | `25599` | The port the server uses. |
-| `XM_PAPER=<jar>` | the dev server's Folia | Run a Paper server instead (DeluxeMenus and some others do not support Folia). |
-| `XM_PLUGINS="Name ..."` | none | Copy plugins of the dev server by the start of their jar name. |
-| `XM_RELAY=<url>` | none | The relay of `/xmenu share`. |
-| `XM_EDITOR=1` | off | Turn the web editor's endpoint on. `XM_EDITOR_PORT`, `XM_EDITOR_PACK` (a pack zip) and `XM_GLYPHS` (a Nexo glyphs folder) tune it; `/xmenu edit` then prints a link, and `curl` with its token tries the endpoint. |
-| `XM_ADDON=1` | off | Build and install `addon/XmDemo.java`, the demo plugin that adds an activator, `/xmsave` and the `/xmdump` the duplication bots assert on, and registers a folder of its own menus (`xmdemo:greeting`). |
-| `XM_EXTENSION=1` | off | Build `extension/DemoExtension.java`, an extension for PlaceholderAPI, into `plugins/XaliMenu/extensions/demo.jar`. |
-| `XM_ESSENTIALS=<jar>` | none | Install that EssentialsX jar (a Folia build on the Folia server), the jar of [`menu-ext/essentials`](../../menu-ext/README.md) (build it first with `scripts/xali build menu-ext --jar`) as `plugins/XaliMenu/extensions/essentials.jar` (which ships its own menus), and that module's bots. |
+| `XM_DIR` | `/tmp/xm-live` | Directory where the temporary server and bot files are placed. |
+| `XM_PORT` | `25599` | Port the test server listens on. |
+| `XM_PAPER=<jar>` | dev server's Folia | Run a Paper jar instead of Folia (needed for plugins like DeluxeMenus that do not support Folia). |
+| `XM_VERSION=<ver>` | newest Folia in `run/folia` | Pick a specific Folia version from `run/folia` (for example, `26.3`) instead of the newest one. |
+| `XM_PLUGINS="Name ..."` | none | Copy extra plugins from `run/folia/plugins` by jar filename prefix (for example, `"FancyNpcs SkinsRestorer"`). |
+| `XM_RELAY=<url>` | none | Sets `editor.relay.url` in `config.yml` for testing `/xmenu edit` and `/xmenu share` through a relay. |
+| `XM_EDITOR=1` | off | Turns on the direct HTTP web editor endpoint (`editor.enabled: true`). Tune with `XM_EDITOR_PORT` (default `8123`), `XM_EDITOR_PACK` (path to a pack zip), and `XM_GLYPHS` (a Nexo or Oraxen glyphs folder). |
+| `XM_PACK_URL=<url>` | none | Sets `editor.pack-url` in `config.yml` to a public URL where a resource pack zip is hosted. |
+| `XM_ADDON=1` | off | Builds and installs `addon/XmDemo.java`, a demo Java plugin that adds an activator, `/xmsave`, `/xmdump` (used by the duplication bots), and its own menu folder (`xmdemo:greeting`). |
+| `XM_EXTENSION=1` | off | Builds `extension/DemoExtension.java` (a PlaceholderAPI extension) into `plugins/XaliMenu/extensions/demo.jar`. |
+| `XM_ESSENTIALS=<jar>` | none | Installs the given EssentialsX jar (use a Folia build on Folia), the [`menu-ext/essentials`](../../menu-ext/README.md) jar (build it first with `scripts/xali build menu-ext --jar`) as `plugins/XaliMenu/extensions/essentials.jar`, and its bot scripts. |
 
-The server is offline-mode and meant to be thrown away. Do not pipe a bot into `head`: closing the pipe ends it early.
+### Bot variables
+
+Some bot scripts accept extra environment variables when you run them:
+
+| Variable | Used by | Default | Effect |
+|---|---|---|---|
+| `XM_MODES` | `bot/clicks.js` | `survival,creative` | Comma-separated game modes to test. |
+| `XM_ONLY` | `bot/hacked.js` | all parts | Comma-separated list of test parts to run. |
+| `XM_VERSIONS` | `bot/legacy.js` | `1.8.9,1.12.2,1.16.5,1.17.1,1.21.4,26.1` | Comma-separated Minecraft client versions to test through ViaVersion. |
+| `XM_MENUS` | `bot/legacy.js`, `bot/compare.js` | `xdupe,xdupea,xp` (legacy); `basics_menu,advanced_menu,requirements_menu` (compare) | Comma-separated menu commands or names to test. |
+| `XM_MODE` | `bot/inventory.js` | `run` | Set to `saved` to save player data while the overlay menu is open (`XM_ADDON=1`) and verify only real items are written to disk. |
+| `XM_OP` | `bot/compare.js` | op `Tester` | Set to `false` to deop `Tester` instead of opping it before comparing DeluxeMenus and XaliMenu. |
+| `XM_READONLY` | `bot/relay.js` | off | Set to `1` to run `/xmenu share readonly` and verify saves are refused. |
+| `XM_WEB` | `bot/relay.js` | `../../editor/web` | Path to `menu/editor/web` when running `relay.js` from the copied `$XM_DIR/bot` folder. |
 
 ### The scripts
 
-To test another plugin than XaliMenu, copy its jar (the newest in `build/libs/<module>/`) into `$XM_DIR/server/plugins`
-before `server.sh start`, and write a bot in `bot/`.
+To test a plugin other than XaliMenu, copy its newest jar from `build/libs/<module>/` into `$XM_DIR/server/plugins` before running `server.sh start`, and add a bot script in `bot/`.
 
-| Script | Menu | Shows |
+| Script | Menu | What it tests |
 |---|---|---|
-| `bot/clicks.js` | `dupe`, `dupea` | The [click matrix](../DUPLICATION.md#test-matrix) as hand-made packets, in survival and creative: nothing moves, and only the five button clicks run anything (`XM_ADDON=1` at setup, as for the next two). |
-| `bot/hacked.js` | `dupe`, `dupea`, `dupepages`, `lectern`, `p` | What a [modified client](../DUPLICATION.md#modified-clients) does: click floods, leaving with clicks in flight, a hidden button, a window kept across a reload, a failing action in a slot that takes an item, the lectern's button, creative echoes. `XM_ONLY=<part,...>`; `p` needs PacketEvents or ProtocolLib. |
-| `bot/legacy.js` | `dupe`, `dupea`, `p` | Clients 1.8.9 to current: after each gesture the server is unchanged and the client sees what it holds. Needs ViaVersion, ViaBackwards and ViaRewind (`XM_PLUGINS="ProtocolLib ViaVersion ViaBackwards ViaRewind"`). `XM_VERSIONS`, `XM_MENUS`. |
-| `bot/act.js` | `t` (`/xt`) | The actions: items given, taken by name and cleared, potion, teleport, game mode, health and food, levels, title, boss bar, book, particle, `run-for`, `random` and the chat `input` prompt with its timeout and cancel word. |
-| `bot/text.js` | `u` (`/xu`) | The text `input`: an anvil (invalid and valid names, leaving it, the timeout, nothing can be taken out of it) and a dialog (the packet, an invalid reply, a valid one, the cancel button and the timeout), answered by the bot with the packets a client sends. With ViaVersion in the server's plugins the client's version is read. |
-| `bot/deposit.js` | `d` (`/xd`) | Slots that take an item (`accept`): the cursor's item 2 at a time and the last 1 refused, another item refused, a payment that aborts and one that doesn't, shift-click from the inventory, and the inventory after the menu is closed. |
-| `bot/cond.js` | `c` (`/xc`) | The conditions, by which items `view` leaves in the menu after each change of state: free slots, held item, game mode, cooldowns and variables. |
-| `bot/livevars.js` | `v` (`/xv`) | An open menu with no `refresh` that names variables follows them: set, increase and remove from the console (global and personal) and a burst; an `update` item shows each at once, one that is not marked does not. Needs PlaceholderAPI and `op Tester`. |
-| `bot/inventory.js` | `p` (`/xp`) | A menu that draws in the player's own inventory (needs PacketEvents or ProtocolLib in the server's plugins): what is drawn over items given first, a click on a drawn slot (runs its action) and elsewhere (nothing moves), an `update` item following a variable, a `view` gate (creative mode), and the real items back on close. `XM_MODE=saved` leaves the menu open after `/xmsave` (from `XM_ADDON=1`) so that the saved player data can be read: it must hold the real items, never the menu's. |
-| `bot/inventory-rejoin.js` | `p` (`/xp`) | The same menu: gives a known inventory, clicks and picks up and shift-clicks real items while it is open, closes, and compares the inventory with the one before, as the client sees it and after joining again (what the server really holds). Prints `SAME` when nothing was lost or added. |
-| `bot/props.js` | `i` (`/xi`) | The item properties: it gives one item of every kind; then read the saved player data with `python3 bot/nbt.py <server>/world/players/data/<uuid>.dat` (Folia has no `/data` for entities). |
-| `bot/complete.js` | `a` (`/xa`) | Tab completion of a menu's `args` from its `complete` map: players, fixed words, the rest of the line. |
-| `bot/addon.js` | `e` (`/xe`) | An activator added by another plugin, `addon/XmDemo.java` (built with `XM_ADDON=1` at setup): `/xmwave` fires it with values; matching, a gate, `cancel`, and the keys it refuses. |
-| `bot/namespaces.js` | `menus/shop/` and `XmDemo`'s own menus | [Namespaces](../README.md#namespaces) (`XM_ADDON=1` at setup, `op Tester`): tab completion of ids, `shop:food` and `shop/deeper:more` from folders of `menus/`, `xmdemo:greeting` and `xmdemo/deep:inner` from the plugin's folder, a bare name that only one namespace has, another case, a namespace that is not there, and `/xmenu list`. |
-| `bot/extension.js` | `x` (`/xx`) | The extension `extension/DemoExtension.java` (`XM_EXTENSION=1` at setup): a listener of the extension fires its `demo:join` activator, which opens the menu when the bot joins; the `demo:papi` condition, which reaches a class of PlaceholderAPI from the extension's jar, decides which item is shown; the `demo:say` action runs on a click. Then `server.sh cmd xmenu extensions`, `info demo` and `reload` show the extension's state in `server.log`, and a menu that names `demo:` types fails to read once the jar is removed and reloaded. |
-| `bot/essentials.js`, `bot/kits.js` | `essentials:es`, `esw`, `esh`, `esk`, `kits:kits`, `kitpreview`, `kiteditor` | The [EssentialsX extensions](../../menu-ext/README.md#essentials), which ship their default menus automatically and whose bots in `menu-ext/essentials/live` are copied here by `XM_ESSENTIALS=<jar>` at setup (`op Tester` for the admin run; `node bot/kits.js nonop` tests the permission gates). |
-| `bot/layout.js` | `l` (`/xl`) | A menu `matrix` (`cells` + `map`): the item in every slot of the window. |
-| `bot/npc.js` | `n` (`/xn`) | FancyNpcs `npc` activators: creates an NPC and right- and left-clicks it (set up with `XM_PLUGINS=FancyNpcs`). |
-| `bot/skin.js` | `s` (`/xs`) | The `skin` and `skin-reset` actions with SkinsRestorer (`XM_PLUGINS=SkinsRestorer`): what it stores for the player after each, and a skin that does not exist. |
-| `bot/compare.js` | imported DeluxeMenus menus | Opens each menu with DeluxeMenus and with XaliMenu and prints what differs (items, names, lore, components, the chat from clicks). Needs `XM_PLUGINS=DeluxeMenus` on Paper (`XM_PAPER=<paper jar>`, DeluxeMenus does not support Folia) and `xmenu import deluxemenus` run first; `dm/compare_menu.yml` is a menu with most item options for it. |
-| `bot/region.js` | `r` (`/xr`) | WorldGuard: `region-enter` and `region-leave` activators and the `region` condition (`XM_PLUGINS="FastAsyncWorldEdit worldguard"` on Paper). |
-| `bot/editor.js` | none | Joins, prints the link of `/xmenu edit` (set up with `XM_EDITOR=1`, and `op Tester` from the console once it has joined) and stays online so that `curl` with the link's token can try the endpoint for a player who is on the server, such as `POST /v1/elements` with `{"catalog": {"type": "players"}}`. Ends when its stdin closes. |
-| `bot/nexo.js` | `nx` (`/xnx`) | Needs Nexo (its jar and folder copied into the server's plugins; in its `settings.yml` set `pack.dispatch.send_pre_join: false` and `mandatory: false`, since a bot cannot accept the pack). Opens the menu and prints the slots: items of Nexo with their `item_model`, a name, a count, and an item that does not exist (a barrier, with a warning in the log that says why and what it was probably meant to be). |
-| `bot/relay.js` | none | `/xmenu share` through the relay (`XM_RELAY=<url>` at setup, `node menu/relay/relay.js` running), then the page's side of the link (`editor/web/src/relay.js`): reads the menus, saves one, which is held; `/xmenu edits`, `apply` and `drop` are then run from the console. Needs `op Tester`. |
-| `bot/tools.js` | `c` | `/xmenu inspect`, `info`, `validate` and `reload <menu>` (the answers are in `server/server.log`). |
+| `bot/clicks.js` | `dupe`, `dupea` | Sends every gesture from the [click matrix](../DUPLICATION.md#test-matrix) as raw packets in survival and creative mode (`XM_MODES`). Verifies nothing moves and only the five button clicks run actions. Needs `XM_ADDON=1`. |
+| `bot/hacked.js` | `dupe`, `dupea`, `dupepages`, `lectern`, `p` | Simulates a [modified client](../DUPLICATION.md#modified-clients): click floods, disconnecting with clicks in flight, stale hidden buttons, reloads while open, failing deposit actions, lectern buttons, and creative echoes. Needs `XM_ADDON=1` (`p` also needs PacketEvents or ProtocolLib). |
+| `bot/legacy.js` | `dupe`, `dupea`, `p` | Tests older clients through ViaVersion, ViaBackwards, and ViaRewind (`XM_PLUGINS="ProtocolLib ViaVersion ViaBackwards ViaRewind"`). Checks that server state is unchanged and matches what the client sees. |
+| `bot/act.js` | `t` (`/xt`) | Tests built-in actions: give/take/clear items, potions, teleport, gamemode, health/food, levels, titles, boss bars, books, particles, `run-for`, `random`, and chat `input` prompts (including cancel word and timeout). |
+| `bot/text.js` | `u` (`/xu`) | Tests `input` prompts using raw client packets for both anvil menus and Java 1.21.6+ dialogs (invalid input, valid input, closing/canceling, timeout, and item safety). Add ViaVersion to test version detection. |
+| `bot/deposit.js` | `d` (`/xd`) | Tests `accept` deposit slots: taking 2 items at a time from the cursor, refusing the leftover 1, refusing wrong items, aborting vs succeeding actions, shift-click deposits, and inventory state after close. |
+| `bot/cond.js` | `c` (`/xc`) | Tests conditions (`free-slots`, `held-item`, `gamemode`, `cooldown`, variables) by checking which `view`-gated items appear after each state change. |
+| `bot/livevars.js` | `v` (`/xv`) | Tests automatic redraws when variables change from the console (no `refresh` needed): `update` items redraw immediately while static items do not. Needs PlaceholderAPI and `op Tester`. |
+| `bot/inventory.js` | `p` (`/xp`) | Tests drawing items in the player's own inventory (needs PacketEvents or ProtocolLib): clicking overlay slots vs real slots, variable updates, `view` gates, and restoring real items on close. Use `XM_MODE=saved` with `XM_ADDON=1` to inspect saved player data on disk. |
+| `bot/inventory-rejoin.js` | `p` (`/xp`) | Gives a known inventory, clicks and shift-clicks while an overlay menu is open, closes it, reconnects, and checks that the inventory matches both client-side and server-side (`SAME`). |
+| `bot/props.js` | `i` (`/xi`) | Gives one item for every item property; inspect the saved player data afterward with `python3 bot/nbt.py <server>/world/players/data/<uuid>.dat` (Folia has no `/data` command for entities). |
+| `bot/complete.js` | `a` (`/xa`) | Tests tab completion of menu `args` from `complete` (`@players`, fixed words, and trailing `...` arguments). |
+| `bot/addon.js` | `e` (`/xe`) | Tests a custom addon activator from `addon/XmDemo.java` (`XM_ADDON=1`): `/xmwave` fires it with values, testing matching, gates, `cancel`, and rejected keys. |
+| `bot/namespaces.js` | `menus/shop/` and `XmDemo` | Tests [namespaces](../README.md#namespaces) (`XM_ADDON=1`, `op Tester`): tab completion, nested folders (`shop/deeper:more`), plugin folders (`xmdemo:greeting`), bare names, letter casing, missing namespaces, and `/xmenu list`. |
+| `bot/extension.js` | `x` (`/xx`) | Tests `extension/DemoExtension.java` (`XM_EXTENSION=1`): `demo:join` activator, `demo:papi` condition, `demo:say` action, `/xmenu extensions` status/info/reload, and clean failure when the jar is removed. |
+| `bot/essentials.js`, `bot/kits.js` | `essentials:*`, `kits:*` | Tests the [EssentialsX extensions](../../menu-ext/README.md#essentials) and their shipped menus (`XM_ESSENTIALS=<jar>`; `op Tester` for admin checks, `node bot/kits.js nonop` for permission gates). |
+| `bot/layout.js` | `l` (`/xl`) | Tests a menu `matrix` (`cells` and `map`) and checks the item in every slot. |
+| `bot/npc.js` | `n` (`/xn`) | Tests FancyNpcs `npc` activators by spawning an NPC and left/right-clicking it (`XM_PLUGINS=FancyNpcs`). |
+| `bot/skin.js` | `s` (`/xs`) | Tests `skin` and `skin-reset` with SkinsRestorer (`XM_PLUGINS=SkinsRestorer`), including missing skins. |
+| `bot/compare.js` | imported DeluxeMenus | Opens menus in both DeluxeMenus and XaliMenu and prints differences. Needs Paper (`XM_PAPER=<paper jar>`), `XM_PLUGINS=DeluxeMenus`, and `/xmenu import deluxemenus` run first (`dm/compare_menu.yml` covers most options). |
+| `bot/region.js` | `r` (`/xr`) | Tests WorldGuard `region-enter`/`region-leave` activators and the `region` condition (`XM_PLUGINS="FastAsyncWorldEdit worldguard"` on Paper). |
+| `bot/editor.js` | none | Joins, runs `/xmenu edit` (`XM_EDITOR=1`, `op Tester`), prints the link, and stays online so `curl` can test endpoints like `POST /v1/elements` for a live player. Exits when stdin closes. |
+| `bot/nexo.js` | `nx` (`/xnx`) | Tests Nexo custom items (`item_model`, names, counts, and missing-item warnings). Copy Nexo into plugins and set `pack.dispatch.send_pre_join: false` and `mandatory: false` in Nexo's `settings.yml` so the bot is not kicked. |
+| `bot/relay.js` | none | Tests `/xmenu share` through a running `node menu/relay/relay.js` (`XM_RELAY=<url>`, `op Tester`) using the web editor's own `relay.js` client: reads menus, tests held saves (or `403` with `XM_READONLY=1`), and runs `/xmenu edits`, `apply`, and `drop`. |
+| `bot/tools.js` | `c` | Runs `/xmenu inspect`, `info`, `validate`, and `reload <menu>` (check `server/server.log` for output). |
 
-`menus/` has the menus these use; `i.conf` holds one item that is wrong on purpose, for `/xmenu validate`.
+The test menus live in `menus/`. `i.conf` includes one intentional error so `/xmenu validate` has something to report.
 
 ## Why the setup is odd
 
-- **mineflayer** knows protocol 775 (Minecraft 26.1) and the dev server's Folia speaks 776 (26.2), so `setup.sh` gives the 26.1
-  data the number 776 and joins as `26.1`. Packet warnings are noise (`hideErrors`).
-- The **plugin** asks the server for `com.xalitoria.util:paper` (and transitively `common` and `color`) at the version of the workspace, which may not be published yet. `setup.sh`
-  puts the jars the workspace just built into the server's library folder, where the loader finds them.
-- Item names from mineflayer are those of 26.1; the window title and custom names are right.
-- Kill the server with `server.sh stop`, never by pattern with `pkill -f`.
+- **Protocol patching:** Mineflayer speaks protocol 775 (Minecraft 26.1) while the dev Folia server speaks 776 (26.2). `setup.sh` maps the 26.1 protocol data to number 776 so the bot can join cleanly (`hideErrors` silences harmless packet warnings).
+- **Local `util` libraries:** XaliMenu downloads `com.xalitoria.util:paper` (plus `common`, `strings`, and `color`) at runtime using the workspace's version, which may not be published yet. `setup.sh` copies the freshly built workspace jars straight into the server's library folder so the loader finds them.
+- **Item names:** Mineflayer reports Minecraft 26.1 item names, while window titles and custom names match the server.
+- **Stopping the server:** Always stop the server with `server.sh stop`—never kill it with `pkill -f`.
 
 ## See also
 
 - [XaliMenu](../README.md) — the plugin these scripts test
-- [Web editor](../editor/README.md) and [relay](../relay/README.md) — the pieces `bot/editor.js` and `bot/relay.js` exercise
-- [Root README](../../README.md#dev-servers) — the dev servers
+- [Web editor](../editor/README.md) and [relay](../relay/README.md) — exercised by `bot/editor.js` and `bot/relay.js`
+- [Root README](../../README.md#dev-servers) — how the shared dev servers are set up
