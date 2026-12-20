@@ -44,7 +44,7 @@ Add `net.xalitoria.menu:api:0.15.1` as `compileOnly` (never shade it). See [Publ
 ## Subprojects & Contributor Docs
 
 - [`editor/`](editor/README.md) — web editor, schema generator, and reference builder
-- [`relay/`](relay/README.md) — Cloudflare Worker encrypted share relay
+- [`xali-web/relay`](https://github.com/Xalitoria/xali-web/tree/main/relay) — shared Cloudflare Worker & Node.js encrypted relay
 - [`live/`](live/README.md) — local Mineflayer integration harness
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`PLAN.md`](PLAN.md), [`DUPLICATION.md`](DUPLICATION.md)
 

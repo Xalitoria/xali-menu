@@ -220,7 +220,7 @@ bedrock:
 | `editor.pack` | `""` | Path to a resource pack `.zip`. Blank auto-detects Nexo, Oraxen, or ItemsAdder in that order. |
 | `editor.pack-url` | `""` | Public HTTPS URL of your resource pack (needs CORS headers — browser sharing rules that let `https://menu.xali.to` download the file). Blank checks Nexo or ItemsAdder for a hosted URL first. |
 | `editor.relay.url` | `"https://menu.xali.to/relay"` | Outbound encrypted relay URL for `/xmenu edit` and `/xmenu share`. Set to `""` to turn off. |
-| `editor.relay.token` | `""` | Optional secret token for a private self-hosted relay (`XM_RELAY_TOKEN`). |
+| `editor.relay.token` | `""` | Optional secret token for a private self-hosted relay (`XALI_RELAY_TOKEN`). |
 | `editor.relay.trust-ip` | `true` | Trusts browser IP info sent by an `https://` or local relay for `verify-ip`. Set `false` for untrusted third-party relays. |
 
 #### `editor.verify-ip` Modes

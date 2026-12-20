@@ -92,7 +92,7 @@ To test a plugin other than XaliMenu, copy its newest jar from `build/libs/<modu
 | `bot/region.js` | `r` (`/xr`) | Tests WorldGuard `region-enter`/`region-leave` activators and the `region` condition (`XM_PLUGINS="FastAsyncWorldEdit worldguard"` on Paper). |
 | `bot/editor.js` | none | Joins, runs `/xmenu edit` (`XM_EDITOR=1`, `op Tester`), prints the link, and stays online so `curl` can test endpoints like `POST /v1/elements` for a live player. Exits when stdin closes. |
 | `bot/nexo.js` | `nx` (`/xnx`) | Tests Nexo custom items (`item_model`, names, counts, and missing-item warnings). Copy Nexo into plugins and set `pack.dispatch.send_pre_join: false` and `mandatory: false` in Nexo's `settings.yml` so the bot is not kicked. |
-| `bot/relay.js` | none | Tests `/xmenu share` through a running `node menu/relay/relay.js` (`XM_RELAY=<url>`, `op Tester`) using the web editor's own `relay.js` client: reads menus, tests held saves (or `403` with `XM_READONLY=1`), and runs `/xmenu edits`, `apply`, and `drop`. |
+| `bot/relay.js` | none | Tests `/xmenu share` through a running `node web/relay/relay.js` (`XM_RELAY=<url>`, `op Tester`) using the web editor's own `relay.js` client: reads menus, tests held saves (or `403` with `XM_READONLY=1`), and runs `/xmenu edits`, `apply`, and `drop`. |
 | `bot/tools.js` | `c` | Runs `/xmenu inspect`, `info`, `validate`, and `reload <menu>` (check `server/server.log` for output). |
 
 The test menus live in `menus/`. `i.conf` includes one intentional error so `/xmenu validate` has something to report.

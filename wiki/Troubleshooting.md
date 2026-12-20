@@ -248,7 +248,7 @@ Set `editor.enabled: false` to use the built-in HTTPS relay (`https://menu.xali.
   ```
 
 - Behind Nginx or Caddy with direct HTTP, set `editor.trust-proxy: true` (and `editor.trust-cloudflare: true` only if all traffic comes through Cloudflare).
-- Behind a reverse proxy with self-hosted `relay.js`, set `XM_RELAY_TRUST_PROXY=1` on the relay and keep `editor.relay.trust-ip: true`.
+- Behind a reverse proxy with self-hosted `relay.js`, set `XALI_RELAY_TRUST_PROXY=1` on the relay and keep `editor.relay.trust-ip: true`.
 
 ### Resource Pack Fails to Load in the Web Editor
 

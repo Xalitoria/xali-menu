@@ -1,4 +1,4 @@
-// Part of the live tests of XaliMenu, see ../README.md. Needs the relay (`node menu/relay/relay.js`), a server set up with XM_RELAY=<its url>
+// Part of the live tests of XaliMenu, see ../README.md. Needs the relay (`node web/relay/relay.js`), a server set up with XM_RELAY=<its url>
 // and started with ../server.sh, and Tester as an operator (`server.sh cmd op Tester`). From the copy in the server's folder, XM_WEB is menu/editor/web.
 // Shares the editor with /xmenu share, then acts as the browser of the link (menu/editor/web/src/relay.js): reads the menus, saves one, which
 // must be held (or, with XM_READONLY=1 and /xmenu share readonly, refused); the console then lists, applies and drops edits, and the file is checked by the caller.

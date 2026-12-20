@@ -26,13 +26,13 @@ Run `:menu:editor:schema` and `node menu/editor/tools/reference.mjs` whenever yo
 | `web/schema.json` | Generated schema (do not edit by hand). |
 | `tools/reference.mjs`, `web/src/reference.js` | Generates [`../REFERENCE.md`](../REFERENCE.md) from `schema.json` (checked by `reference.test.js`). |
 | `web/src/` | Editor UI, HOCON parser/writer, validation (`check.js`), visual editors, Bedrock & Dialog previews. |
-| `web/src/shared/` | Synced from [`editor-core`](../../editor-core/README.md) via `scripts/xali sync --editor-core` (do not edit directly). |
+| `web/src/shared/` | Synced from [`xali-web/editor`](https://github.com/Xalitoria/xali-web/tree/main/editor) via `scripts/xali sync --web` (do not edit directly). |
 | `web/test/` | Node.js test suite (`node --test`). |
 
 ## See Also
 
 - [XaliMenu](../README.md) · [Web Editor and Relay](../wiki/Web-Editor-and-Relay.md)
-- [Relay](../relay/README.md) · [Live tests](../live/README.md) · [Shared editor-core](../../editor-core/README.md)
+- [Relay](https://github.com/Xalitoria/xali-web/tree/main/relay) · [Live tests](../live/README.md) · [Shared web editor engine](https://github.com/Xalitoria/xali-web/tree/main/editor)
 
 ## License
 

@@ -130,13 +130,13 @@ Menus registered by plugins or extensions (such as `xalicrates:history` or `kits
 
 ## Self-Hosting the Relay
 
-Want to run your own relay instead of `https://menu.xali.to/relay`? The source lives in [`relay/`](https://github.com/Xalitoria/xali-menu/tree/main/relay) and responds on `/s/...`, `/relay/s/...`, `/health`, and `/relay/health`.
+Want to run your own relay instead of `https://menu.xali.to/relay`? The source lives in [`xali-web/relay`](https://github.com/Xalitoria/xali-web/tree/main/relay) and responds on `/s/...`, `/relay/s/...`, `/health`, and `/relay/health`.
 
 ### Cloudflare Workers (Recommended)
 
 Deploy the serverless relay with zero idle cost using `worker.js` and `wrangler.toml`:
 
-1. Open `relay/wrangler.toml` and **remove or replace** Xalitoria's `menu.xali.to` and `crate.xali.to` routes with your own domain (or leave routes empty to use your `workers.dev` URL). Set `XM_RELAY_ORIGINS` (for example `https://menu.xali.to`) if you want to restrict which editor sites can connect.
+1. Open `relay/wrangler.toml` and **remove or replace** Xalitoria's `menu.xali.to` and `crate.xali.to` routes with your own domain (or leave routes empty to use your `workers.dev` URL). Set `XALI_RELAY_ORIGINS` (for example `https://menu.xali.to`) if you want to restrict which editor sites can connect.
 2. Log in, deploy, and test the health endpoint:
 
 ```bash
@@ -149,7 +149,7 @@ curl -i "https://my-relay.example.workers.dev/relay/health"
 3. Set `editor.relay.url` in `plugins/XaliMenu/config.yml` to your deployed relay URL (such as `https://my-relay.example.workers.dev/relay`). To make your relay private, set a secret token and put the exact same token in `editor.relay.token`:
 
 ```bash
-npx wrangler secret put XM_RELAY_TOKEN
+npx wrangler secret put XALI_RELAY_TOKEN
 ```
 
 ### Node.js
@@ -168,13 +168,13 @@ Run `relay.js` behind an HTTPS reverse proxy such as Caddy or Nginx, then point 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT`, `HOST` | `8787`, `127.0.0.1` | Listen port and bind address (`relay.js`). |
-| `XM_RELAY_TOKEN` | unset | Optional secret token required to open sessions (match in `editor.relay.token`). |
-| `XM_RELAY_ORIGINS` | any | Comma-separated allowed browser origins (for example `https://menu.xali.to`). |
-| `XM_RELAY_TRUST_PROXY` | `0` | Set to `1` behind a local reverse proxy so browser IPs forward for `editor.verify-ip`. |
-| `XM_RELAY_TRUST_CF` | `0` | Set to `1` alongside `XM_RELAY_TRUST_PROXY=1` only when all traffic arrives through Cloudflare. |
-| `XM_RELAY_RECONNECT_GRACE` | `10` | Seconds (`worker.js`) to wait after a brief plugin disconnect before returning `503`. |
+| `XALI_RELAY_TOKEN` | unset | Optional secret token required to open sessions (match in `editor.relay.token`). |
+| `XALI_RELAY_ORIGINS` | any | Comma-separated allowed browser origins (for example `https://menu.xali.to`). |
+| `XALI_RELAY_TRUST_PROXY` | `0` | Set to `1` behind a local reverse proxy so browser IPs forward for `editor.verify-ip`. |
+| `XALI_RELAY_TRUST_CF` | `0` | Set to `1` alongside `XALI_RELAY_TRUST_PROXY=1` only when all traffic arrives through Cloudflare. |
+| `XALI_RELAY_RECONNECT_GRACE` | `10` | Seconds (`worker.js`) to wait after a brief plugin disconnect before returning `503`. |
 
-See [relay/README.md](https://github.com/Xalitoria/xali-menu/blob/main/relay/README.md) and [editor/README.md](https://github.com/Xalitoria/xali-menu/blob/main/editor/README.md) for full self-hosting checklists.
+See [xali-web/relay/README.md](https://github.com/Xalitoria/xali-web/blob/main/relay/README.md) and [editor/README.md](https://github.com/Xalitoria/xali-menu/blob/main/editor/README.md) for full self-hosting checklists.
 
 <details>
 <summary>Contributor note: regenerating the editor schema and REFERENCE.md</summary>

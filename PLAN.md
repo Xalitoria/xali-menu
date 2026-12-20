@@ -1,6 +1,6 @@
 # XaliMenu plan
 
-Our goal is to match—and where practical, go beyond—AbstractMenus while keeping XaliMenu's kebab-case HOCON schema, Java-clean addon API, Folia-safe runtime, Bedrock form support, and web editor. Completed features are documented in [`README.md`](README.md), [`editor/README.md`](editor/README.md), [`relay/README.md`](relay/README.md), [`REFERENCE.md`](REFERENCE.md), and [`live/README.md`](live/README.md). This file tracks only what still remains.
+Our goal is to match—and where practical, go beyond—AbstractMenus while keeping XaliMenu's kebab-case HOCON schema, Java-clean addon API, Folia-safe runtime, Bedrock form support, and web editor. Completed features are documented in [`README.md`](README.md), [`editor/README.md`](editor/README.md), [`REFERENCE.md`](REFERENCE.md), and [`live/README.md`](live/README.md) (the shared relay lives in [`xali-web/relay`](https://github.com/Xalitoria/xali-web/tree/main/relay)). This file tracks only what still remains.
 
 ## Remaining features
 
@@ -14,7 +14,7 @@ Our goal is to match—and where practical, go beyond—AbstractMenus while keep
 
 ### Web editor and relay
 
-- **Hosted `/relay/` deployment**: `https://menu.xali.to/relay` is the configured default URL in `config.yml`, but the public Cloudflare Worker (`menu/relay/worker.js`) still needs to be deployed (run `npx wrangler deploy` or add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets for `.github/workflows/relay.yml`) so `https://menu.xali.to/relay/*` is live. Until then, self-host with `menu/relay/relay.js` or deploy your own Worker (see [`relay/README.md`](relay/README.md)).
+- **Hosted `/relay/` deployment**: `https://menu.xali.to/relay` is the configured default URL in `config.yml`, but the public Cloudflare Worker (`web/relay/worker.js`) still needs to be deployed (run `npx wrangler deploy` or add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets in `Xalitoria/xali-web` for `.github/workflows/relay.yml`) so `https://menu.xali.to/relay/*` is live. Until then, self-host with `web/relay/relay.js` or deploy your own Worker (see [`xali-web/relay`](https://github.com/Xalitoria/xali-web/tree/main/relay)).
 - **Real-time synced collaborative editing**: Live collaborator presence badges and slot/item highlights already ship. What remains is syncing edits in real time when multiple people open the same session (today each browser works on its own copy until saving).
 - **Visual polish**:
   - Animated enchantment glint (currently shown as a single static frame).
