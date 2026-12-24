@@ -73,7 +73,7 @@ database:
   table-prefix: xalimenu_            # Must match on all servers
   sqlite:
     filename: xalimenu.db            # Still used for `local` variables
-  mysql:
+  remote:
     host: db.internal.example.com
     port: 3306
     database: xalimenu
@@ -128,7 +128,7 @@ database:
   table-prefix: xalimenu_
   sqlite:
     filename: xalimenu.db
-  mysql:
+  remote:
     host: localhost
     port: 3306
     database: xalimenu
@@ -180,17 +180,17 @@ bedrock:
 
 | Key | Default | Description |
 |---|---|---|
-| `database.type` | `sqlite` | `sqlite`, `mariadb`, or `mysql`. Use `mariadb` for MariaDB (required for MariaDB 11+). |
+| `database.type` | `sqlite` | `sqlite`, `mariadb`, `mysql`, or `postgresql` (`postgres`). Use `mariadb` for MariaDB (required for MariaDB 11+). |
 | `database.table-prefix` | `"xalimenu_"` | Prefix for `<prefix>variable` and `<prefix>revision` tables (letters, digits, underscore). Changing it starts fresh tables and needs a restart. |
 | `database.sqlite.filename` | `"xalimenu.db"` | Local SQLite filename inside `plugins/XaliMenu/`. Always used for `local` variables. |
-| `database.mysql.host` | `"localhost"` | MariaDB or MySQL host address. |
-| `database.mysql.port` | `3306` | MariaDB or MySQL port. |
-| `database.mysql.database` | `"xalimenu"` | Database name. |
-| `database.mysql.username` | `"root"` | Database username. |
-| `database.mysql.password` | `""` | Database password. |
-| `database.mysql.use-ssl` | `false` | Turns on TLS (encrypted traffic) and checks the database server's certificate and address (`sslMode=verify-full` for MariaDB, `sslMode=VERIFY_IDENTITY` for MySQL). |
-| `database.mysql.pool-size` | `10` | Maximum number of open database connections kept ready. |
-| `variables.default` | `local` | Default store when no rule matches: `memory` (clears on restart), `local` (SQLite), or `network` (MariaDB/MySQL). |
+| `database.remote.host` | `"localhost"` | Remote database host address. |
+| `database.remote.port` | `3306` | Remote database port (`3306` for MariaDB/MySQL, `5432` for PostgreSQL). |
+| `database.remote.database` | `"xalimenu"` | Database name. |
+| `database.remote.username` | `"root"` | Database username (`root` for MariaDB/MySQL, `postgres` for PostgreSQL). |
+| `database.remote.password` | `""` | Database password. |
+| `database.remote.use-ssl` | `false` | Turns on TLS (encrypted traffic) and checks the database server's certificate and address (`sslMode=verify-full` for MariaDB, `sslMode=VERIFY_IDENTITY` for MySQL, `sslmode=verify-full` for PostgreSQL). |
+| `database.remote.pool-size` | `10` | Maximum number of open database connections kept ready. |
+| `variables.default` | `local` | Default store when no rule matches: `memory` (clears on restart), `local` (SQLite), or `network` (MariaDB/MySQL/PostgreSQL). |
 | `variables.rules` | `[]` | Ordered `{ match: '<pattern>', store: memory\|local\|network }` rules using name patterns (`*` matches any text, `?` matches one character; first match wins). Requires a restart; does not move old values. |
 | `variables.poll-interval` | `1000` | How often (in milliseconds) to check the shared database for changes from other servers. Values `50`–`99` pass validation, but XaliMenu raises them to `100` ms while running so it does not overload the database. |
 

@@ -380,6 +380,8 @@ internal class Shard(
                         // What memory holds for it was never saved; the database says what is true.
                         try {
                             sql.read(write.key)?.let(::apply) ?: run { if (cache.remove(write.key) != null) decOwner(write.key.owner) }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (again: Exception) {
                             logger.fine("Could not read ${write.key} back: ${again.message}")
                         }

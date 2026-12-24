@@ -1,6 +1,7 @@
 package mc.xalitoria.menu.paper.variable
 
 import com.xalitoria.util.config.DatabaseConfig
+import com.xalitoria.util.config.DatabaseType
 import com.xalitoria.util.config.databaseType
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
@@ -98,26 +99,27 @@ class Storage private constructor(val source: HikariDataSource, prefix: String) 
         }
 
         /**
-         * The MySQL or MariaDB database [config] names, through the driver of that name: Exposed picks its SQL by the
-         * driver, and MariaDB asked questions of MySQL's dialect does not know the answers to. The pool is made without a
-         * connection: a host that is down is found out by [attach].
+         * The MariaDB, MySQL or PostgreSQL database [config] names, through the driver of that name: Exposed picks its
+         * SQL by the driver, and MariaDB asked questions of MySQL's dialect does not know the answers to. The pool is
+         * made without a connection: a host that is down is found out by [attach].
          */
-        fun mysql(config: DatabaseConfig): Storage {
+        fun remote(config: DatabaseConfig): Storage {
             DatabaseConfig.checkPrefix(config.tablePrefix)
-            val mysql = config.mysql
+            val remote = config.remote
             val type = config.databaseType
             val hikari = HikariConfig().apply {
-                jdbcUrl = mysql.jdbcUrl(type)
-                driverClassName = mysql.driverClass(type)
-                username = mysql.username
-                password = mysql.password
-                maximumPoolSize = mysql.poolSize.coerceAtLeast(1)
+                jdbcUrl = remote.jdbcUrl(type)
+                driverClassName = remote.driverClass(type)
+                username = remote.username
+                password = remote.password
+                maximumPoolSize = remote.poolSize.coerceAtLeast(1)
                 minimumIdle = maximumPoolSize.coerceAtMost(2)
                 // Not failing when the pool is made is what keeps the server from waiting on a database that is down.
                 initializationFailTimeout = -1
                 connectionTimeout = 5_000
                 keepaliveTime = 60_000
                 poolName = "XaliMenu-Database"
+                if (type == DatabaseType.POSTGRESQL) addDataSourceProperty("reWriteBatchedInserts", "true")
             }
             return Storage(HikariDataSource(hikari), config.tablePrefix)
         }

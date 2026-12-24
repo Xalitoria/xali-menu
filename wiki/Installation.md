@@ -71,11 +71,11 @@ To sync `network` variables across multiple servers, point every server at the s
 **File:** `plugins/XaliMenu/config.yml`
 ```yaml
 database:
-  type: mariadb                           # Use "mariadb" for MariaDB, or "mysql" for MySQL
+  type: mariadb                           # "mariadb", "mysql", or "postgresql" ("postgres")
   table-prefix: xalimenu_                 # Must match across all servers sharing variables
-  mysql:
+  remote:
     host: db.internal                     # Shared private database address
-    port: 3306                            # Default MariaDB/MySQL port
+    port: 3306                            # 3306 for MariaDB/MySQL, 5432 for PostgreSQL
     database: xalimenu                    # Database name
     username: xalimenu                    # Database username
     password: "replace-with-strong-pass"  # Replace this placeholder password!

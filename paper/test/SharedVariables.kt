@@ -64,7 +64,11 @@ class SharedVariables {
         val config = HikariConfig()
         if (mysql != null) {
             config.jdbcUrl = mysql
-            config.driverClassName = if (mysql.startsWith("jdbc:mariadb")) "org.mariadb.jdbc.Driver" else "com.mysql.cj.jdbc.Driver"
+            config.driverClassName = when {
+                mysql.startsWith("jdbc:mariadb") -> "org.mariadb.jdbc.Driver"
+                mysql.startsWith("jdbc:postgresql") -> "org.postgresql.Driver"
+                else -> "com.mysql.cj.jdbc.Driver"
+            }
             config.maximumPoolSize = 4
         } else {
             config.jdbcUrl = "jdbc:sqlite:${directory.resolve("shared.db")}"
@@ -188,9 +192,9 @@ class SharedVariables {
 
     @Test
     fun `the server does not wait for a database that is away`() {
-        for (type in ["mysql", "mariadb"]) {
+        for (type in ["mysql", "mariadb", "postgresql"]) {
             val config = MainConfig(
-                database = DatabaseConfig(type = type, mysql = DatabaseConfig.Mysql(host = "10.255.255.1")),
+                database = DatabaseConfig(type = type, remote = DatabaseConfig.Remote(host = "10.255.255.1")),
                 variables = MainConfig.Variables(default = StoreKind.NETWORK),
             )
             val started = System.nanoTime()

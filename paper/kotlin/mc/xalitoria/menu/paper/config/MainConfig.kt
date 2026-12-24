@@ -16,13 +16,13 @@ data class MainConfig(
     @SerialName("click-cooldown")
     val clickCooldown: Long = 150,
     @YamlComment(
-        "The database. Variables of the local store are always kept in the SQLite file; with type mysql or mariadb the network",
+        "The database. Variables of the local store are always kept in the SQLite file; with type mariadb, mysql or postgresql the network",
         "store is that shared database too. A new table prefix means new, empty tables. Needs a restart.",
     )
     val database: DatabaseConfig = DatabaseConfig(
         tablePrefix = "xalimenu_",
         sqlite = DatabaseConfig.Sqlite("xalimenu.db"),
-        mysql = DatabaseConfig.Mysql(database = "xalimenu"),
+        remote = DatabaseConfig.Remote(database = "xalimenu"),
     ),
     @YamlComment("Where each variable lives, and how the servers keep their copies of the shared ones current.")
     val variables: Variables = Variables(),
@@ -176,7 +176,7 @@ data class MainConfig(
     data class Variables(
         @YamlComment(
             "The store of a variable no rule matches: memory (gone at restart), local (the SQLite file of this server) or",
-            "network (the database all servers share; needs database.type mysql or mariadb, and reads as unresolved until connected).",
+            "network (the database all servers share; needs database.type mariadb, mysql or postgresql, and reads as unresolved until connected).",
         )
         val default: StoreKind = StoreKind.LOCAL,
         @YamlComment(

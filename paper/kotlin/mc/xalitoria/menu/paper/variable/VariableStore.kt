@@ -128,7 +128,7 @@ class VariableStore internal constructor(
             if (!local.openNow()) local.openInBackground(after = 2.seconds)
 
             val network = if (database.databaseType.isRemote) {
-                val storage = Storage.mysql(database).also { storages += it }
+                val storage = Storage.remote(database).also { storages += it }
                 Shard(
                     "network", scope, logger,
                     connect = { storage.attach(); SqlBackend(storage) },
@@ -137,7 +137,7 @@ class VariableStore internal constructor(
                 ).also { it.openInBackground() }
             } else {
                 if (settings.default == StoreKind.NETWORK || settings.rules.any { it.store == StoreKind.NETWORK }) {
-                    logger.warning("Variables are set to use the network store, but database.type is not mysql; they are kept in the local store instead.")
+                    logger.warning("Variables are set to use the network store, but database.type is sqlite; they are kept in the local store instead.")
                 }
                 null
             }
